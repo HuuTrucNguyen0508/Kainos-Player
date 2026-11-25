@@ -256,10 +256,11 @@ internal class AndroidLibrespotPlaybackHost(
                 throw cancelled
             } catch (failure: SpotifyAuthenticationException) {
                 shutdownLocked()
+                // Deleting the login here signed the phone out at a VPN switch (2026-11-25), and librespot
+                // raises this during the handshake too, before the AP has seen the login. Only the
+                // Settings setup action (prepareAuthentication) removes a login Spotify rejected.
                 val revoked = librespotLoginRefusalRevokesCredentials(failure.message)
-                // Deleting the login on any refusal signed the phone out at a VPN switch (2026-11-25).
-                if (revoked) runCatching { credentialsFile.delete() }
-                PlaybackTrace.log("Librespot", "AP refused the login: ${failure.message}; stored login ${if (revoked) "removed" else "kept"}")
+                PlaybackTrace.log("Librespot", "AP refused the login: ${failure.message}")
                 _state.value = SpotifyWebPlaybackState.Failed(
                     SpotifyWebPlaybackFailure.LibrespotExited(
                         if (revoked) {
