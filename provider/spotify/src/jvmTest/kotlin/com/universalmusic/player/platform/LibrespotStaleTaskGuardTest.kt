@@ -41,6 +41,83 @@ class LibrespotStaleTaskGuardTest {
         )
     }
 
+    private fun closedStreamRead() = NullPointerException("Attempt to get length of null array").apply {
+        stackTrace = arrayOf(
+            frame("xyz.gianlu.librespot.audio.AbsChunkedInputStream", "read", 216),
+            frame("xyz.gianlu.librespot.audio.decoders.VorbisDecoder", "readInternal", 180),
+            frame("xyz.gianlu.librespot.player.decoders.Decoder", "writeSomeTo", 48),
+            frame(QUEUE_ENTRY, "run", 341),
+        )
+    }
+
+    private fun staleCrossfadeMetadataLoad() = IndexOutOfBoundsException("Index 0 out of bounds for length 0").apply {
+        stackTrace = arrayOf(
+            frame("java.util.ArrayList", "get", 435),
+            frame("xyz.gianlu.librespot.player.StateWrapper", "getCurrentTrack", 849),
+            frame("xyz.gianlu.librespot.player.StateWrapper", "metadataFor", 661),
+            frame("xyz.gianlu.librespot.player.Player\$3", "metadataFor", 484),
+            frame(SESSION, "metadataFor", 200),
+            frame(QUEUE_ENTRY, "load", 132),
+            frame(QUEUE_ENTRY, "run", 289),
+        )
+    }
+
+    private fun unauthenticatedSession() = IllegalStateException("Session isn't authenticated!").apply {
+        stackTrace = arrayOf(
+            frame("xyz.gianlu.librespot.core.Session", "audioKey", 592),
+            frame("xyz.gianlu.librespot.audio.cdn.CdnFeedHelper", "loadTrack", 60),
+            frame("xyz.gianlu.librespot.audio.cdn.CdnFeedHelper", "loadTrack", 72),
+            frame("xyz.gianlu.librespot.audio.PlayableContentFeeder", "loadStream", 139),
+            frame("xyz.gianlu.librespot.audio.PlayableContentFeeder", "loadTrack", 166),
+            frame("xyz.gianlu.librespot.audio.PlayableContentFeeder", "loadTrack", 116),
+            frame("xyz.gianlu.librespot.audio.PlayableContentFeeder", "load", 86),
+            frame(QUEUE_ENTRY, "load", 115),
+            frame(QUEUE_ENTRY, "run", 289),
+        )
+    }
+
+    @Test fun closedStreamReadIsIgnoredWithoutRebuilding() {
+        assertHandling("player-queue-96652738", closedStreamRead(), forward = false, rebuilds = 0)
+    }
+
+    @Test fun staleCrossfadeMetadataLoadIsIgnoredWithoutRebuilding() {
+        assertHandling("player-queue-96652738", staleCrossfadeMetadataLoad(), forward = false, rebuilds = 0)
+    }
+
+    @Test fun unauthenticatedWorkerRequestsOneRebuild() {
+        assertHandling("player-queue-96652738", unauthenticatedSession(), forward = false, rebuilds = 1)
+    }
+
+    @Test fun librespotFrameInCauseAlsoRequestsARebuild() {
+        val wrappedFailure = RuntimeException("Worker failed", unauthenticatedSession())
+        assertHandling("player-session-45586647", wrappedFailure, forward = false, rebuilds = 1)
+    }
+
+    @Test fun otherFailuresReachThePreviousHandler() {
+        assertHandling("player-queue-96652738", IllegalStateException("elsewhere"), forward = true, rebuilds = 0)
+        assertHandling("main", unauthenticatedSession(), forward = true, rebuilds = 0)
+        assertHandling("main", closedStreamRead(), forward = true, rebuilds = 0)
+    }
+
+    private fun assertHandling(threadName: String, failure: Throwable, forward: Boolean, rebuilds: Int) {
+        val original = Thread.getDefaultUncaughtExceptionHandler()
+        val forwarded = mutableListOf<Pair<Thread, Throwable>>()
+        var rebuildCount = 0
+        try {
+            Thread.setDefaultUncaughtExceptionHandler { thread, error -> forwarded += thread to error }
+            installLibrespotStaleTaskGuard { rebuildCount++ }
+
+            val worker = Thread({ throw failure }, threadName)
+            worker.start()
+            worker.join()
+
+            assertEquals(if (forward) listOf(worker to failure) else emptyList(), forwarded)
+            assertEquals(rebuilds, rebuildCount)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(original)
+        }
+    }
+
     @Test fun staleLibrespotTasksNoLongerKillTheAppButOtherCrashesStillDo() {
         val original = Thread.getDefaultUncaughtExceptionHandler()
         val forwarded = mutableListOf<Throwable>()
