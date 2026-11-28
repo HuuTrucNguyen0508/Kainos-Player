@@ -3,12 +3,15 @@ package com.universalmusic.player.data.spotify
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
 internal data class SpotifyPaging<T>(
@@ -100,8 +103,9 @@ internal data class SpotifyPlaylistTrack(
 }
 
 /**
- * A playlist entry that is not a catalogue track reads as null instead of failing its whole page.
- * A local file added to a Spotify playlist arrives with a null track and album id.
+ * A playlist entry that is not a catalogue track reads as null so the page reader skips it: a local
+ * file added to a Spotify playlist (`is_local`, with a null track and album id) or a podcast episode.
+ * Any other entry decodes strictly, so a payload change still fails loudly.
  */
 internal object CatalogueTrackOrNull : KSerializer<SpotifyTrack?> {
     private val track = SpotifyTrack.serializer()
@@ -111,11 +115,13 @@ internal object CatalogueTrackOrNull : KSerializer<SpotifyTrack?> {
         val json = decoder as? JsonDecoder ?: return track.nullable.deserialize(decoder)
         val element = json.decodeJsonElement()
         if (element is JsonNull) return null
-        return try {
-            json.json.decodeFromJsonElement(track, element)
-        } catch (_: SerializationException) {
-            null
-        }
+        val entry = element as? JsonObject
+        val notCatalogue = entry != null && (
+            entry["is_local"]?.jsonPrimitive?.booleanOrNull == true ||
+                (entry["id"] ?: JsonNull) is JsonNull ||
+                entry["type"]?.jsonPrimitive?.contentOrNull.let { it != null && it != "track" }
+            )
+        return if (notCatalogue) null else json.json.decodeFromJsonElement(track, element)
     }
 
     override fun serialize(encoder: Encoder, value: SpotifyTrack?) = track.nullable.serialize(encoder, value)

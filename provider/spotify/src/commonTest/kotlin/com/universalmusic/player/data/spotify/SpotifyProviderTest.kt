@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -545,6 +546,27 @@ class SpotifyProviderTest {
 
         assertEquals(listOf("One", "Two"), page.tracks.map { it.title })
         assertEquals(3, page.total)
+    }
+
+    @Test
+    fun aPodcastEpisodeInAPlaylistIsSkipped() = runTest {
+        val store = TokenStoreFake(AuthTokens("access"))
+        val provider = provider(store) {
+            respondJson("""{"items":[{"item":{"id":"ep","name":"An episode","type":"episode"}},{"item":{"id":"a","name":"One","type":"track"}}],"total":2,"next":null}""")
+        }
+
+        assertEquals(listOf("One"), provider.getPlaylistTracksPage("pod", null).tracks.map { it.title })
+    }
+
+    @Test
+    fun aCatalogueTrackThatNoLongerParsesStillFailsThePage() = runTest {
+        // A real track missing a required field means Spotify changed its payload: say so, do not hide it.
+        val store = TokenStoreFake(AuthTokens("access"))
+        val provider = provider(store) {
+            respondJson("""{"items":[{"item":{"id":"a","type":"track"}}],"total":1,"next":null}""")
+        }
+
+        assertFails { provider.getPlaylistTracksPage("changed", null) }
     }
 
     @Test
