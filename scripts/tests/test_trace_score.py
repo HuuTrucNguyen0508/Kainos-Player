@@ -175,6 +175,70 @@ class TraceScoreTest(unittest.TestCase):
         text = HEADER + at("10:00:00.000", "Librespot", "AP connection dropped; librespot is reconnecting")
         self.assertEqual(1, self.total(text)["drop_episodes"])
 
+    def test_a_successful_local_play_ends_a_cascade(self):
+        def skip(clock, gen):
+            return start(clock, gen, "Missing", "LOCAL") + at(clock, "Session", f"advanceAfterTerminalFailure -> skip to {gen + 1} (failed=1)")
+        text = (HEADER + skip("10:00:00.000", 1) + skip("10:00:00.100", 2)
+                + start("10:00:00.200", 3, "Local", "LOCAL") + state("10:00:00.300", "PLAYING", 3)
+                + at("10:05:00.000", "Session", "natural completion of 'Local'") + skip("10:05:00.000", 4))
+        self.assertEqual(0, self.total(text)["skip_cascades"])
+
+    def test_a_failed_state_is_a_failed_start_not_a_hung_one(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.600", "FAILED", 1)
+                + start("10:00:30.000", 2) + state("10:00:31.000", "PLAYING", 2))
+        total = self.total(text)
+        self.assertEqual(1, total["failed_starts"])
+        self.assertEqual(0, total["hung_starts"])
+
+    def test_a_cold_start_long_after_a_stop_is_not_a_death(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + state("10:01:00.000", "PAUSED", 1)
+                + at("11:30:00.000", "Session", "engine -> IDLE gen=0 (session gen=0 armed=false) pos=0 dur=null"))
+        total = self.total(text)
+        self.assertEqual(0, total["died_while_playing"])
+        self.assertEqual(1, total["stops_unobserved"])
+        self.assertEqual(0, total["rescues"])
+
+    def test_a_system_pause_is_neither_a_stop_nor_the_listener(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + at("10:01:00.000", "Engine", "Spotify audio focus LOSS -> PAUSE")
+                + at("10:01:00.001", "Session", "pauseTransport engine=PLAYING gen=1 track='One'")
+                + state("10:01:00.010", "PAUSED", 1))
+        total = self.total(text)
+        self.assertEqual(1, total["system_pauses"])
+        self.assertEqual(0, total["audible_stops"])
+
+    def test_who_moved_on_from_a_stop_decides_the_rescue(self):
+        def stopped(gen, clock_play, clock_stop):
+            return start(clock_play, gen) + state(clock_play.replace(".000", ".500"), "PLAYING", gen) + state(clock_stop, "PAUSED", gen)
+        by_app = (HEADER + stopped(1, "10:00:00.000", "10:01:00.000")
+                  + at("10:01:05.000", "Session", "advanceAfterTerminalFailure -> skip to 2 (failed=1)") + start("10:01:05.000", 2))
+        total = self.total(by_app)
+        self.assertEqual(1, total["stops_app_moved_on"])
+        self.assertEqual(0, total["rescues"])
+        from_library = HEADER + stopped(1, "10:00:00.000", "10:01:00.000") + start("10:01:20.000", 2)
+        total = self.total(from_library)
+        self.assertEqual(1, total["stops_listener_moved_on"])
+        self.assertEqual(1, total["rescues"])
+
+    def test_a_crash_just_before_a_cold_start_is_its_cause(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + at("10:00:30.000", "Crash", "uncaught on player-queue-1")
+                + at("10:00:30.001", "Session", "engine -> BUFFERING gen=1 (session gen=1 armed=true) pos=1 dur=2")
+                + at("10:00:35.000", "Session", "engine -> IDLE gen=0 (session gen=0 armed=false) pos=0 dur=null"))
+        total = self.total(text)
+        self.assertEqual(1, total["died_after_crash"])
+
+    def test_listening_is_split_at_a_network_change(self):
+        text = (HEADER + start("10:00:00.000", 1) + at("10:00:00.010", "Librespot", "playTrack 1 on cellular validated")
+                + state("10:00:00.010", "PLAYING", 1)
+                + at("10:01:00.010", "Librespot", "default network changed to wifi validated; rebuilding the receiver before its next load")
+                + at("10:03:00.010", "Session", "pauseTransport engine=PLAYING gen=1 track='One'") + state("10:03:00.010", "PAUSED", 1))
+        code, out = run("--json", "--by", "network", self.trace(text))
+        groups = json.loads(out)["by_network"]
+        self.assertEqual(round(60 / 3600, 2), groups["cellular"]["listening_hours"])
+        self.assertEqual(round(120 / 3600, 2), groups["wifi"]["listening_hours"])
+
     def test_text_report_and_events(self):
         code, out = run("--events", "--by", "network", self.trace(PLAYING))
         self.assertEqual(0, code)

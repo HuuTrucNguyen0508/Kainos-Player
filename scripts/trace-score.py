@@ -10,14 +10,18 @@ logged, so "playing" means the app reported PLAYING; silence the app did not not
     until something else replaced them); start latency of loaded starts
   - AP drop episodes (drops under 60 s apart are one), and those that began while playing
   - audible stops: the app left PLAYING mid-song after at least 2 s of sound, with no listener
-    action or track change in the 3 s before. Each ends one way: back by itself, back after a
-    tap, never back (the listener paused or moved on), or unobserved (the export ended first).
+    action, track change or system pause in the 3 s before. Each ends one way: back by itself,
+    back after a tap, the listener moved on (paused, skipped or picked another song), the app
+    moved on (skipped by itself), or unobserved (the process or the export ended first).
     Back means PLAYING again for at least 2 s; a shorter return continues the same stop.
-  - the app dying while playing (a cold start follows), skip cascades (three or more failure
-    skips with no listener action between), held starts (paused instead of skipped), lost
+  - system pauses: audio focus lost to another app, or headphones unplugged; not stops
+  - the process ending while playing or starting (a cold start follows; "after a crash" when an
+    uncaught exception was logged first), skip cascades (three or more failure skips with no
+    listener action or successful play between), held starts (paused instead of skipped), lost
     sign-ins and AP login refusals
-  - rescues: everything the listener had to fix by hand (stops after a tap or never back,
-    holds, hung starts they replaced, and deaths while playing), per listening hour
+  - rescues: everything the listener had to fix by hand (stops back after a tap or that the
+    listener moved on from, holds, hung starts they replaced, and the process ending while
+    playing or starting), per listening hour
 
 The whole trace is replayed so playback state is known at --since; only events inside
 --since/--until are counted. Overlapping exports are fine: identical lines count once.
@@ -53,9 +57,13 @@ USER_PLAYS = ("togglePlayPause", "playTransport", "skipToNext", "skipToPrevious"
 # The queue moving on by itself; a state change right after one of these is expected too.
 TRANSITIONS = ("natural completion", "advanceAfterTerminalFailure", "startCurrent")
 HOLDS = ("pausing instead of skipping", "rate limited starting")
+# Lines after which the app pauses itself; the pauseTransport that follows is not the listener.
+SYSTEM_PAUSES = ("audio focus LOSS -> PAUSE", "audio focus TRANSIENT_LOSS -> PAUSE", "became noisy")
+# Lines just before a startCurrent the app made by itself rather than for the listener.
+AUTO_ADVANCES = ("natural completion", "advanceAfterTerminalFailure", "librespot advanced to")
 
 EXPECTED_WINDOW = timedelta(seconds=3)
-FOCUS_RESUME_WINDOW = timedelta(milliseconds=100)
+SYSTEM_WINDOW = timedelta(milliseconds=100)
 DROP_EPISODE_GAP = timedelta(seconds=60)
 SIGN_IN_GAP = timedelta(seconds=60)
 HUNG_AFTER = timedelta(seconds=3)
@@ -63,6 +71,9 @@ MIN_PLAYED = timedelta(seconds=2)
 # A trace can go quiet while music plays (screen off); never count more than this per stretch.
 MAX_PLAYING_STRETCH = timedelta(minutes=20)
 CASCADE_MIN = 3
+CRASH_WINDOW = timedelta(seconds=60)
+# Android restarts a crashed app about 5 s later.
+DYING_WINDOW = timedelta(seconds=30)
 
 
 def network_class(label: str | None) -> str:
@@ -93,10 +104,14 @@ class Bucket:
     drop_episodes_while_playing: int = 0
     stops_back_alone: int = 0
     stops_back_after_tap: int = 0
-    stops_never_back: int = 0
+    stops_listener_moved_on: int = 0
+    stops_app_moved_on: int = 0
     stops_unobserved: int = 0
-    stop_durations_s: list[float] = field(default_factory=list)
+    back_alone_durations_s: list[float] = field(default_factory=list)
+    system_pauses: int = 0
     died_while_playing: int = 0
+    died_while_starting: int = 0
+    died_after_crash: int = 0
     cascades: int = 0
     longest_cascade: int = 0
     holds: int = 0
@@ -106,8 +121,10 @@ class Bucket:
     def summary(self) -> dict:
         hours = self.listening.total_seconds() / 3600
         per_hour = lambda n: round(n / hours, 2) if hours > 0 else None  # noqa: E731
-        rescues = (self.stops_back_after_tap + self.stops_never_back + self.holds
-                   + self.hung_replaced_by_listener + self.died_while_playing)
+        rescues = (self.stops_back_after_tap + self.stops_listener_moved_on + self.holds
+                   + self.hung_replaced_by_listener + self.died_while_playing + self.died_while_starting)
+        stops = (self.stops_back_alone + self.stops_back_after_tap + self.stops_listener_moved_on
+                 + self.stops_app_moved_on + self.stops_unobserved)
         return {
             "listening_hours": round(hours, 2),
             "starts": self.starts,
@@ -119,14 +136,18 @@ class Bucket:
             "drop_episodes": self.drop_episodes,
             "drop_episodes_while_playing": self.drop_episodes_while_playing,
             "drops_while_playing_per_listening_hour": per_hour(self.drop_episodes_while_playing),
-            "audible_stops": self.stops_back_alone + self.stops_back_after_tap + self.stops_never_back + self.stops_unobserved,
+            "audible_stops": stops,
             "stops_back_alone": self.stops_back_alone,
             "stops_back_after_tap": self.stops_back_after_tap,
-            "stops_never_back": self.stops_never_back,
+            "stops_listener_moved_on": self.stops_listener_moved_on,
+            "stops_app_moved_on": self.stops_app_moved_on,
             "stops_unobserved": self.stops_unobserved,
-            "stop_p50_s": percentile(self.stop_durations_s, 50),
-            "stop_p90_s": percentile(self.stop_durations_s, 90),
+            "back_alone_p50_s": percentile(self.back_alone_durations_s, 50),
+            "back_alone_p90_s": percentile(self.back_alone_durations_s, 90),
+            "system_pauses": self.system_pauses,
             "died_while_playing": self.died_while_playing,
+            "died_while_starting": self.died_while_starting,
+            "died_after_crash": self.died_after_crash,
             "skip_cascades": self.cascades,
             "longest_cascade": self.longest_cascade,
             "holds": self.holds,
@@ -166,6 +187,8 @@ class Scorer:
         self.stop: Stop | None = None
         self.last_expected: datetime | None = None
         self.last_focus_resume: datetime | None = None
+        self.last_system_pause: datetime | None = None
+        self.last_auto_advance: datetime | None = None
         self.last_drop: datetime | None = None
         self.last_sign_in: datetime | None = None
         self.last_crash: datetime | None = None
@@ -199,6 +222,12 @@ class Scorer:
 
     # --- state ----------------------------------------------------------------------------
 
+    def set_network(self, at: datetime, label: str) -> None:
+        if self.playing_since is not None and network_class(label) != network_class(self.network):
+            self.end_playing(at)
+            self.playing_since, self.playing_network = at, label
+        self.network = label
+
     def end_playing(self, at: datetime) -> None:
         if self.playing_since is None:
             return
@@ -219,8 +248,12 @@ class Scorer:
         where = network_class(stop.network)
         if how == "back":
             how = "back_after_tap" if stop.tapped else "back_alone"
-            self.add(stop.started, stop.network, stop_durations_s=(at - stop.started).total_seconds())
+            if how == "back_alone":
+                self.add(stop.started, stop.network, back_alone_durations_s=(at - stop.started).total_seconds())
             self.note(stop.started, f"stop, {how.replace('_', ' ')} in {(at - stop.started).total_seconds():.1f} s ({where})")
+        elif how == "moved_on":
+            how = "listener_moved_on" if stop.tapped else "app_moved_on"
+            self.note(stop.started, f"stop, {how.replace('_', ' ')} after {(at - stop.started).total_seconds():.1f} s ({where})")
         else:
             self.note(stop.started, f"stop, {how.replace('_', ' ')} ({where})")
         self.add(stop.started, stop.network, **{f"stops_{how}": 1})
@@ -256,13 +289,25 @@ class Scorer:
         self.cascade = []
 
     def cold_start(self, at: datetime) -> None:
-        died = self.last_crash if self.last_crash is not None else (self.previous or at)
-        if self.playing_since is not None or self.stop is not None or self.pending is not None:
-            self.add(died, died_while_playing=1)
-            self.note(died, "app died while playing")
+        # A crash logged within a minute of the process's last line is what ended it.
+        crashed = self.last_crash is not None and self.previous is not None and self.previous - self.last_crash <= CRASH_WINDOW
+        died = self.last_crash if crashed else (self.previous or at)
+        cause = " after a crash" if crashed else ""
+        # A stop that began moments before the end is the dying process, not a stop of its own.
+        dying = self.stop is not None and at - self.stop.started <= DYING_WINDOW
+        if dying:
+            self.stop = None
+        if self.playing_since is not None or dying:
+            self.add(died, died_while_playing=1, died_after_crash=1 if crashed else 0)
+            self.note(died, f"process ended while playing{cause}")
+        elif self.pending is not None:
+            self.add(died, died_while_starting=1, died_after_crash=1 if crashed else 0)
+            self.note(died, f"process ended while starting a song{cause}")
         self.end_playing(died)
-        self.stop = None
+        if self.stop is not None:
+            self.close_stop(died, "unobserved")
         self.pending = None
+        self.last_crash = None
         self.spotify = False
         self.finish_cascade()
 
@@ -282,6 +327,10 @@ class Scorer:
         if tag == "Engine":
             if "audio focus GAIN -> RESUME" in message:
                 self.last_focus_resume = at
+            elif any(pause in message for pause in SYSTEM_PAUSES):
+                self.last_system_pause = self.last_expected = at
+                if self.playing_since is not None:
+                    self.add(at, system_pauses=1)
             elif "needs a one-time librespot sign-in" in message:
                 if self.last_sign_in is None or at - self.last_sign_in > SIGN_IN_GAP:
                     self.add(at, sign_in_lost=1)
@@ -298,7 +347,7 @@ class Scorer:
         drop = DROP.match(message)
         if drop:
             if drop.group(1):
-                self.network = drop.group(1)
+                self.set_network(at, drop.group(1))
             if self.last_drop is None or at - self.last_drop > DROP_EPISODE_GAP:
                 self.add(at, drop_episodes=1)
                 if self.playing_since is not None:
@@ -310,7 +359,7 @@ class Scorer:
             return
         network = NETWORK.match(message)
         if network:
-            self.network = network.group(1)
+            self.set_network(at, network.group(1))
             return
         refused = REFUSED.match(message)
         if refused:
@@ -321,17 +370,23 @@ class Scorer:
         if COLD_START.match(message):
             self.cold_start(at)
             return
-        self.last_crash = None
 
-        focus_resume = self.last_focus_resume is not None and at - self.last_focus_resume <= FOCUS_RESUME_WINDOW
-        if message.startswith(USER_ACTIONS) and not (focus_resume and message.startswith("playTransport")):
+        def within(moment: datetime | None) -> bool:
+            return moment is not None and at - moment <= SYSTEM_WINDOW
+
+        system = (within(self.last_focus_resume) and message.startswith("playTransport")) or \
+            (within(self.last_system_pause) and message.startswith("pauseTransport"))
+        if message.startswith(AUTO_ADVANCES):
+            self.last_auto_advance = at
+        if message.startswith(USER_ACTIONS) and not system:
             self.last_expected = at
             self.finish_cascade()
             if self.stop is not None:
                 if message.startswith(USER_PLAYS):
                     self.stop.tapped = True
                 elif message.startswith("pauseTransport"):
-                    self.close_stop(at, "never_back")
+                    self.stop.tapped = True
+                    self.close_stop(at, "moved_on")
             if self.pending is not None and message.startswith(("skipToNext", "skipToPrevious", "playQueueIndex", "pauseTransport")):
                 self.resolve_start(at, "replaced", by_listener=True)
         elif message.startswith(TRANSITIONS):
@@ -348,10 +403,15 @@ class Scorer:
 
         start = START.match(message)
         if start:
-            self.resolve_start(at, "replaced")
+            # A start with no automatic advance just before it came from the listener (a skip, or a
+            # song picked in Library or Search).
+            by_listener = not within(self.last_auto_advance)
+            if by_listener and self.stop is not None:
+                self.stop.tapped = True
+            self.resolve_start(at, "replaced", by_listener=by_listener)
             self.end_playing(at)
             if self.stop is not None:
-                self.close_stop(at, "never_back")
+                self.close_stop(at, "moved_on")
             self.spotify = start.group(1) == "SPOTIFY"
             if self.spotify:
                 self.pending = Start(int(start.group(2)), at)
@@ -375,11 +435,12 @@ class Scorer:
 
     def engine_state(self, at: datetime, status: str, gen: int) -> None:
         if status == "PLAYING":
+            self.finish_cascade()
+            self.last_crash = None
             if not self.spotify:
                 return
             if self.pending is not None and self.pending.gen == gen:
                 self.resolve_start(at, "played")
-                self.finish_cascade()
             if self.stop is not None and self.stop.back_at is None:
                 self.stop.back_at = at
             if self.playing_since is None:
@@ -393,7 +454,8 @@ class Scorer:
         played = at - self.playing_since if self.playing_since is not None else None
         self.end_playing(at)
         if status == "FAILED" and self.pending is not None and self.pending.gen == gen:
-            return  # Counted when the session skips, holds or falls back.
+            self.resolve_start(at, "failed")
+            return
         if played is None or played < MIN_PLAYED or not self.spotify or status == "ENDED" or self.stop is not None:
             return
         if self.last_expected is not None and at - self.last_expected <= EXPECTED_WINDOW:
@@ -459,10 +521,13 @@ def print_text(paths, events, scorer: Scorer, since, until) -> None:
           f"p90 {fmt(t['loaded_start_p90_s'])} s")
     print(f"AP drop episodes    {t['drop_episodes']}, {t['drop_episodes_while_playing']} while playing "
           f"({fmt(t['drops_while_playing_per_listening_hour'])} per listening hour)")
-    print(f"Audible stops       {t['audible_stops']}: {t['stops_back_alone']} back alone, {t['stops_back_after_tap']} back "
-          f"after a tap, {t['stops_never_back']} never back, {t['stops_unobserved']} unobserved "
-          f"(until PLAYING again: p50 {fmt(t['stop_p50_s'])} s, p90 {fmt(t['stop_p90_s'])} s)")
-    print(f"App died playing    {t['died_while_playing']}")
+    print(f"Audible stops       {t['audible_stops']}: {t['stops_back_alone']} back alone "
+          f"(p50 {fmt(t['back_alone_p50_s'])} s, p90 {fmt(t['back_alone_p90_s'])} s), {t['stops_back_after_tap']} back after a tap, "
+          f"{t['stops_listener_moved_on']} the listener moved on, {t['stops_app_moved_on']} the app moved on, "
+          f"{t['stops_unobserved']} unobserved")
+    print(f"System pauses       {t['system_pauses']} (audio focus lost or headphones unplugged)")
+    print(f"Process ended       {t['died_while_playing']} while playing, {t['died_while_starting']} while starting "
+          f"({t['died_after_crash']} right after a logged crash)")
     print(f"Skip cascades       {t['skip_cascades']} (longest {t['longest_cascade']}); held starts {t['holds']}")
     print(f"Rescues             {t['rescues']} ({fmt(t['rescues_per_listening_hour'])} per listening hour)")
     refusals = ", ".join(f"{code} x{n}" for code, n in t["login_refusals"].items()) or "none"
