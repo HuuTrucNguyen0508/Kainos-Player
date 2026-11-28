@@ -512,8 +512,9 @@ class SpotifyProvider(
     }
 
     private fun ensureWithinConnectDeadline(deadlineMs: Long) {
+        // Not a hold: one slow track can spend the budget on a receiver that plays the next one.
         if (currentTimeMillis() > deadlineMs) {
-            throw ProviderUnavailableException(
+            error(
                 "Spotify playback timed out while starting the in-app receiver or Connect transfer. " +
                     "Check Settings → Music sources, then try again.",
             )
