@@ -1,7 +1,14 @@
 package com.universalmusic.player.data.spotify
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.nullable
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonNull
 
 @Serializable
 internal data class SpotifyPaging<T>(
@@ -85,11 +92,33 @@ internal data class SpotifyPlaylistTracks(
 @Serializable
 internal data class SpotifyPlaylistTrack(
     /** Legacy `/playlists/{id}/tracks` payload field. */
-    val track: SpotifyTrack? = null,
+    @Serializable(with = CatalogueTrackOrNull::class) val track: SpotifyTrack? = null,
     /** Current `/playlists/{id}/items` payload field for this Client ID. */
-    val item: SpotifyTrack? = null,
+    @Serializable(with = CatalogueTrackOrNull::class) val item: SpotifyTrack? = null,
 ) {
     fun resolvedTrack(): SpotifyTrack? = item ?: track
+}
+
+/**
+ * A playlist entry that is not a catalogue track reads as null instead of failing its whole page.
+ * A local file added to a Spotify playlist arrives with a null track and album id.
+ */
+internal object CatalogueTrackOrNull : KSerializer<SpotifyTrack?> {
+    private val track = SpotifyTrack.serializer()
+    override val descriptor = track.nullable.descriptor
+
+    override fun deserialize(decoder: Decoder): SpotifyTrack? {
+        val json = decoder as? JsonDecoder ?: return track.nullable.deserialize(decoder)
+        val element = json.decodeJsonElement()
+        if (element is JsonNull) return null
+        return try {
+            json.json.decodeFromJsonElement(track, element)
+        } catch (_: SerializationException) {
+            null
+        }
+    }
+
+    override fun serialize(encoder: Encoder, value: SpotifyTrack?) = track.nullable.serialize(encoder, value)
 }
 
 @Serializable

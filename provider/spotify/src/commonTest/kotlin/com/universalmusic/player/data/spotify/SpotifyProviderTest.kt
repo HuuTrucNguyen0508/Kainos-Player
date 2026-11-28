@@ -532,6 +532,22 @@ class SpotifyProviderTest {
     }
 
     @Test
+    fun aLocalFileInAPlaylistIsSkippedWithoutFailingThePage() = runTest {
+        // Spotify describes a local file with null ids (seen on the phone for a real playlist).
+        val local = """{"item":{"album":{"id":null,"name":"","artists":[],"images":[]},"artists":[{"id":null,"name":"Someone"}],""" +
+            """"id":null,"is_local":true,"name":"home recording","type":"track","uri":"spotify:local:Someone::home+recording:200"}}"""
+        val store = TokenStoreFake(AuthTokens("access"))
+        val provider = provider(store) {
+            respondJson("""{"items":[{"item":{"id":"a","name":"One","type":"track"}},$local,{"item":{"id":"b","name":"Two","type":"track"}}],"total":3,"next":null}""")
+        }
+
+        val page = provider.getPlaylistTracksPage("mixed", null)
+
+        assertEquals(listOf("One", "Two"), page.tracks.map { it.title })
+        assertEquals(3, page.total)
+    }
+
+    @Test
     fun playlistItemsAcceptLegacyTrackFieldIfPresent() = runTest {
         val store = TokenStoreFake(AuthTokens("access"))
         val provider = provider(store) { request ->
