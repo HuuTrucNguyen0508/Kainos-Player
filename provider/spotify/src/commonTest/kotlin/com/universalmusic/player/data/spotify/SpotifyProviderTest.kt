@@ -28,6 +28,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import io.ktor.serialization.JsonConvertException
+import kotlinx.serialization.SerializationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -529,6 +531,44 @@ class SpotifyProviderTest {
         val last = provider.getPlaylistTracksPage("mix", first.next)
         assertEquals(listOf("Two"), last.tracks.map { it.title })
         assertEquals(null, last.next)
+    }
+
+    @Test
+    fun aLocalFileInAPlaylistIsSkippedWithoutFailingThePage() = runTest {
+        // Spotify describes a local file with null ids (seen on the phone for a real playlist).
+        val local = """{"item":{"album":{"id":null,"name":"","artists":[],"images":[]},"artists":[{"id":null,"name":"Someone"}],""" +
+            """"id":null,"is_local":true,"name":"home recording","type":"track","uri":"spotify:local:Someone::home+recording:200"}}"""
+        val store = TokenStoreFake(AuthTokens("access"))
+        val provider = provider(store) {
+            respondJson("""{"items":[{"item":{"id":"a","name":"One","type":"track"}},$local,{"item":{"id":"b","name":"Two","type":"track"}}],"total":3,"next":null}""")
+        }
+
+        val page = provider.getPlaylistTracksPage("mixed", null)
+
+        assertEquals(listOf("One", "Two"), page.tracks.map { it.title })
+        assertEquals(3, page.total)
+    }
+
+    @Test
+    fun aPodcastEpisodeInAPlaylistIsSkipped() = runTest {
+        val store = TokenStoreFake(AuthTokens("access"))
+        val provider = provider(store) {
+            respondJson("""{"items":[{"item":{"id":"ep","name":"An episode","type":"episode"}},{"item":{"id":"a","name":"One","type":"track"}}],"total":2,"next":null}""")
+        }
+
+        assertEquals(listOf("One"), provider.getPlaylistTracksPage("pod", null).tracks.map { it.title })
+    }
+
+    @Test
+    fun aCatalogueTrackThatNoLongerParsesStillFailsThePage() = runTest {
+        // A real track missing a required field means Spotify changed its payload: say so, do not hide it.
+        val store = TokenStoreFake(AuthTokens("access"))
+        val provider = provider(store) {
+            respondJson("""{"items":[{"item":{"id":"a","type":"track"}}],"total":1,"next":null}""")
+        }
+
+        val failure = assertFailsWith<JsonConvertException> { provider.getPlaylistTracksPage("changed", null) }
+        assertTrue(failure.cause is SerializationException, "a decode failure, not something else")
     }
 
     @Test

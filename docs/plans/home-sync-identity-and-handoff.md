@@ -638,7 +638,7 @@ Media3 keeps the playback service in the foreground for up to 10 minutes after p
 
 ## Appendix D. Links and reading list
 
-Read `docs/plans/home-lan-library-sync.md`, `docs/ARCHITECTURE.md`, and `HANDOVER.md` before editing.
+Read `docs/plans/home-lan-library-sync.md`, `docs/ARCHITECTURE.md`, and `docs/CURRENT_STATE.md` before editing.
 HS3, HS4, HS6, and HS7 get `skills/how/SKILL.md` before the build and `skills/interrogate/SKILL.md` before stack-ready.
 Every owner keeps a trail per `skills/show-me-your-work/SKILL.md`.
 The explorer reports and plan review round 1 are in the T3 child threads of the planning thread, all run on Codex Pro `gpt-6.1-sol`. The prototype ran on Claude Opus 5.5.
