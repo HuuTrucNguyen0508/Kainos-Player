@@ -63,12 +63,18 @@ class FfmpegLoudnessAnalyzerTest {
             val job = launch(kotlinx.coroutines.Dispatchers.IO) {
                 FfmpegLoudnessAnalyzer(script.absolutePath, null).measure(input.absolutePath)
             }
-            while (!pid.exists()) kotlinx.coroutines.delay(10)
+            // The shell creates the file before it writes the pid into it.
+            while (pid.takeIf { it.exists() }?.readText().isNullOrBlank()) kotlinx.coroutines.delay(10)
+            val child = ProcessHandle.of(pid.readText().trim().toLong())
             val started = System.nanoTime()
             job.cancel()
             job.join()
             assertTrue((System.nanoTime() - started) / 1_000_000 < 1500, "cancellation must kill ffmpeg before waiting for its reader")
-            assertTrue(!ProcessHandle.of(pid.readText().trim().toLong()).map { it.isAlive }.orElse(false))
+            // A killed child stays alive until the JVM reaps it, so allow the reaper a moment.
+            child.ifPresent { process ->
+                runCatching { process.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS) }
+                assertTrue(!process.isAlive, "cancellation must kill the analyzer child")
+            }
         } finally { dir.deleteRecursively() }
     }
 

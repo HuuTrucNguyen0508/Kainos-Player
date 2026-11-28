@@ -74,6 +74,8 @@ private val kainosStorage by lazy {
                 Properties().apply {
                     put("foreign_keys", "true")
                     put("journal_mode", "WAL")
+                    // Wait up to 5 s for another connection's write instead of failing at once with SQLITE_BUSY.
+                    put("busy_timeout", "5000")
                 },
                 KainosDatabase.Schema,
             )
