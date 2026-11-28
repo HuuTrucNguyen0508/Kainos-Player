@@ -60,7 +60,7 @@ HOLDS = ("pausing instead of skipping", "rate limited starting")
 # Lines after which the app pauses itself; the pauseTransport that follows is not the listener.
 SYSTEM_PAUSES = ("audio focus LOSS -> PAUSE", "audio focus TRANSIENT_LOSS -> PAUSE", "became noisy")
 # Lines just before a startCurrent the app made by itself rather than for the listener.
-AUTO_ADVANCES = ("natural completion", "advanceAfterTerminalFailure", "librespot advanced to")
+AUTO_ADVANCES = ("natural completion", "advanceAfterTerminalFailure")  # Plus Librespot's "librespot advanced to".
 
 EXPECTED_WINDOW = timedelta(seconds=3)
 SYSTEM_WINDOW = timedelta(milliseconds=100)
@@ -182,7 +182,10 @@ class Scorer:
         self.network: str | None = None
         self.spotify = False
         self.pending: Start | None = None
+        # Sound since: when the app last went to PLAYING. Listening time is counted from
+        # segment_since, which also moves at a network change so each network gets its own share.
         self.playing_since: datetime | None = None
+        self.segment_since: datetime | None = None
         self.playing_network: str | None = None
         self.stop: Stop | None = None
         self.last_expected: datetime | None = None
@@ -224,14 +227,18 @@ class Scorer:
 
     def set_network(self, at: datetime, label: str) -> None:
         if self.playing_since is not None and network_class(label) != network_class(self.network):
-            self.end_playing(at)
-            self.playing_since, self.playing_network = at, label
+            self.count_listening(at)
+            self.segment_since, self.playing_network = at, label
         self.network = label
 
     def end_playing(self, at: datetime) -> None:
         if self.playing_since is None:
             return
-        begin, end = self.playing_since, min(at, self.playing_since + MAX_PLAYING_STRETCH)
+        self.count_listening(at)
+        self.playing_since = self.segment_since = None
+
+    def count_listening(self, at: datetime) -> None:
+        begin, end = self.segment_since, min(at, self.segment_since + MAX_PLAYING_STRETCH)
         if self.since is not None:
             begin = max(begin, self.since)
         if self.until is not None:
@@ -239,7 +246,6 @@ class Scorer:
         if end > begin:
             for bucket in self.buckets(begin, self.playing_network):
                 bucket.listening += end - begin
-        self.playing_since = None
 
     def close_stop(self, at: datetime, how: str) -> None:
         stop, self.stop = self.stop, None
@@ -293,8 +299,10 @@ class Scorer:
         crashed = self.last_crash is not None and self.previous is not None and self.previous - self.last_crash <= CRASH_WINDOW
         died = self.last_crash if crashed else (self.previous or at)
         cause = " after a crash" if crashed else ""
-        # A stop that began moments before the end is the dying process, not a stop of its own.
-        dying = self.stop is not None and at - self.stop.started <= DYING_WINDOW
+        # A stop that began shortly before the crash (or, with no crash, before the restart) is
+        # the dying process, not a stop of its own.
+        dying = self.stop is not None and (
+            (crashed and self.last_crash - self.stop.started <= DYING_WINDOW) or at - self.stop.started <= DYING_WINDOW)
         if dying:
             self.stop = None
         if self.playing_since is not None or dying:
@@ -322,7 +330,7 @@ class Scorer:
 
     def handle(self, at: datetime, tag: str, message: str) -> None:
         if tag == "Crash":
-            self.last_crash = self.last_crash or at
+            self.last_crash = at
             return
         if tag == "Engine":
             if "audio focus GAIN -> RESUME" in message:
@@ -353,6 +361,9 @@ class Scorer:
                 if self.playing_since is not None:
                     self.add(at, drop_episodes_while_playing=1)
             self.last_drop = at
+            return
+        if message.startswith("librespot advanced to"):
+            self.last_auto_advance = at
             return
         if message.startswith("adopted librespot's own advance") and self.pending is not None:
             self.pending.adopted = True
@@ -436,7 +447,6 @@ class Scorer:
     def engine_state(self, at: datetime, status: str, gen: int) -> None:
         if status == "PLAYING":
             self.finish_cascade()
-            self.last_crash = None
             if not self.spotify:
                 return
             if self.pending is not None and self.pending.gen == gen:
@@ -444,7 +454,8 @@ class Scorer:
             if self.stop is not None and self.stop.back_at is None:
                 self.stop.back_at = at
             if self.playing_since is None:
-                self.playing_since, self.playing_network = at, self.network
+                self.playing_since = self.segment_since = at
+                self.playing_network = self.network
             return
         if self.stop is not None and self.stop.back_at is not None:
             # Back for less than MIN_PLAYED: still the same stop.

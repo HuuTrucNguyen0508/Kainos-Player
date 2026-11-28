@@ -239,6 +239,42 @@ class TraceScoreTest(unittest.TestCase):
         self.assertEqual(round(60 / 3600, 2), groups["cellular"]["listening_hours"])
         self.assertEqual(round(120 / 3600, 2), groups["wifi"]["listening_hours"])
 
+    def test_a_stop_right_after_a_network_change_still_counts(self):
+        text = (HEADER + start("10:00:00.000", 1) + at("10:00:00.010", "Librespot", "playTrack 1 on wifi validated")
+                + state("10:00:00.010", "PLAYING", 1)
+                + at("10:01:00.000", "Librespot", "AP connection dropped on cellular validated; librespot is reconnecting")
+                + state("10:01:00.500", "PAUSED", 1) + state("10:01:10.500", "PLAYING", 1)
+                + state("10:02:00.000", "ENDED", 1))
+        total = self.total(text)
+        self.assertEqual(1, total["audible_stops"])
+        self.assertEqual(round(110 / 3600, 2), total["listening_hours"])
+
+    def test_a_crash_during_a_stop_is_a_death_however_late_the_restart(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + state("10:01:00.000", "BUFFERING", 1)
+                + at("10:01:10.000", "Crash", "uncaught on player-queue-1")
+                + at("10:01:10.001", "Session", "engine -> BUFFERING gen=1 (session gen=1 armed=true) pos=1 dur=2")
+                + at("10:02:00.000", "Session", "engine -> IDLE gen=0 (session gen=0 armed=false) pos=0 dur=null"))
+        total = self.total(text)
+        self.assertEqual(1, total["died_while_playing"])
+        self.assertEqual(1, total["died_after_crash"])
+        self.assertEqual(0, total["audible_stops"])
+
+    def test_a_crash_right_before_playing_still_ends_the_process(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + at("10:01:00.000", "Crash", "uncaught on player-queue-1")
+                + start("10:01:00.100", 2) + state("10:01:00.130", "PLAYING", 2)
+                + at("10:01:06.000", "Session", "engine -> IDLE gen=0 (session gen=0 armed=false) pos=0 dur=null"))
+        self.assertEqual(1, self.total(text)["died_after_crash"])
+
+    def test_librespot_moving_on_by_itself_is_not_the_listener(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + state("10:01:00.000", "PAUSED", 1)
+                + at("10:01:05.000", "Librespot", "librespot advanced to 2 by itself") + start("10:01:05.001", 2))
+        total = self.total(text)
+        self.assertEqual(1, total["stops_app_moved_on"])
+        self.assertEqual(0, total["rescues"])
+
     def test_text_report_and_events(self):
         code, out = run("--events", "--by", "network", self.trace(PLAYING))
         self.assertEqual(0, code)
