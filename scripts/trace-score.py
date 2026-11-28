@@ -74,6 +74,8 @@ CASCADE_MIN = 3
 CRASH_WINDOW = timedelta(seconds=60)
 # Android restarts a crashed app about 5 s later.
 DYING_WINDOW = timedelta(seconds=30)
+# The engine's own callbacks can still log a stop just after the crash.
+AFTER_CRASH = timedelta(seconds=5)
 
 
 def network_class(label: str | None) -> str:
@@ -302,7 +304,8 @@ class Scorer:
         # A stop that began shortly before the crash (or, with no crash, before the restart) is
         # the dying process, not a stop of its own.
         dying = self.stop is not None and (
-            (crashed and self.last_crash - self.stop.started <= DYING_WINDOW) or at - self.stop.started <= DYING_WINDOW)
+            (crashed and -AFTER_CRASH <= self.last_crash - self.stop.started <= DYING_WINDOW)
+            or at - self.stop.started <= DYING_WINDOW)
         if dying:
             self.stop = None
         if self.playing_since is not None or dying:

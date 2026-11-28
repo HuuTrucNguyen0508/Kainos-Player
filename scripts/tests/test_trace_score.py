@@ -260,6 +260,15 @@ class TraceScoreTest(unittest.TestCase):
         self.assertEqual(1, total["died_after_crash"])
         self.assertEqual(0, total["audible_stops"])
 
+    def test_a_stop_long_after_a_crash_is_its_own_stop(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + at("10:00:10.000", "Crash", "uncaught on player-queue-1")
+                + state("10:01:00.500", "PAUSED", 1)
+                + at("10:03:00.000", "Session", "engine -> IDLE gen=0 (session gen=0 armed=false) pos=0 dur=null"))
+        total = self.total(text)
+        self.assertEqual(1, total["audible_stops"])
+        self.assertEqual(0, total["died_while_playing"])
+
     def test_a_crash_right_before_playing_still_ends_the_process(self):
         text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
                 + at("10:01:00.000", "Crash", "uncaught on player-queue-1")
