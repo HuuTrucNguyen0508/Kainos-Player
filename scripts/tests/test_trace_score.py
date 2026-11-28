@@ -1,4 +1,4 @@
-"""Check what scripts/trace-score.py counts, on a small hand-written phone trace."""
+"""Check what scripts/trace-score.py counts, on small hand-written phone traces."""
 import importlib.util
 import io
 import json
@@ -14,35 +14,47 @@ trace_score = importlib.util.module_from_spec(spec)
 sys.modules["trace_score"] = trace_score
 spec.loader.exec_module(trace_score)
 
-TRACE = """\
-=== Kainos Player 2026-11-28 | Xiaomi 24122RKC7G | Android 16 (SDK 36) ===
-2026-11-28 10:00:00.000 [Session] engine.play 'One' [SPOTIFY] spotify:1 via SPOTIFY gen=1 (main)
-2026-11-28 10:00:00.010 [Librespot] playTrack 1 on cellular 5G NSA validated (DefaultDispatcher-worker-1)
-2026-11-28 10:00:00.800 [Session] engine -> PLAYING gen=1 (session gen=1 armed=false) pos=0 dur=200000 (main)
-2026-11-28 10:00:00.810 [Session] engine -> BUFFERING gen=1 (session gen=1 armed=true) pos=0 dur=200000 (main)
-2026-11-28 10:00:00.900 [Session] engine -> PLAYING gen=1 (session gen=1 armed=true) pos=0 dur=200000 (main)
-2026-11-28 10:01:00.000 [Librespot] AP connection dropped on cellular 5G NSA validated; librespot is reconnecting (session-packet-receiver)
-2026-11-28 10:01:10.000 [Librespot] AP connection dropped on cellular 5G NSA validated; librespot is reconnecting (session-packet-receiver)
-2026-11-28 10:01:10.100 [Session] engine -> BUFFERING gen=1 (session gen=1 armed=true) pos=70000 dur=200000 (main)
-2026-11-28 10:01:14.100 [Session] engine -> PLAYING gen=1 (session gen=1 armed=true) pos=70000 dur=200000 (main)
-2026-11-28 10:02:00.000 [Session] engine -> PAUSED gen=1 (session gen=1 armed=true) pos=116000 dur=200000 (main)
-2026-11-28 10:02:05.000 [Session] togglePlayPause buffering=false isPlaying=false (main)
-2026-11-28 10:02:05.000 [Session] playTransport buffering=false isPlaying=false engine=PAUSED (main)
-2026-11-28 10:02:06.000 [Session] engine -> PLAYING gen=1 (session gen=1 armed=true) pos=116000 dur=200000 (main)
-2026-11-28 10:03:00.000 [Session] pauseTransport engine=PLAYING gen=1 track='One' (main)
-2026-11-28 10:03:00.010 [Session] engine -> PAUSED gen=1 (session gen=1 armed=true) pos=170000 dur=200000 (main)
-2026-11-28 10:10:00.000 [Session] engine.play 'Two' [SPOTIFY] spotify:2 via SPOTIFY gen=2 (main)
-2026-11-28 10:10:00.010 [Engine] Spotify Connect playback failed: Spotify in-app playback needs a one-time librespot sign-in. Open Settings. (worker)
-2026-11-28 10:10:00.020 [Session] advanceAfterTerminalFailure -> skip to 3 (failed=1) (main)
-2026-11-28 10:10:00.030 [Session] engine.play 'Three' [SPOTIFY] spotify:3 via SPOTIFY gen=3 (main)
-2026-11-28 10:10:00.040 [Engine] Spotify Connect playback failed: Spotify in-app playback needs a one-time librespot sign-in. Open Settings. (worker)
-2026-11-28 10:10:00.050 [Session] advanceAfterTerminalFailure -> skip to 4 (failed=2) (main)
-2026-11-28 10:10:00.060 [Session] engine.play 'Four' [SPOTIFY] spotify:4 via SPOTIFY gen=4 (main)
-2026-11-28 10:10:00.070 [Session] advanceAfterTerminalFailure -> skip to 5 (failed=3) (main)
-2026-11-28 10:10:00.080 [Session] engine.play 'Five' [LOCAL] local:5 via LOCAL gen=5 (main)
-2026-11-28 10:10:00.090 [Session] engine -> PLAYING gen=5 (session gen=5 armed=false) pos=0 dur=200000 (main)
-2026-11-28 10:20:00.000 [Librespot] AP refused the login: TryAnotherAP (worker)
-"""
+HEADER = "=== Kainos Player 2026-11-28 | Xiaomi 24122RKC7G | Android 16 (SDK 36) ===\n"
+
+
+def at(clock, tag, message):
+    return f"2026-11-28 {clock} [{tag}] {message} (main)\n"
+
+
+def start(clock, gen, title="One", source="SPOTIFY"):
+    return (at(clock, "Session", f"startCurrent '{title}' [{source}] x:{gen} gen={gen} (cancel previous job + engine.stopForTransition)")
+            + at(clock, "Session", f"engine.play '{title}' [{source}] x:{gen} via {source} gen={gen}"))
+
+
+def state(clock, status, gen):
+    return at(clock, "Session", f"engine -> {status} gen={gen} (session gen={gen} armed=true) pos=1 dur=200000")
+
+
+# One Spotify song: a start-up flap, a two-drop episode with a 4 s stall that comes back by itself,
+# a stop the listener taps, a stop that returns for under 2 s and stalls again (one stop), then
+# the listener's own pause (not a stop).
+PLAYING = (
+    HEADER
+    + start("10:00:00.000", 1)
+    + at("10:00:00.010", "Librespot", "playTrack 1 on cellular 5G NSA validated")
+    + state("10:00:00.800", "PLAYING", 1)
+    + state("10:00:00.810", "BUFFERING", 1)
+    + state("10:00:00.900", "PLAYING", 1)
+    + at("10:01:00.000", "Librespot", "AP connection dropped on cellular 5G NSA validated; librespot is reconnecting")
+    + at("10:01:10.000", "Librespot", "AP connection dropped on cellular 5G NSA validated; librespot is reconnecting")
+    + state("10:01:10.100", "BUFFERING", 1)
+    + state("10:01:14.100", "PLAYING", 1)
+    + state("10:02:00.000", "PAUSED", 1)
+    + at("10:02:05.000", "Session", "togglePlayPause buffering=false isPlaying=false")
+    + at("10:02:05.000", "Session", "playTransport buffering=false isPlaying=false engine=PAUSED")
+    + state("10:02:06.000", "PLAYING", 1)
+    + state("10:02:30.000", "BUFFERING", 1)
+    + state("10:02:31.000", "PLAYING", 1)
+    + state("10:02:31.500", "BUFFERING", 1)
+    + state("10:02:40.000", "PLAYING", 1)
+    + at("10:03:00.000", "Session", "pauseTransport engine=PLAYING gen=1 track='One'")
+    + state("10:03:00.010", "PAUSED", 1)
+)
 
 
 def run(*args):
@@ -55,64 +67,120 @@ def run(*args):
 class TraceScoreTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        self.trace = Path(self.dir.name, "playback-trace.log")
-        self.trace.write_text(TRACE)
 
     def tearDown(self):
         self.dir.cleanup()
 
-    def total(self, *extra):
-        code, out = run("--json", *extra, str(self.trace))
+    def trace(self, text, name="playback-trace.log"):
+        path = Path(self.dir.name, name)
+        path.write_text(text)
+        return str(path)
+
+    def total(self, text, *extra):
+        code, out = run("--json", *extra, self.trace(text))
         self.assertEqual(0, code)
         return json.loads(out)["total"]
 
-    def test_counts_each_kind_once(self):
-        total = self.total()
-        self.assertEqual(4, total["starts"], "the local start is not a Spotify start")
-        self.assertEqual(3, total["failed_starts"])
+    def test_stops_drops_and_listening(self):
+        total = self.total(PLAYING)
+        self.assertEqual(1, total["starts"])
+        self.assertEqual(0.8, total["loaded_start_p50_s"])
         self.assertEqual(1, total["drop_episodes"], "drops 10 s apart are one episode")
         self.assertEqual(1, total["drop_episodes_while_playing"])
-        # The 4 s stall recovered alone, the pause needed a tap, the user's own pause is not a stop,
-        # and the 10 ms start-up flap is ignored.
-        self.assertEqual(2, total["audible_stops"])
-        self.assertEqual(1, total["stops_recovered_alone"])
-        self.assertEqual(1, total["stops_needing_a_tap"])
-        self.assertEqual(0, total["stops_never_recovered"])
-        self.assertEqual(1, total["skip_cascades"])
-        self.assertEqual(3, total["longest_cascade"])
-        self.assertEqual(1, total["sign_in_lost"], "two sign-in failures a moment apart are one loss")
-        self.assertEqual({"TryAnotherAP": 1}, total["login_refusals"])
-        self.assertEqual(0.8, total["start_p50_s"])
+        self.assertEqual(3, total["audible_stops"], "the start-up flap and the listener's pause are not stops")
+        self.assertEqual(2, total["stops_back_alone"], "the stall, and the stop whose first return lasted under 2 s")
+        self.assertEqual(1, total["stops_back_after_tap"])
+        self.assertEqual(1, total["rescues"])
+        # 10:00:00.8 to 10:03:00 minus the stalls (4 s, 6 s, 1 s and 8.5 s) is about 159 s.
+        self.assertAlmostEqual(159 / 3600, total["listening_hours"], places=2)
 
-    def test_listening_time_stops_at_each_pause(self):
-        hours = self.total()["listening_hours"]
-        # 10:00:00.8 to 10:03:00, minus the 4 s stall and the 6 s pause, is about 170 s.
-        self.assertAlmostEqual(170 / 3600, hours, places=2)
+    def test_a_window_still_knows_music_was_playing(self):
+        total = self.total(PLAYING, "--since", "2026-11-28 10:02")
+        self.assertEqual(0, total["starts"], "the start was before the window")
+        total = self.total(PLAYING, "--since", "2026-11-28 10:01")
+        self.assertEqual(1, total["drop_episodes_while_playing"])
+        self.assertEqual(3, total["audible_stops"])
 
     def test_an_overlapping_export_is_counted_once(self):
-        copy = Path(self.dir.name, "playback-trace (2).log")
-        copy.write_text(TRACE)
-        code, out = run("--json", str(self.trace), str(copy))
+        first = self.trace(PLAYING)
+        second = self.trace(PLAYING, "playback-trace (2).log")
+        code, out = run("--json", first, second)
         self.assertEqual(0, code)
-        self.assertEqual(self.total(), json.loads(out)["total"])
+        self.assertEqual(self.total(PLAYING), json.loads(out)["total"])
 
-    def test_since_drops_earlier_events(self):
-        total = self.total("--since", "2026-11-28 10:05")
-        self.assertEqual(3, total["starts"])
-        self.assertEqual(0, total["drop_episodes"])
+    def test_a_cold_start_is_a_death_not_a_stop(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + at("10:01:00.000", "Crash", "uncaught on player-queue-1")
+                + at("10:01:05.000", "Session", "engine -> IDLE gen=0 (session gen=0 armed=false) pos=0 dur=null")
+                + at("10:01:07.000", "Session", "installPaused items=2 index=0 pos=0 track='One'")
+                + at("10:01:09.000", "Session", "playTransport buffering=false isPlaying=false engine=IDLE")
+                + start("10:01:09.000", 2) + state("10:01:10.000", "PLAYING", 2))
+        total = self.total(text)
+        self.assertEqual(1, total["died_while_playing"])
         self.assertEqual(0, total["audible_stops"])
+        self.assertEqual(1, total["rescues"])
+        self.assertEqual(round(59 / 3600, 2), total["listening_hours"], "listening ends at the crash")
 
-    def test_by_network_splits_the_table(self):
-        code, out = run("--json", "--by", "network", str(self.trace))
-        self.assertEqual(0, code)
-        self.assertEqual(["cellular"], list(json.loads(out)["by_network"]))
+    def test_the_listeners_skips_break_a_cascade(self):
+        def fail(clock, gen):
+            return (start(clock, gen) + at(clock, "Engine", "Spotify Connect playback failed: Spotify in-app playback needs a one-time librespot sign-in.")
+                    + at(clock, "Session", f"advanceAfterTerminalFailure -> skip to {gen + 1} (failed=1)"))
+        text = (HEADER + fail("10:00:00.000", 1) + fail("10:00:00.100", 2)
+                + at("10:00:01.000", "Session", "skipToNext")
+                + fail("10:00:01.000", 3) + fail("10:00:01.100", 4) + fail("10:00:01.200", 5)
+                + start("10:00:01.300", 6, "Local", "LOCAL"))
+        total = self.total(text)
+        self.assertEqual(1, total["skip_cascades"])
+        self.assertEqual(3, total["longest_cascade"])
+        self.assertEqual(5, total["failed_starts"])
+        self.assertEqual(1, total["sign_in_lost"], "sign-in failures a moment apart are one loss")
 
-    def test_text_report_lists_events(self):
-        code, out = run("--events", str(self.trace))
+    def test_adopted_starts_stay_out_of_the_load_time(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:02.000", "PLAYING", 1)
+                + at("10:03:00.000", "Session", "natural completion of 'One'")
+                + start("10:03:00.000", 2)
+                + at("10:03:00.010", "Librespot", "adopted librespot's own advance to 2 in 0 ms; no load")
+                + state("10:03:00.020", "PLAYING", 2))
+        total = self.total(text)
+        self.assertEqual(2, total["starts"])
+        self.assertEqual(1, total["adopted_starts"])
+        self.assertEqual(2.0, total["loaded_start_p50_s"])
+
+    def test_a_hung_start_the_listener_replaces_is_a_failure_and_a_rescue(self):
+        text = (HEADER + start("10:00:00.000", 1)
+                + at("10:00:20.000", "Session", "skipToNext")
+                + start("10:00:20.000", 2) + state("10:00:21.000", "PLAYING", 2))
+        total = self.total(text)
+        self.assertEqual(1, total["hung_starts"])
+        self.assertEqual(1, total["failed_starts"])
+        self.assertEqual(1, total["rescues"])
+
+    def test_a_resume_on_audio_focus_is_not_a_tap(self):
+        text = (HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1)
+                + state("10:01:00.000", "PAUSED", 1)
+                + at("10:01:30.000", "Engine", "Spotify audio focus GAIN -> RESUME")
+                + at("10:01:30.000", "Session", "playTransport buffering=false isPlaying=false engine=PAUSED")
+                + state("10:01:30.010", "PLAYING", 1) + state("10:02:00.000", "PLAYING", 1))
+        total = self.total(text)
+        self.assertEqual(1, total["stops_back_alone"])
+        self.assertEqual(0, total["rescues"])
+
+    def test_an_export_that_ends_mid_stop_is_unobserved(self):
+        text = HEADER + start("10:00:00.000", 1) + state("10:00:01.000", "PLAYING", 1) + state("10:01:00.000", "PAUSED", 1)
+        total = self.total(text)
+        self.assertEqual(1, total["stops_unobserved"])
+        self.assertEqual(0, total["rescues"])
+
+    def test_old_drop_lines_without_a_network_count(self):
+        text = HEADER + at("10:00:00.000", "Librespot", "AP connection dropped; librespot is reconnecting")
+        self.assertEqual(1, self.total(text)["drop_episodes"])
+
+    def test_text_report_and_events(self):
+        code, out = run("--events", "--by", "network", self.trace(PLAYING))
         self.assertEqual(0, code)
-        self.assertIn("Audible stops       2:", out)
-        self.assertIn("skip cascade of 3", out)
-        self.assertIn("Spotify sign-in lost", out)
+        self.assertIn("Audible stops       3:", out)
+        self.assertIn("stop, back after tap in 6.0 s (cellular)", out)
+        self.assertIn("cellular", out.split("by network")[1])
 
 
 if __name__ == "__main__":
