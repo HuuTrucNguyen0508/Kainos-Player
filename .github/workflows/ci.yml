@@ -37,10 +37,11 @@ jobs:
           # The shallow checkout counts one commit. CI artifacts are never shipped.
           ./gradlew jvmTest :core:playback:testAndroidHostTest :core:data:verifyCommonMainKainosDatabaseMigration :desktopApp:createDistributable :androidApp:assembleDebug :androidApp:assembleOptimized :androidApp:lintDebug -PkainosVersionCode=${{ github.run_number }} --stacktrace
 
-      - name: Launcher and release gate tests
+      - name: Launcher, release gate and trace score tests
         run: |
           python3 scripts/tests/test_launcher.py
           python3 scripts/tests/test_android_release_gate.py
+          python3 scripts/tests/test_trace_score.py
 
       - uses: astral-sh/setup-uv@v6
 

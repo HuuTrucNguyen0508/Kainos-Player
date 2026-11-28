@@ -88,6 +88,7 @@ Run the checks with the commands under **Development and diagnostics** in the [R
 
 - Desktop GUI runs: `logs/desktop-run-latest.log`. `--hub-only` runs: `logs/hub-run-latest.log`. Both are gitignored, as are `hs_err_pid*.log` crash files.
 - Phone: Settings → Advanced → Playback log (shareable), or the `KainosTrace` logcat tag. The owner drops phone screenshots and shared logs in `~`.
+- Score those traces with `scripts/trace-score.py` (default `~/playback-trace*.log`; `--since`, `--by day|network`, `--events`, `--json`): Spotify listening hours, starts and failures, AP drop episodes, audible stops (recovered alone, needed a tap, never recovered), skip cascades and lost sign-ins. Baseline over every trace up to 2026-11-25: 18.8 listening hours, 9.7 drop episodes and 1.6 rescues per listening hour, 43 audible stops, 3 skip cascades.
 - Per-connection Home sync detail is off unless `KAINOS_TRACE_DEBUG=1` on desktop.
 - Echo gateway: the main checkout's `tools/echo-gateway` under `kainos-echo-gateway.service`; now-playing API on `127.0.0.1:8788`.
 - The launcher runs the checkout it was installed from and only rebuilds with `--rebuild`. After pulling, run `scripts/install-librespot.sh` and `scripts/install-yt-dlp.sh`.
