@@ -28,9 +28,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import io.ktor.serialization.JsonConvertException
+import kotlinx.serialization.SerializationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -566,7 +567,8 @@ class SpotifyProviderTest {
             respondJson("""{"items":[{"item":{"id":"a","type":"track"}}],"total":1,"next":null}""")
         }
 
-        assertFails { provider.getPlaylistTracksPage("changed", null) }
+        val failure = assertFailsWith<JsonConvertException> { provider.getPlaylistTracksPage("changed", null) }
+        assertTrue(failure.cause is SerializationException, "a decode failure, not something else")
     }
 
     @Test

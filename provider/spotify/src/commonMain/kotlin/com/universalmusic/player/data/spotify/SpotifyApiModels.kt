@@ -118,7 +118,7 @@ internal object CatalogueTrackOrNull : KSerializer<SpotifyTrack?> {
         val entry = element as? JsonObject
         val notCatalogue = entry != null && (
             entry["is_local"]?.jsonPrimitive?.booleanOrNull == true ||
-                (entry["id"] ?: JsonNull) is JsonNull ||
+                entry["id"] is JsonNull ||
                 entry["type"]?.jsonPrimitive?.contentOrNull.let { it != null && it != "track" }
             )
         return if (notCatalogue) null else json.json.decodeFromJsonElement(track, element)
