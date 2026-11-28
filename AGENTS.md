@@ -37,6 +37,6 @@
 
 ## Current state
 
-- `docs/CURRENT_STATE.md` is the status page (what works, what does not, how each claim was checked); `HANDOVER.md` at the repo root is the short current handover; October's storage-redesign handovers are archived under `docs/handovers/`. Everything merged on 2026-11-11 (see `git log --first-parent main`) is unverified on the phone until the owner tests it.
+- `docs/CURRENT_STATE.md` is the status page and the handover (what works, what does not, how each claim was checked, owner decisions, logs, checks); old handovers, including the last root `HANDOVER.md` (2026-11-12), are archived under `docs/handovers/`. Everything merged on 2026-11-11 (see `git log --first-parent main`) is unverified on the phone until the owner tests it.
 - Module ownership: `core:model` has contracts/DTOs/platform primitives (including `data.sync` packages); `core:data` has stores/database/repositories/caches; `core:playback` has transport/queue and native engines; `provider:{local,spotify,youtube}` has provider implementations; `sync` has LAN/vault runtime; `shared` has UI/presenters/`AppContainer`. App modules depend only on `shared`; core modules have no provider or sync implementation dependency. `build-logic` supplies `kainos.kmp.library`. See `docs/ARCHITECTURE.md`.
 - Root `./gradlew jvmTest` covers every module; `:shared:jvmTest` covers only UI/presenters. CI also runs `:core:data:verifyCommonMainKainosDatabaseMigration`, desktop `createDistributable`, Android assembly and lint.

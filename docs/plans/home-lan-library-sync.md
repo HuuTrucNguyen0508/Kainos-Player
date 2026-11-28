@@ -176,4 +176,4 @@ The full JVM test suite passes across the extracted modules. Live loopback HTTPS
 
 A `--hub-only` process binds no media controls, restores no session and starts no downloads, and it exits 0 only when another process holds the hub's owner lock; a real failure to listen still exits 1. The systemd unit has `StartLimitIntervalSec=600` and `StartLimitBurst=5`. A GUI that stops the enabled unit refreshes a stale unit file before the unit restarts on close.
 
-See [module ownership](../ARCHITECTURE.md) for the units, and the root `HANDOVER.md` for the current state and what remains to test.
+See [module ownership](../ARCHITECTURE.md) for the units, and `docs/CURRENT_STATE.md` for the current state and what remains to test.
