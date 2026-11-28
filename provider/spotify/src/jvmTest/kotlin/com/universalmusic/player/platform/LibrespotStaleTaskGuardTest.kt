@@ -121,11 +121,11 @@ class LibrespotStaleTaskGuardTest {
     @Test fun staleLibrespotTasksNoLongerKillTheAppButOtherCrashesStillDo() {
         val original = Thread.getDefaultUncaughtExceptionHandler()
         val forwarded = mutableListOf<Throwable>()
-        var deadSinks = 0
+        var rebuilds = 0
         try {
             Thread.setDefaultUncaughtExceptionHandler { _, error -> forwarded += error }
             installLibrespotStaleTaskGuard()
-            installLibrespotStaleTaskGuard(onAudioSinkDied = { deadSinks++ })
+            installLibrespotStaleTaskGuard(onPlayerWorkerDied = { rebuilds++ })
             for ((name, failure) in listOf(
                 "player-queue-146042085" to endOfContextFailure(),
                 "player-session-45586647" to closedSessionLoadRetry(),
@@ -136,7 +136,7 @@ class LibrespotStaleTaskGuardTest {
                 thread.join()
             }
             assertEquals(emptyList(), forwarded)
-            assertEquals(1, deadSinks)
+            assertEquals(1, rebuilds)
 
             val handler = Thread.getDefaultUncaughtExceptionHandler()
             val thread = Thread.currentThread()
@@ -149,7 +149,7 @@ class LibrespotStaleTaskGuardTest {
                 listOf("IllegalStateException", "RejectedExecutionException", "RejectedExecutionException", "IllegalStateException", "RuntimeException"),
                 forwarded.map { it::class.simpleName },
             )
-            assertEquals(1, deadSinks)
+            assertEquals(1, rebuilds)
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(original)
         }
