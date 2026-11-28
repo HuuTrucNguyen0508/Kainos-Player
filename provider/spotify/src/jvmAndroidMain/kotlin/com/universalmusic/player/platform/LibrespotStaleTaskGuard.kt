@@ -13,27 +13,17 @@ import java.util.IdentityHashMap
  * causes. Other failures go to the previous handler.
  */
 internal fun installLibrespotStaleTaskGuard(onPlayerWorkerDied: () -> Unit = {}) {
-    val current = Thread.getDefaultUncaughtExceptionHandler()
-    if (current is StaleTaskGuard) current.onPlayerWorkerDied = onPlayerWorkerDied
-    else Thread.setDefaultUncaughtExceptionHandler(StaleTaskGuard(current, onPlayerWorkerDied))
-}
-
-private class StaleTaskGuard(
-    private val delegate: Thread.UncaughtExceptionHandler?,
-    @Volatile var onPlayerWorkerDied: () -> Unit,
-) : Thread.UncaughtExceptionHandler {
-    override fun uncaughtException(thread: Thread, error: Throwable) {
+    installUncaughtExceptionGuard { thread, error ->
         val name = thread.name
         val isPlayerWorker = name.startsWith("player-queue-") ||
             name.startsWith("player-session-") || name.startsWith("player-audio-sink")
-        if (!isPlayerWorker || !error.hasLibrespotFrame()) {
-            delegate?.uncaughtException(thread, error)
-            return
-        }
+        if (!isPlayerWorker || !error.isRecoverableLibrespotFailure()) return@installUncaughtExceptionGuard false
 
         when {
             error.isEndOfContextAdvance() ->
                 PlaybackTrace.log("Librespot", "end of context: librespot's own advance failed; Kainos loads the next track")
+            error.isStaleMetadataEnrichment() ->
+                PlaybackTrace.log("Librespot", "end of context: librespot tried to enrich metadata after the track ended")
             error.isClosedSessionLoadRetry() ->
                 PlaybackTrace.log("Librespot", "closed session: librespot's load retry was rejected; Kainos already moved on")
             error.isClosedStreamRead() ->
@@ -49,17 +39,21 @@ private class StaleTaskGuard(
                 onPlayerWorkerDied()
             }
         }
+        true
     }
 }
 
-private fun Throwable.hasLibrespotFrame(): Boolean {
+private fun Throwable.isRecoverableLibrespotFailure(): Boolean {
+    if (this is VirtualMachineError) return false
     val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+    var hasLibrespotFrame = false
     var error: Throwable? = this
     while (error != null && seen.add(error)) {
-        if (error.stackTrace.any { it.className.startsWith("xyz.gianlu.librespot.") }) return true
+        if (error is VirtualMachineError) return false
+        if (!hasLibrespotFrame) hasLibrespotFrame = error.stackTrace.any { it.className.startsWith("xyz.gianlu.librespot.") }
         error = error.cause
     }
-    return false
+    return hasLibrespotFrame
 }
 
 private fun Throwable.isEndOfContextAdvance(): Boolean =
@@ -67,6 +61,15 @@ private fun Throwable.isEndOfContextAdvance(): Boolean =
         message.orEmpty().startsWith("Cannot set output for PlayerQueueEntry") &&
         hasFrame(PLAYER_SESSION) { it == "advance" } &&
         hasFrame(PLAYER_SESSION) { it == "playbackEnded" }
+
+private fun Throwable.isStaleMetadataEnrichment(): Boolean =
+    this is UnsupportedOperationException &&
+        hasFrame("com.google.protobuf.MapField") { it == "ensureMutable" } &&
+        hasFrame("com.spotify.connectstate.Player\$ProvidedTrack\$Builder") { it == "putMetadata" } &&
+        hasFrame(STATE_WRAPPER) { it == "enrichWithMetadata" } &&
+        hasFrame(PLAYER_SESSION) { it == "advance" } &&
+        hasFrame(PLAYER_SESSION) { it == "playbackEnded" } &&
+        hasFrame(PLAYER_QUEUE_ENTRY) { it == "run" }
 
 /** A running executor would accept the task, so a rejection names a shut-down queue. */
 private fun Throwable.isClosedSessionLoadRetry(): Boolean =

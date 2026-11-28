@@ -631,9 +631,9 @@ internal class AndroidLibrespotPlaybackHost(
         val oldSession = session
         player = null
         session = null
-        playerWorkerDied = false
         runCatching { oldPlayer?.close() }
         runCatching { oldSession?.close() }
+        playerWorkerDied = false
     }
 
     /** The new receiver has a new device id and holds no track; the engine sees the old one pause. */
