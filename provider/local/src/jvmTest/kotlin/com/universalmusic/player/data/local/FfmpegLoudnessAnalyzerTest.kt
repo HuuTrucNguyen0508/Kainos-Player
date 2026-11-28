@@ -55,7 +55,7 @@ class FfmpegLoudnessAnalyzerTest {
         val dir = Files.createTempDirectory("kainos-cancel-").toFile()
         val pid = File(dir, "pid")
         val script = File(dir, "analyzer").apply {
-            writeText("#!/bin/sh\necho $$ > '${pid.absolutePath}'\nexec sleep 4\n")
+            writeText("#!/bin/sh\necho $$ > '${pid.absolutePath}'\nexec sleep 30\n")
             setExecutable(true)
         }
         val input = File(dir, "input").apply { writeText("audio") }
@@ -63,17 +63,17 @@ class FfmpegLoudnessAnalyzerTest {
             val job = launch(kotlinx.coroutines.Dispatchers.IO) {
                 FfmpegLoudnessAnalyzer(script.absolutePath, null).measure(input.absolutePath)
             }
-            // The shell creates the file before it writes the pid into it.
-            while (pid.takeIf { it.exists() }?.readText().isNullOrBlank()) kotlinx.coroutines.delay(10)
-            val child = ProcessHandle.of(pid.readText().trim().toLong())
-            val started = System.nanoTime()
-            job.cancel()
-            job.join()
-            assertTrue((System.nanoTime() - started) / 1_000_000 < 1500, "cancellation must kill ffmpeg before waiting for its reader")
-            // A killed child stays alive until the JVM reaps it, so allow the reaper a moment.
-            child.ifPresent { process ->
-                runCatching { process.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS) }
-                assertTrue(!process.isAlive, "cancellation must kill the analyzer child")
+            val child = assertNotNull(ProcessHandle.of(awaitPid(pid)).orElse(null), "the analyzer must be running")
+            try {
+                val started = System.nanoTime()
+                job.cancel()
+                job.join()
+                assertTrue((System.nanoTime() - started) / 1_000_000 < 1500, "cancellation must kill ffmpeg before waiting for its reader")
+                // A killed child stays alive until the JVM reaps it, so allow the reaper a moment.
+                runCatching { child.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS) }
+                assertTrue(!child.isAlive, "cancellation must kill the analyzer child")
+            } finally {
+                child.destroyForcibly()
             }
         } finally { dir.deleteRecursively() }
     }
@@ -97,12 +97,22 @@ class FfmpegLoudnessAnalyzerTest {
                 script.absolutePath, input.absolutePath, pid.absolutePath).inheritIO().start()
             assertTrue(fixture.waitFor(15, java.util.concurrent.TimeUnit.SECONDS))
             assertEquals(0, fixture.exitValue())
-            val process = ProcessHandle.of(pid.readText().trim().toLong())
+            val process = ProcessHandle.of(awaitPid(pid))
             try { assertTrue(!process.map { it.isAlive }.orElse(false), "quit must kill the analyzer child") }
             finally { process.ifPresent { it.destroyForcibly() } }
         } finally { dir.deleteRecursively() }
     }
 
+
+    /** The shell creates the pid file before it writes the pid into it. */
+    private fun awaitPid(file: File): Long {
+        val deadline = System.nanoTime() + 10_000_000_000L
+        while (System.nanoTime() < deadline) {
+            file.takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()?.let { return it }
+            Thread.sleep(10)
+        }
+        error("the analyzer never wrote its pid")
+    }
 }
 
 
