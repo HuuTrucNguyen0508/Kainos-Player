@@ -73,8 +73,8 @@ internal class AndroidLibrespotPlaybackHost(
         private set
     @Volatile private var session: Session? = null
     @Volatile private var player: Player? = null
-    /** Set by [installLibrespotStaleTaskGuard] when the current player's audio thread died. */
-    @Volatile private var audioSinkDied = false
+    /** Set by [installLibrespotStaleTaskGuard] when a player worker dies and the receiver needs a rebuild. */
+    @Volatile private var playerWorkerDied = false
     /** playTrack reports a failed load itself, so its PANIC must not fail the track first. */
     @Volatile private var loadingDirectly = false
 
@@ -469,9 +469,9 @@ internal class AndroidLibrespotPlaybackHost(
 
     private suspend fun receiverForLoad(replacing: Player?): Player? = mutex.withLock {
         val reconnecting = session?.reconnecting() == true
-        if (player != null && (audioSinkDied || rebuildBeforeLoad || reconnecting || player === replacing)) {
+        if (player != null && (playerWorkerDied || rebuildBeforeLoad || reconnecting || player === replacing)) {
             val reason = when {
-                audioSinkDied -> " (its audio thread died)"
+                playerWorkerDied -> " (a player worker died)"
                 rebuildBeforeLoad -> " (the network changed)"
                 reconnecting -> " (its connection to Spotify is down)"
                 else -> ""
@@ -631,9 +631,9 @@ internal class AndroidLibrespotPlaybackHost(
         val oldSession = session
         player = null
         session = null
-        audioSinkDied = false
         runCatching { oldPlayer?.close() }
         runCatching { oldSession?.close() }
+        playerWorkerDied = false
     }
 
     /** The new receiver has a new device id and holds no track; the engine sees the old one pause. */
@@ -1026,8 +1026,8 @@ internal class AndroidLibrespotPlaybackHost(
                         apAddress.set(LibrespotApSocket.of(createdSession)?.localAddress)
                     }
                 })
-                // Autoplay is off and Kainos loads each track itself, so librespot's own follow-up tasks can fail.
-                installLibrespotStaleTaskGuard(onAudioSinkDied = { audioSinkDied = true })
+                // Keep the app running if a librespot player worker dies. Rebuild the receiver on the next load.
+                installLibrespotStaleTaskGuard(onPlayerWorkerDied = { playerWorkerDied = true })
                 val playerStarted = System.nanoTime()
                 val createdPlayer = Player(playerConf, createdSession)
                 createdPlayer.addEventsListener(LibrespotEventsTrace())

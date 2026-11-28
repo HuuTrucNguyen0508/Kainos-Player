@@ -29,16 +29,10 @@ actual fun sharePlaybackTrace(): Boolean = AndroidPlaybackTraceFile.share()
 
 internal actual fun flushPlaybackTrace() = AndroidPlaybackTraceFile.flush()
 
-actual fun installCrashLogging() {
-    val previous = Thread.getDefaultUncaughtExceptionHandler()
-    if (previous !is CrashLogHandler) Thread.setDefaultUncaughtExceptionHandler(CrashLogHandler(previous))
-}
+actual fun installCrashLogging() = enableCrashLogging()
 
-private class CrashLogHandler(private val previous: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
-    override fun uncaughtException(thread: Thread, cause: Throwable) {
-        logCrash(thread.name, cause)
-        previous?.uncaughtException(thread, cause)
-    }
+internal fun forwardLoggedCrash(previous: Thread.UncaughtExceptionHandler?, thread: Thread, cause: Throwable) {
+    previous?.uncaughtException(thread, cause)
 }
 
 actual fun clearPlaybackTrace() = AndroidPlaybackTraceFile.clear()
