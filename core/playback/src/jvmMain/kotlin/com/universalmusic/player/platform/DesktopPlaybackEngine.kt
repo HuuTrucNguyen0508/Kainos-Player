@@ -5,6 +5,7 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
+import com.universalmusic.player.domain.playback.holdCause
 import com.universalmusic.player.domain.playback.PlaybackEngine
 import com.universalmusic.player.domain.playback.PreparedPlayback
 import kotlinx.serialization.encodeToString
@@ -101,7 +102,10 @@ class DesktopPlaybackEngine internal constructor(
             throw cancelled
         } catch (failure: Throwable) {
             if (transport.activeGeneration == playGeneration) {
-                transport.publish(transport.current.copy(status = EngineStatus.FAILED, error = failure.message))
+                val hold = failure.holdCause()
+                transport.publish(
+                    transport.current.copy(status = EngineStatus.FAILED, error = (hold ?: failure).message, failureHoldsEntry = hold != null),
+                )
             }
             throw failure
         }

@@ -112,7 +112,7 @@ class PlayerSession(
             startCurrent(ListeningChange.AUTOMATIC, applyResumePosition = true)
         },
         onTerminalFailure = { generation -> advanceAfterTerminalFailure(generation) },
-        onRateLimited = { generation, target -> pauseAfterRateLimit(generation, target) },
+        onProviderHold = { generation, target -> pauseOnProviderHold(generation, target) },
     )
     private val remoteLoader = RemoteSessionLoader(
         engine, persistence, ledger, nowPlaying, confineTo, clock,
@@ -252,7 +252,7 @@ class PlayerSession(
                 val current = _nowPlaying.value.resolved ?: return
                 val reason = engineState.error
                 trace("engine FAILED for ${current.track.traceLabel()}: $reason -> fallback")
-                startFallback(current, reason, eventGeneration)
+                startFallback(current, reason, eventGeneration, hold = reason.orEmpty().takeIf { engineState.failureHoldsEntry })
             }
             else -> Unit
         }
@@ -963,13 +963,13 @@ class PlayerSession(
         return playJob
     }
 
-    private fun startFallback(current: ResolvedPlayback, reason: String?, generation: Long) {
+    private fun startFallback(current: ResolvedPlayback, reason: String?, generation: Long, hold: String? = null) {
         val target = startupTarget?.let { StartupTarget(it.positionMs) }
         playJob?.cancel()
         startupTarget = target
         playJob = scope.launch(sessionContext) {
             try {
-                starter.tryFallback(current, reason, generation, target)
+                starter.tryFallback(current, reason, generation, target, hold)
             } finally {
                 if (startupTarget === target) startupTarget = null
             }
@@ -977,12 +977,13 @@ class PlayerSession(
     }
 
     /**
-     * The provider asked to wait. The next track would hit the same API and extend the limit, so
-     * this entry stays current and paused; Play starts it again at the same position.
+     * The provider cannot play anything right now (a rate limit, or its player is signed out or
+     * cannot reach its servers). The next track would fail the same way, so this entry stays
+     * current and paused; Play starts it again at the same position.
      */
-    private fun pauseAfterRateLimit(generation: Long, target: StartupTarget?) {
+    private fun pauseOnProviderHold(generation: Long, target: StartupTarget?) {
         if (generation != turn.generation) return
-        trace("rate limited starting ${_nowPlaying.value.track.traceLabel()}; pausing instead of skipping")
+        trace("provider cannot play ${_nowPlaying.value.track.traceLabel()}; pausing instead of skipping")
         failedItemIds.clear()
         pendingResumePositionMs = target?.positionMs
         beginTransition()

@@ -14,6 +14,7 @@ import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.SearchResult
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.ProviderRateLimitedException
+import com.universalmusic.player.domain.playback.ProviderUnavailableException
 import com.universalmusic.player.domain.playback.SpotifyObservedPlayback
 import com.universalmusic.player.domain.provider.AuthSession
 import com.universalmusic.player.domain.provider.AuthenticatingProvider
@@ -512,7 +513,7 @@ class SpotifyProvider(
 
     private fun ensureWithinConnectDeadline(deadlineMs: Long) {
         if (currentTimeMillis() > deadlineMs) {
-            error(
+            throw ProviderUnavailableException(
                 "Spotify playback timed out while starting the in-app receiver or Connect transfer. " +
                     "Check Settings → Music sources, then try again.",
             )
@@ -727,7 +728,7 @@ class SpotifyProvider(
                     waitForNamedConnectDevice(token, name, deadlineMs)?.id
                 }
                 if (deviceId.isNullOrBlank()) {
-                    webPlaybackFailureMessage()?.let { error(it) }
+                    webPlaybackFailureMessage()?.let { throw ProviderUnavailableException(it) }
                     error(
                         "Kainos Player started the Spotify receiver, but Spotify did not register its Connect device. " +
                             "Set up in-app Spotify playback again in Settings, then retry.",
@@ -743,7 +744,7 @@ class SpotifyProvider(
             if (webPlayback.state.value is SpotifyWebPlaybackState.ActivationRequired) {
                 error("Spotify needs one-time browser audio activation. Use Enable Audio in the Kainos Player window.")
             }
-            webPlaybackFailureMessage()?.let { error(it) }
+            webPlaybackFailureMessage()?.let { throw ProviderUnavailableException(it) }
         }
 
         var devices = listConnectDevices(token)

@@ -13,6 +13,7 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
+import com.universalmusic.player.domain.playback.holdCause
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.PlaybackEngine
 import com.universalmusic.player.domain.playback.PreparedPlayback
@@ -322,7 +323,10 @@ class AndroidPlaybackEngine internal constructor(
             throw cancelled
         } catch (failure: Throwable) {
             if (activePlayGeneration == playGeneration) {
-                _state.update { it.copy(status = EngineStatus.FAILED, error = failure.message) }
+                val hold = failure.holdCause()
+                _state.update {
+                    it.copy(status = EngineStatus.FAILED, error = (hold ?: failure).message, failureHoldsEntry = hold != null)
+                }
             }
             throw failure
         }

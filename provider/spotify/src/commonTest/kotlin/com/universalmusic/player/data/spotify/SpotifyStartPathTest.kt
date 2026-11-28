@@ -5,8 +5,10 @@ import com.universalmusic.player.data.auth.TokenStore
 import com.universalmusic.player.data.config.AppConfig
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.ProviderRateLimitedException
+import com.universalmusic.player.domain.playback.ProviderUnavailableException
 import com.universalmusic.player.domain.playback.rateLimitCause
 import com.universalmusic.player.platform.SpotifyWebPlaybackDevice
+import com.universalmusic.player.platform.SpotifyWebPlaybackFailure
 import com.universalmusic.player.platform.SpotifyWebPlaybackHost
 import com.universalmusic.player.platform.SpotifyWebPlaybackState
 import io.ktor.client.HttpClient
@@ -29,6 +31,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** Web API calls on the way to starting a Spotify track through a Connect receiver. */
 class SpotifyStartPathTest {
@@ -270,5 +273,24 @@ class SpotifyStartPathTest {
             ),
             authorizations,
         )
+    }
+
+    @Test
+    fun aSignedOutReceiverFailsAsProviderUnavailable() = runTest {
+        val host = object : SpotifyWebPlaybackHost {
+            override val state = MutableStateFlow<SpotifyWebPlaybackState>(
+                SpotifyWebPlaybackState.Failed(SpotifyWebPlaybackFailure.LibrespotAuthenticationRequired),
+            )
+            override val requiresStreamingScope = false
+            override suspend fun ensureDeviceReady(): SpotifyWebPlaybackDevice? = null
+            override suspend fun shutdown() = Unit
+        }
+        val requests = mutableListOf<String>()
+        val provider = provider(host) { request -> requests += request.line(); respond("", HttpStatusCode.NoContent) }
+
+        val failure = assertFailsWith<ProviderUnavailableException> { provider.startConnectPlayback("song") }
+
+        assertTrue(failure.message.orEmpty().contains("sign-in"), failure.message)
+        assertEquals(emptyList(), requests, "a receiver that cannot play must not reach for another Connect device")
     }
 }
