@@ -13,6 +13,7 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
+import com.universalmusic.player.domain.playback.holdCause
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.PlaybackEngine
 import com.universalmusic.player.domain.playback.PreparedPlayback
@@ -321,8 +322,16 @@ class AndroidPlaybackEngine internal constructor(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            if (activePlayGeneration == playGeneration) {
-                _state.update { it.copy(status = EngineStatus.FAILED, error = failure.message) }
+            val hold = failure.holdCause()
+            // Checked inside the update: a newer play() may publish between a check outside and the write.
+            _state.update {
+                if (activePlayGeneration != playGeneration) it
+                else it.copy(
+                    status = EngineStatus.FAILED,
+                    error = (hold ?: failure).message,
+                    failureHoldsEntry = hold != null,
+                    playGeneration = playGeneration,
+                )
             }
             throw failure
         }

@@ -81,8 +81,20 @@ internal fun isRetryableLibrespotConnectFailure(failure: Throwable): Boolean {
         message.contains("connection refused") ||
         message.contains("4070") ||
         message.contains("sockettimeout") ||
-        message.contains("timed out")
+        message.contains("timed out") ||
+        message in RETRYABLE_LOGIN_REFUSALS
 }
+
+/**
+ * librespot reports every AP login refusal as the same exception, its message the bare
+ * Keyexchange.ErrorCode name, and also for refusals during the handshake before any login is
+ * sent. Only BadCredentials says the stored login is dead.
+ */
+internal fun librespotLoginRefusalRevokesCredentials(code: String?): Boolean = code == "BadCredentials"
+
+/** Refusals by one access point or a stale connection; librespot picks another AP per attempt. */
+private val RETRYABLE_LOGIN_REFUSALS =
+    setOf("tryanotherap", "protocolerror", "badconnectionid", "couldnotvalidatecredentials")
 
 /** How far the in-app receiver is from playing, judged without starting it. */
 enum class SpotifyReceiverSetup { READY, NEEDS_SIGN_IN, NOT_INSTALLED }

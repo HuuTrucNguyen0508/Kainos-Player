@@ -18,6 +18,8 @@ data class EngineState(
     val positionMs: Long = 0,
     val durationMs: Long? = null,
     val error: String? = null,
+    /** With [EngineStatus.FAILED]: the failure was a [ProviderHoldException], so the session keeps this entry. */
+    val failureHoldsEntry: Boolean = false,
     /** Playback attempt id from [PlaybackEngine.play]; stale events from older attempts are ignored. */
     val playGeneration: Long = 0L,
     /** Non-fatal note when receiver state cannot be confirmed. */

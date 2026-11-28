@@ -39,8 +39,8 @@ internal class TrackStarter(
     /** The engine refused a speculative URL; the entry must start again from this position. */
     private val onSpeculativeUrlRejected: (resumeAtMs: Long?) -> Unit,
     private val onTerminalFailure: (generation: Long) -> Unit,
-    /** The last source failed on a provider rate limit: hold the entry instead of moving on. */
-    private val onRateLimited: (generation: Long, target: StartupTarget?) -> Unit,
+    /** The last source failed on a [ProviderHoldException]: hold the entry instead of moving on. */
+    private val onProviderHold: (generation: Long, target: StartupTarget?) -> Unit,
 ) {
     suspend fun start(
         track: Track,
@@ -79,12 +79,9 @@ internal class TrackStarter(
                 if (generation != turn.generation) return
                 currentCoroutineContext().ensureActive()
                 trace("resolve failed for ${playable.traceLabel()} gen=$generation: ${error.message}")
-                nowPlaying.update { it.copy(buffering = false, error = error.message, isPlaying = false) }
-                val rateLimit = error.rateLimitCause()
-                if (rateLimit != null) {
-                    nowPlaying.update { it.copy(error = "${rateLimit.message} Playback paused; press Play to try again.") }
-                    onRateLimited(generation, target)
-                } else onTerminalFailure(generation)
+                val hold = error.holdCause()
+                nowPlaying.update { it.copy(buffering = false, error = hold?.let { pausedMessage(it.message) } ?: error.message, isPlaying = false) }
+                if (hold != null) onProviderHold(generation, target) else onTerminalFailure(generation)
                 return
             }
         if (generation != turn.generation) return
@@ -107,7 +104,7 @@ internal class TrackStarter(
                 if (generation != turn.generation) return
                 currentCoroutineContext().ensureActive()
                 trace("enrich failed for ${resolved.track.traceLabel()} via ${resolved.source.provider}: ${error.message}")
-                tryFallback(resolved, error.message, generation, target, rateLimit = error.rateLimitCause())
+                tryFallback(resolved, error.message, generation, target, hold = error.holdCause()?.let { it.message.orEmpty() })
                 return
             }
         if (generation != turn.generation) {
@@ -152,7 +149,7 @@ internal class TrackStarter(
             if (generation != turn.generation) return
             currentCoroutineContext().ensureActive()
             trace("engine.play failed gen=$generation: ${error.message}")
-            tryFallback(playable, error.message, generation, target, rateLimit = error.rateLimitCause())
+            tryFallback(playable, error.message, generation, target, hold = error.holdCause()?.let { it.message.orEmpty() })
             return
         }
         if (generation != turn.generation) {
@@ -169,7 +166,8 @@ internal class TrackStarter(
         reason: String?,
         generation: Long,
         target: StartupTarget?,
-        rateLimit: ProviderRateLimitedException? = null,
+        /** The message of a provider-wide failure ([ProviderHoldException]); null for one track's own failure. */
+        hold: String? = null,
     ) {
         if (generation != turn.generation) return
         if (prefetcher.consumeRejectedStart(generation)) {
@@ -186,13 +184,10 @@ internal class TrackStarter(
                 it.copy(
                     buffering = false,
                     isPlaying = false,
-                    error = when {
-                        rateLimit != null -> "${rateLimit.message} Playback paused; press Play to try again."
-                        else -> reason ?: "Playback failed and no fallback is available"
-                    },
+                    error = hold?.let(::pausedMessage) ?: reason ?: "Playback failed and no fallback is available",
                 )
             }
-            if (rateLimit != null) onRateLimited(generation, target) else onTerminalFailure(generation)
+            if (hold != null) onProviderHold(generation, target) else onTerminalFailure(generation)
             return
         }
         val remaining = current.fallbacks.drop(1)
@@ -208,6 +203,8 @@ internal class TrackStarter(
             target = target,
         )
     }
+
+    private fun pausedMessage(reason: String?) = "${reason.orEmpty()} Playback paused; press Play to try again.".trim()
 
     private fun trace(message: String) = PlaybackTrace.log("Session", message)
 }
