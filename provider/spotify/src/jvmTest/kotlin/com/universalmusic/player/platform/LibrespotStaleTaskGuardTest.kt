@@ -1,8 +1,12 @@
 package com.universalmusic.player.platform
 
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.util.concurrent.RejectedExecutionException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class LibrespotStaleTaskGuardTest {
     /** The frames from the phone trace of 2026-11-04 14:37:44, which killed the app at each track end. */
@@ -82,6 +86,76 @@ class LibrespotStaleTaskGuardTest {
 
     @Test fun staleCrossfadeMetadataLoadIsIgnoredWithoutRebuilding() {
         assertHandling("player-queue-96652738", staleCrossfadeMetadataLoad(), forward = false, rebuilds = 0)
+    }
+
+    @Test fun staleMetadataEnrichmentAtTrackEndIsIgnoredWithoutRebuilding() {
+        val failure = UnsupportedOperationException().apply {
+            stackTrace = arrayOf(
+                frame("com.google.protobuf.MapField", "ensureMutable", 256),
+                frame("com.google.protobuf.MapField\$MutabilityAwareMap", "put", 297),
+                frame("com.spotify.connectstate.Player\$ProvidedTrack\$Builder", "putMetadata", 6454),
+                frame("xyz.gianlu.librespot.player.StateWrapper", "enrichWithMetadata", 399),
+                frame("xyz.gianlu.librespot.player.StateWrapper", "enrichWithMetadata", 383),
+                frame("xyz.gianlu.librespot.player.Player\$3", "trackChanged", 415),
+                frame(SESSION, "advance", 132),
+                frame(SESSION, "playbackEnded", 157),
+                frame(QUEUE_ENTRY, "run", 363),
+            )
+        }
+        assertHandling("player-queue-233696287", failure, forward = false, rebuilds = 0)
+    }
+
+    @Test fun unknownAudioSinkFailureRequestsOneRebuild() {
+        val failure = IllegalStateException("audio worker failed").apply {
+            stackTrace = arrayOf(frame("xyz.gianlu.librespot.player.mixing.AudioSink", "run", 160))
+        }
+        assertHandling("player-audio-sink", failure, forward = false, rebuilds = 1)
+    }
+
+    @Test fun virtualMachineErrorsReachThePreviousHandler() {
+        for (failure in listOf(OutOfMemoryError("test failure"), StackOverflowError("test failure"))) {
+            failure.stackTrace = unauthenticatedSession().stackTrace
+            assertHandling("player-queue-96652738", failure, forward = true, rebuilds = 0)
+        }
+    }
+
+    @Test fun crashLoggingAndGuardStayInstalledOnceInEitherOrder() {
+        val original = Thread.getDefaultUncaughtExceptionHandler()
+        val originalOut = System.out
+        try {
+            for (guardFirst in listOf(false, true)) {
+                val forwarded = mutableListOf<String>()
+                val output = ByteArrayOutputStream()
+                System.setOut(PrintStream(output))
+                Thread.setDefaultUncaughtExceptionHandler { thread, _ -> forwarded += thread.name }
+                if (guardFirst) {
+                    installLibrespotStaleTaskGuard { error("The original callback should have been replaced") }
+                    installCrashLogging()
+                } else {
+                    installCrashLogging()
+                    installLibrespotStaleTaskGuard { error("The original callback should have been replaced") }
+                }
+                val installed = Thread.getDefaultUncaughtExceptionHandler()
+                var rebuilds = 0
+                repeat(3) {
+                    installCrashLogging()
+                    installLibrespotStaleTaskGuard { rebuilds++ }
+                }
+
+                Thread({ throw unauthenticatedSession() }, "player-queue-96652738").apply { start(); join() }
+                Thread({ error("unrelated error") }, "other-worker").apply { start(); join() }
+
+                val log = output.toString()
+                assertTrue(log.contains("[Librespot] player-queue-96652738 died"), log)
+                assertEquals(listOf("other-worker"), forwarded)
+                assertEquals(listOf("[Crash] uncaught on other-worker"), Regex("\\[Crash] uncaught on .*").findAll(log).map { it.value }.toList(), log)
+                assertEquals(1, rebuilds)
+                assertSame(installed, Thread.getDefaultUncaughtExceptionHandler())
+            }
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(original)
+            System.setOut(originalOut)
+        }
     }
 
     @Test fun unauthenticatedWorkerRequestsOneRebuild() {
