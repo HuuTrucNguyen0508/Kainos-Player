@@ -2,7 +2,10 @@ package com.universalmusic.player.platform
 
 internal fun enableCrashLogging() = configureCrashHandler { logCrashes = true }
 
-/** Installs or replaces the guard that decides whether a failure reaches crash logging. */
+/**
+ * Installs or replaces the one guard that decides whether a failure reaches crash logging. There is
+ * a single owner (the librespot worker guard); a second caller would replace it.
+ */
 fun installUncaughtExceptionGuard(guard: (Thread, Throwable) -> Boolean) =
     configureCrashHandler { this.guard = guard }
 
@@ -22,7 +25,8 @@ private class CrashLogHandler(private val previous: Thread.UncaughtExceptionHand
     @Volatile var guard: ((Thread, Throwable) -> Boolean)? = null
 
     override fun uncaughtException(thread: Thread, cause: Throwable) {
-        if (guard?.invoke(thread, cause) == true) return
+        // A guard that fails must not lose the original failure.
+        if (runCatching { guard?.invoke(thread, cause) }.getOrDefault(false) == true) return
         if (logCrashes) {
             logCrash(thread.name, cause)
             forwardLoggedCrash(previous, thread, cause)
