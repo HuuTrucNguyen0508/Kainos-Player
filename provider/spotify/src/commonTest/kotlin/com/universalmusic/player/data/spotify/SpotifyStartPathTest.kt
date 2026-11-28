@@ -293,4 +293,18 @@ class SpotifyStartPathTest {
         assertTrue(failure.message.orEmpty().contains("sign-in"), failure.message)
         assertEquals(emptyList(), requests, "a receiver that cannot play must not reach for another Connect device")
     }
+
+    @Test
+    fun aReceiverSpotifyNeverRegistersFailsAsProviderUnavailable() = runTest {
+        val provider = provider(NamedReceiver()) { request ->
+            when (request.url.encodedPath) {
+                "/v1/me/player/devices" -> json("""{"devices":[]}""")
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+
+        val failure = assertFailsWith<ProviderUnavailableException> { provider.startConnectPlayback("song") }
+
+        assertTrue(failure.message.orEmpty().contains("did not register"), failure.message)
+    }
 }

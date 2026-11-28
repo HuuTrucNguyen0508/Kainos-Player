@@ -101,11 +101,13 @@ class DesktopPlaybackEngine internal constructor(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            if (transport.activeGeneration == playGeneration) {
-                val hold = failure.holdCause()
-                transport.publish(
-                    transport.current.copy(status = EngineStatus.FAILED, error = (hold ?: failure).message, failureHoldsEntry = hold != null),
-                )
+            val hold = failure.holdCause()
+            synchronized(transport.lock) {
+                if (transport.activeGeneration == playGeneration) {
+                    transport.publish(
+                        transport.current.copy(status = EngineStatus.FAILED, error = (hold ?: failure).message, failureHoldsEntry = hold != null),
+                    )
+                }
             }
             throw failure
         }

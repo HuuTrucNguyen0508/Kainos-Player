@@ -322,11 +322,16 @@ class AndroidPlaybackEngine internal constructor(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
-            if (activePlayGeneration == playGeneration) {
-                val hold = failure.holdCause()
-                _state.update {
-                    it.copy(status = EngineStatus.FAILED, error = (hold ?: failure).message, failureHoldsEntry = hold != null)
-                }
+            val hold = failure.holdCause()
+            // Checked inside the update: a newer play() may publish between a check outside and the write.
+            _state.update {
+                if (activePlayGeneration != playGeneration) it
+                else it.copy(
+                    status = EngineStatus.FAILED,
+                    error = (hold ?: failure).message,
+                    failureHoldsEntry = hold != null,
+                    playGeneration = playGeneration,
+                )
             }
             throw failure
         }

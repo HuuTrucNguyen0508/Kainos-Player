@@ -159,6 +159,38 @@ class PlayerSessionFallbackTest {
     }
 
     @Test
+    fun aHeldSpotifyFailureReportedBothWaysStartsTheFallbackSourceOnce() = runTest {
+        // The Android engine both publishes FAILED and throws; the fallback must still start only once.
+        val started = mutableListOf<ProviderId>()
+        lateinit var engine: RecordingEngine
+        engine = RecordingEngine { handle ->
+            val provider = (handle as? PlaybackHandle.ProviderPlayback)?.provider ?: ProviderId.YOUTUBE_MUSIC
+            started += provider
+            if (provider == ProviderId.SPOTIFY) {
+                val reason = "Spotify in-app playback needs a one-time librespot sign-in."
+                engine.state.value = engine.state.value.copy(status = EngineStatus.FAILED, error = reason, failureHoldsEntry = true)
+                throw ProviderUnavailableException(reason)
+            }
+        }
+        val session = PlayerSession(
+            engine = engine,
+            resolver = DefaultSourceResolver(),
+            scope = backgroundScope,
+            initialPreferences = PlaybackPreferences(preferredProvider = ProviderId.SPOTIFY),
+        )
+        val combined = track("Song", "Artist", provider = ProviderId.SPOTIFY).let { spotify ->
+            spotify.copy(sources = spotify.sources + track("Song", "Artist", provider = ProviderId.YOUTUBE_MUSIC, bitrate = 256).sources)
+        }
+
+        session.play(listOf(combined, track("Next", "Artist", provider = ProviderId.SPOTIFY)))
+        runCurrent()
+
+        assertEquals(listOf(ProviderId.SPOTIFY, ProviderId.YOUTUBE_MUSIC), started)
+        assertEquals(ProviderId.YOUTUBE_MUSIC, session.nowPlaying.value.resolved?.source?.provider)
+        assertTrue(session.nowPlaying.value.isPlaying)
+    }
+
+    @Test
     fun otherStartFailuresStillSkipToTheNextTrack() = runTest {
         val started = mutableListOf<String>()
         val engine = RecordingEngine { handle ->

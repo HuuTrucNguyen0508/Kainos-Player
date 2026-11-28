@@ -729,7 +729,7 @@ class SpotifyProvider(
                 }
                 if (deviceId.isNullOrBlank()) {
                     webPlaybackFailureMessage()?.let { throw ProviderUnavailableException(it) }
-                    error(
+                    throw ProviderUnavailableException(
                         "Kainos Player started the Spotify receiver, but Spotify did not register its Connect device. " +
                             "Set up in-app Spotify playback again in Settings, then retry.",
                     )
