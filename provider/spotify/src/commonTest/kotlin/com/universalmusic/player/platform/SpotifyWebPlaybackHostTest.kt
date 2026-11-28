@@ -29,4 +29,23 @@ class SpotifyWebPlaybackHostTest {
         assertTrue(isRetryableLibrespotConnectFailure(IllegalStateException("SocketTimeoutException")))
         assertFalse(isRetryableLibrespotConnectFailure(IllegalStateException("Premium account required")))
     }
+
+    // librespot reports an AP login refusal as the bare Keyexchange.ErrorCode name.
+    @Test
+    fun onlyBadCredentialsRevokesTheStoredLogin() {
+        assertTrue(librespotLoginRefusalRevokesCredentials("BadCredentials"))
+        for (code in listOf("TryAnotherAP", "ProtocolError", "BadConnectionId", "TravelRestriction", "CouldNotValidateCredentials", "PremiumAccountRequired", null)) {
+            assertFalse(librespotLoginRefusalRevokesCredentials(code), "$code must keep credentials.json")
+        }
+    }
+
+    @Test
+    fun networkSideLoginRefusalsAreRetried() {
+        for (code in listOf("TryAnotherAP", "ProtocolError", "BadConnectionId", "CouldNotValidateCredentials")) {
+            assertTrue(isRetryableLibrespotConnectFailure(IllegalStateException(code)), code)
+        }
+        for (code in listOf("BadCredentials", "PremiumAccountRequired", "TravelRestriction")) {
+            assertFalse(isRetryableLibrespotConnectFailure(IllegalStateException(code)), code)
+        }
+    }
 }

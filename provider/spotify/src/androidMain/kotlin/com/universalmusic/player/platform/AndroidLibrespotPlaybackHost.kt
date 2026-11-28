@@ -255,13 +255,19 @@ internal class AndroidLibrespotPlaybackHost(
                 Log.w(TAG, "session start cancelled")
                 throw cancelled
             } catch (failure: SpotifyAuthenticationException) {
-                Log.e(TAG, "auth rejected: ${failure.message}")
                 shutdownLocked()
-                runCatching { credentialsFile.delete() }
+                // Deleting the login here signed the phone out at a VPN switch (2026-11-25), and librespot
+                // raises this during the handshake too, before the AP has seen the login. Only the
+                // Settings setup action (prepareAuthentication) removes a login Spotify rejected.
+                val revoked = librespotLoginRefusalRevokesCredentials(failure.message)
+                PlaybackTrace.log("Librespot", "AP refused the login: ${failure.message}")
                 _state.value = SpotifyWebPlaybackState.Failed(
                     SpotifyWebPlaybackFailure.LibrespotExited(
-                        failure.message?.takeIf { it.isNotBlank() }
-                            ?: "Spotify rejected the librespot credentials. Set up in-app playback again in Settings.",
+                        if (revoked) {
+                            "Spotify rejected the librespot credentials. Set up in-app playback again in Settings."
+                        } else {
+                            "Spotify's server refused the connection (${failure.message}). Kainos tries again on the next play."
+                        },
                     ),
                 )
                 null
@@ -1032,8 +1038,6 @@ internal class AndroidLibrespotPlaybackHost(
                 return createdSession to createdPlayer
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (auth: SpotifyAuthenticationException) {
-                throw auth
             } catch (failure: Throwable) {
                 lastFailure = failure
                 PlaybackTrace.log(
