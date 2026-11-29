@@ -287,3 +287,7 @@ Compose UI tests live in `shared/src/jvmTest` and run under `jvmTest` without a 
 Find playback traces in desktop launcher logs or **Settings → Advanced → Playback log**. Android can share the log from that screen; traces also appear under the `KainosTrace` logcat tag. Per-connection Home sync detail is off unless `KAINOS_TRACE_DEBUG=1` is set on desktop.
 
 Further references: [provider limitations](docs/LIMITATIONS.md), [implementation status](docs/CURRENT_STATE.md), [architecture](docs/ARCHITECTURE.md), [player roadmap](docs/plans/player-experience-roadmap.md), [Home sync design](docs/plans/home-lan-library-sync.md), the [reviews of recent work](docs/reviews/). Some historical status/plan notes describe earlier behavior; verify them against the source when making changes.
+
+## License
+
+[MIT](LICENSE)
