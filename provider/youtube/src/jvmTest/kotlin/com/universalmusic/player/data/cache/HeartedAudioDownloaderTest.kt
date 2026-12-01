@@ -60,24 +60,29 @@ class HeartedAudioDownloaderTest {
         }
     }
 
-    private fun open(url: URL, opened: MutableList<HttpURLConnection> = mutableListOf()) = { first: Long, last: Long ->
-        (url.openConnection() as HttpURLConnection).apply {
+    private fun open(url: URL) = { first: Long, last: Long ->
+        val connection = (url.openConnection() as HttpURLConnection).apply {
             setRequestProperty("Range", "bytes=$first-$last")
-            opened += this
         }
+        val status = connection.responseCode
+        HeartedAudioPiece(
+            status = status,
+            contentRange = connection.getHeaderField("Content-Range"),
+            contentLength = connection.contentLengthLong.takeIf { it >= 0 },
+            body = if (status < 400) connection.inputStream else java.io.ByteArrayInputStream(ByteArray(0)),
+            release = connection::disconnect,
+        )
     }
 
     private val audio = ByteArray(25) { it.toByte() }
 
-    @Test fun rangedCopyFetchesEveryPieceInOrderWithTimeouts() { serve(audio) { url, requests ->
+    @Test fun rangedCopyFetchesEveryPieceInOrder() { serve(audio) { url, requests ->
         val output = ByteArrayOutputStream()
-        val opened = mutableListOf<HttpURLConnection>()
         val progress = mutableListOf<Pair<Long, Long?>>()
-        assertEquals(25, copyHeartedAudioInRanges(open(url, opened), output, {}, { done, total -> progress += done to total }, chunkBytes = 10))
+        assertEquals(25, copyHeartedAudioInRanges(open(url), output, {}, { done, total -> progress += done to total }, chunkBytes = 10))
         assertContentEquals(audio, output.toByteArray())
         assertEquals(listOf("bytes=0-9", "bytes=10-19", "bytes=20-29"), requests.toList())
         assertEquals(25L to 25L, progress.last())
-        assertTrue(opened.all { it.connectTimeout == 30_000 && it.readTimeout == 30_000 })
     }
     }
 

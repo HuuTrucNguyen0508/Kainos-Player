@@ -397,13 +397,24 @@ const val HEARTED_AUDIO_RANGE_BYTES = 10L * 1024 * 1024
 
 private val contentRange = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
 
+/** One HTTP answer to a byte-range request, whatever client fetched it. Closing it releases the connection. */
+class HeartedAudioPiece(
+    val status: Int,
+    val contentRange: String?,
+    val contentLength: Long?,
+    val body: java.io.InputStream,
+    private val release: () -> Unit = { body.close() },
+) : java.io.Closeable {
+    override fun close() = release()
+}
+
 /**
  * Copies a stream in [chunkBytes] pieces, each from [openRange] (first and last byte, inclusive),
  * and checks the length against the server's total. A server that ignores `Range` and answers
  * 200 sends the whole file in one go. Used by the Android downloader; call off the UI thread.
  */
 fun copyHeartedAudioInRanges(
-    openRange: (first: Long, last: Long) -> java.net.HttpURLConnection,
+    openRange: (first: Long, last: Long) -> HeartedAudioPiece,
     output: java.io.OutputStream,
     checkActive: () -> Unit,
     onProgress: ((Long, Long?) -> Unit)?,
@@ -414,43 +425,42 @@ fun copyHeartedAudioInRanges(
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     while (total == null || copied < total) {
         checkActive()
-        val connection = openRange(copied, copied + chunkBytes - 1)
-        try {
-            connection.connectTimeout = 30_000
-            connection.readTimeout = 30_000
-            val whole = when (val status = connection.responseCode) {
+        openRange(copied, copied + chunkBytes - 1).use { piece ->
+            val whole = when (piece.status) {
                 206 -> {
-                    val range = contentRange.matchEntire(connection.getHeaderField("Content-Range").orEmpty())
+                    val range = contentRange.matchEntire(piece.contentRange.orEmpty())
                     require(range != null && range.groupValues[1].toLong() == copied) {
-                        "Audio server answered byte $copied with ${connection.getHeaderField("Content-Range")}"
+                        "Audio server answered byte $copied with ${piece.contentRange}"
                     }
                     total = range.groupValues[3].toLongOrNull() ?: total
                     false
                 }
                 200 -> {
                     require(copied == 0L) { "Audio server dropped the byte range at $copied" }
-                    total = connection.contentLengthLong.takeIf { it >= 0 }
+                    total = piece.contentLength?.takeIf { it >= 0 }
                     true
                 }
-                else -> throw HeartedAudioHttpException(status)
+                else -> throw HeartedAudioHttpException(piece.status)
             }
             val before = copied
-            connection.inputStream.use { input ->
-                while (true) {
-                    checkActive()
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    copied += read
-                    onProgress?.invoke(copied, total)
-                }
+            while (true) {
+                checkActive()
+                val read = piece.body.read(buffer)
+                if (read < 0) break
+                output.write(buffer, 0, read)
+                copied += read
+                onProgress?.invoke(copied, total)
             }
-            if (whole) break
+            if (whole) {
+                validateHeartedAudioLength(copied, total)
+                return copied
+            }
             require(copied > before) { "Audio server sent an empty range at $copied" }
             // No total in Content-Range ("*"): a short piece is the last one.
-            if (total == null && copied - before < chunkBytes) break
-        } finally {
-            connection.disconnect()
+            if (total == null && copied - before < chunkBytes) {
+                validateHeartedAudioLength(copied, null)
+                return copied
+            }
         }
     }
     validateHeartedAudioLength(copied, total)
