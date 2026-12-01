@@ -123,7 +123,7 @@ internal fun canCorrectYouTubeMatch(track: Track?, availability: TrackAvailabili
             availability?.playbackSource == PlaybackSourceKind.SPOTIFY_VIA_YOUTUBE_CACHE ||
             (
                 track.canonicalId.startsWith("spotify:") &&
-                    availability?.status == TrackAvailability.CACHED
+                    (availability?.status == TrackAvailability.CACHED || availability?.status == TrackAvailability.FAILED)
                 )
         )
 

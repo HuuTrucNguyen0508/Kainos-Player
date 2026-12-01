@@ -18,7 +18,7 @@ class YouTubeFailureClassificationTest {
         "AgeRestrictedContentException: This age-restricted video cannot be watched anonymously",
         "ContentNotAvailableException: Got error: \"This video is unavailable\"",
         "GeographicRestrictionException: Not available in your country",
-        "No suitable YouTube match found.",
+        "No YouTube upload matches this song. Pick one from Now Playing.",
         "something nobody has seen before",
     )
 

@@ -2,7 +2,7 @@ package com.universalmusic.player.data.cache
 
 import com.universalmusic.player.platform.logged
 import com.universalmusic.player.domain.matching.TrackMatcher
-import com.universalmusic.player.domain.model.MatchReason
+import com.universalmusic.player.domain.matching.YouTubeMirrorMatch
 import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.Track
@@ -226,6 +226,11 @@ class HeartedAudioCacheService(
                     var failure = cache.failure(track.canonicalId)
                     // An outdated extractor is not this video's fault: try again once the app or yt-dlp moved on.
                     if (failure?.kind == YouTubeFailureKind.OUTDATED_EXTRACTOR.name && extractorAttempted.add(track.canonicalId)) {
+                        cache.clearFailure(track.canonicalId)
+                        failure = null
+                    }
+                    // The matcher before YouTubeMirrorMatch rejected most real uploads; search those again once.
+                    if (failure?.message == LEGACY_NO_MATCH_MESSAGE) {
                         cache.clearFailure(track.canonicalId)
                         failure = null
                     }
@@ -602,7 +607,7 @@ class HeartedAudioCacheService(
             }
             publish(job) { upsertDownload(job.track, DownloadPhase.DOWNLOADING, progress = 0f) }
             val videoId = resolveYouTubeVideoId(job.track)
-                ?: throw JobFailure(YouTubeFailureKind.PERMANENT, "No suitable YouTube match found.", null)
+                ?: throw JobFailure(YouTubeFailureKind.PERMANENT, NO_MATCH_MESSAGE, null)
             currentCoroutineContext().ensureActive()
             if (!current(job)) return
             val result = downloader.downloadAudio(videoId, directory.absolutePath, base) { bytes, total ->
@@ -748,14 +753,7 @@ class HeartedAudioCacheService(
         }
         val query = buildSearchQuery(track)
         if (query.isEmpty()) return null
-        val candidates = youtubeSearch(query)
-        val best = candidates
-            .asSequence()
-            .map { candidate -> matchConfidence(track, candidate) to candidate }
-            .filter { (confidence, _) -> confidence >= 0.70f }
-            .maxByOrNull { (confidence, _) -> confidence }
-            ?.second
-            ?: return null
+        val best = YouTubeMirrorMatch.best(track, youtubeSearch(query), matcher) ?: return null
         return best.sources.firstOrNull { it.provider == ProviderId.YOUTUBE_MUSIC }?.providerTrackId
             ?: best.canonicalId.removePrefix("yt:").takeIf { best.canonicalId.startsWith("yt:") }
     }
@@ -768,22 +766,6 @@ class HeartedAudioCacheService(
             append(artists)
         }
     }.trim()
-
-    /**
-     * Prefer [TrackMatcher] scores; when both sides lack duration (common for thin search stubs),
-     * accept exact title+artist as a hearted-cache mirror.
-     */
-    private fun matchConfidence(seed: Track, candidate: Track): Float {
-        val match = matcher.match(seed, candidate)
-        if (match.reason != MatchReason.NONE) return match.confidence
-        val seedTitle = seed.title.trim().lowercase()
-        val candidateTitle = candidate.title.trim().lowercase()
-        if (seedTitle.isEmpty() || seedTitle != candidateTitle) return 0f
-        val seedArtists = seed.artists.map { it.name.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-        val candidateArtists = candidate.artists.map { it.name.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
-        if (seedArtists.isEmpty() || seedArtists != candidateArtists) return 0f
-        return 0.80f
-    }
 
     private suspend fun refreshSnapshot() = mutationMutex.withLock {
         val stats = runCatching { cache.stats() }.logged(LOG_TAG, "stats read failed")
@@ -883,3 +865,5 @@ internal const val MAX_TRANSIENT_ATTEMPTS = 4
 internal fun transientBackoffMs(attemptsSoFar: Int): Long = 30_000L shl (2 * attemptsSoFar.coerceIn(0, 4))
 
 private const val LOG_TAG = "Downloads"
+private const val NO_MATCH_MESSAGE = "No YouTube upload matches this song. Pick one from Now Playing."
+private const val LEGACY_NO_MATCH_MESSAGE = "No suitable YouTube match found."
