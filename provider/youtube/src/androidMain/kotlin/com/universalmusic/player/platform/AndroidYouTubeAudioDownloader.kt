@@ -5,7 +5,8 @@ import com.universalmusic.player.domain.model.QualityTier
 import java.io.File
 import java.net.URI
 import java.net.HttpURLConnection
-import com.universalmusic.player.data.cache.copyHeartedAudio
+import com.universalmusic.player.data.cache.HeartedAudioHttpException
+import com.universalmusic.player.data.cache.copyHeartedAudioInRanges
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -54,16 +55,22 @@ class AndroidYouTubeAudioDownloader(
         val ext = guessExtension(resolved.url, resolved.quality)
         val target = File(dir, "$base.$ext")
         val tmp = File(dir, "$base.$ext.part")
-        val connection = URI(resolved.url).toURL().openConnection().apply {
-            connectTimeout = 30_000
-            readTimeout = 30_000
-        }
+        val url = URI(resolved.url).toURL()
         var published = false
         try {
             val context = currentCoroutineContext()
             runInterruptible(Dispatchers.IO) {
                 tmp.outputStream().use { output ->
-                    copyHeartedAudio(connection, output, { context.ensureActive() }, onProgress)
+                    copyHeartedAudioInRanges(
+                        openRange = { first, last ->
+                            (url.openConnection() as HttpURLConnection).apply {
+                                setRequestProperty("Range", "bytes=$first-$last")
+                            }
+                        },
+                        output = output,
+                        checkActive = { context.ensureActive() },
+                        onProgress = onProgress,
+                    )
                 }
             }
             context.ensureActive()
@@ -71,15 +78,12 @@ class AndroidYouTubeAudioDownloader(
             published = true
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (failure: HeartedAudioHttpException) {
+            // "HTTP Error 403" sorts as an outdated extractor, 429 and 5xx as transient.
+            return@withContext failed(classifyYouTubeFailure(failure.message.orEmpty()), failure.message.orEmpty())
         } catch (failure: Exception) {
-            val status = (connection as? HttpURLConnection)?.let { runCatching { it.responseCode }.getOrNull() }
-            return@withContext if (status == 403) {
-                failed(YouTubeFailureKind.OUTDATED_EXTRACTOR, "HTTP Error 403: Forbidden while downloading the audio stream.")
-            } else {
-                failure.toFailed()
-            }
+            return@withContext failure.toFailed()
         } finally {
-            (connection as? HttpURLConnection)?.disconnect()
             tmp.delete()
             if (!published) target.delete()
         }

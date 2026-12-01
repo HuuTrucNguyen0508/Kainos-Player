@@ -4,47 +4,118 @@ import com.universalmusic.player.domain.model.QualityTier
 import com.universalmusic.player.platform.JvmYouTubeAudioDownloader
 import com.universalmusic.player.platform.YouTubeDownloadResult
 import com.universalmusic.player.platform.YouTubeFailureKind
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import com.sun.net.httpserver.HttpServer
+import com.universalmusic.player.platform.classifyYouTubeFailure
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.URL
-import java.net.URLConnection
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.*
 import kotlinx.coroutines.*
 
 class HeartedAudioDownloaderTest {
-    private fun connection(expected: Long) = object : URLConnection(URL("https://example.invalid/audio")) {
-        override fun connect() {}
-        override fun getContentLengthLong() = expected
-        override fun getInputStream() = ByteArrayInputStream(byteArrayOf(1, 2, 3))
+    /** A local server for [body]: `ranges` honours `Range`, otherwise it always sends the whole file. */
+    private fun <T> serve(
+        body: ByteArray,
+        ranges: Boolean = true,
+        status: Int? = null,
+        claimedTotal: Int = body.size,
+        block: (url: URL, requests: List<String?>) -> T,
+    ): T {
+        val requests = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/audio") { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            requests += range
+            val match = range?.let { Regex("""bytes=(\d+)-(\d+)""").matchEntire(it) }
+            when {
+                status != null -> exchange.sendResponseHeaders(status, -1)
+                ranges && match != null -> {
+                    val first = match.groupValues[1].toInt()
+                    if (first >= body.size) {
+                        exchange.sendResponseHeaders(416, -1)
+                    } else {
+                        val last = minOf(match.groupValues[2].toInt(), body.size - 1)
+                        exchange.responseHeaders.add("Content-Range", "bytes $first-$last/$claimedTotal")
+                        exchange.sendResponseHeaders(206, (last - first + 1).toLong())
+                        exchange.responseBody.write(body, first, last - first + 1)
+                    }
+                }
+                else -> {
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.write(body)
+                }
+            }
+            exchange.close()
+        }
+        server.start()
+        try {
+            return block(URL("http://127.0.0.1:${server.address.port}/audio"), requests)
+        } finally {
+            server.stop(0)
+        }
     }
 
-    @Test fun httpCopyRejectsTruncatedKnownLengthAndSetsTimeouts() {
-        val connection = connection(10)
-        assertFailsWith<IllegalArgumentException> {
-            copyHeartedAudio(connection, ByteArrayOutputStream(), {}, null)
-        }
-        assertEquals(30_000, connection.connectTimeout)
-        assertEquals(30_000, connection.readTimeout)
-    }
-
-    @Test fun httpCopyAcceptsExactOrUnknownLengthAndRejectsOverrun() {
-        for (size in listOf(3L, -1L)) {
-            val output = ByteArrayOutputStream()
-            assertEquals(3, copyHeartedAudio(connection(size), output, {}, null))
-            assertContentEquals(byteArrayOf(1, 2, 3), output.toByteArray())
-        }
-        assertFailsWith<IllegalArgumentException> {
-            copyHeartedAudio(connection(2), ByteArrayOutputStream(), {}, null)
+    private fun open(url: URL, opened: MutableList<HttpURLConnection> = mutableListOf()) = { first: Long, last: Long ->
+        (url.openConnection() as HttpURLConnection).apply {
+            setRequestProperty("Range", "bytes=$first-$last")
+            opened += this
         }
     }
 
-    @Test fun httpCopyPropagatesCancellation() {
+    private val audio = ByteArray(25) { it.toByte() }
+
+    @Test fun rangedCopyFetchesEveryPieceInOrderWithTimeouts() { serve(audio) { url, requests ->
+        val output = ByteArrayOutputStream()
+        val opened = mutableListOf<HttpURLConnection>()
+        val progress = mutableListOf<Pair<Long, Long?>>()
+        assertEquals(25, copyHeartedAudioInRanges(open(url, opened), output, {}, { done, total -> progress += done to total }, chunkBytes = 10))
+        assertContentEquals(audio, output.toByteArray())
+        assertEquals(listOf("bytes=0-9", "bytes=10-19", "bytes=20-29"), requests.toList())
+        assertEquals(25L to 25L, progress.last())
+        assertTrue(opened.all { it.connectTimeout == 30_000 && it.readTimeout == 30_000 })
+    }
+    }
+
+    @Test fun serverIgnoringRangeSendsTheWholeFileOnce() { serve(audio, ranges = false) { url, requests ->
+        val output = ByteArrayOutputStream()
+        assertEquals(25, copyHeartedAudioInRanges(open(url), output, {}, null, chunkBytes = 10))
+        assertContentEquals(audio, output.toByteArray())
+        assertEquals(1, requests.size)
+    }
+    }
+
+    @Test fun refusalCarriesTheStatusAndSortsLikeYtDlp() {
+        for ((status, kind) in listOf(
+            403 to YouTubeFailureKind.OUTDATED_EXTRACTOR,
+            503 to YouTubeFailureKind.TRANSIENT,
+            429 to YouTubeFailureKind.TRANSIENT,
+        )) serve(audio, status = status) { url, _ ->
+            val failure = assertFailsWith<HeartedAudioHttpException> {
+                copyHeartedAudioInRanges(open(url), ByteArrayOutputStream(), {}, null, chunkBytes = 10)
+            }
+            assertEquals(status, failure.status)
+            assertEquals(kind, classifyYouTubeFailure(failure.message.orEmpty()))
+        }
+    }
+
+    @Test fun aFileShorterThanItsTotalFails() { serve(audio, claimedTotal = 30) { url, _ ->
+        // Byte 25 of a claimed 30 is past the real end: the server answers 416.
+        assertFailsWith<HeartedAudioHttpException> {
+            copyHeartedAudioInRanges(open(url), ByteArrayOutputStream(), {}, null, chunkBytes = 10)
+        }
+    }
+    }
+
+    @Test fun rangedCopyPropagatesCancellation() { serve(audio) { url, _ ->
         assertFailsWith<CancellationException> {
-            copyHeartedAudio(connection(3), ByteArrayOutputStream(), { throw CancellationException() }, null)
+            copyHeartedAudioInRanges(open(url), ByteArrayOutputStream(), { throw CancellationException() }, null)
         }
+    }
     }
 
     private fun child(root: File, succeeds: Boolean = false, ending: String? = null): File {
