@@ -170,6 +170,7 @@ object DuplicateTracks {
 
     private val artistSeparators = Regex("""\s*(,|;|/|&|\+|\sx\s|\sfeat\.?\s|\sft\.\s|\sfeaturing\s|\svs\.?\s)\s*""", RegexOption.IGNORE_CASE)
     private val youtubeChannelNoise = Regex("""(?i)(\s+-\s+topic|vevo|\s+official)$""")
+    private val artistFeaturing = Regex("""(?i)(?:\s*[(\[]\s*|\s+)(?:feat\.?|ft\.?|featuring)\s+.*$""")
     private val unknownArtists = setOf("unknown", "unknown artist", "various artists", "various")
 
     private fun primaryArtist(track: Track): String? {
@@ -182,6 +183,10 @@ object DuplicateTracks {
         val cleaned = youtubeChannelNoise.replace(name.trim(), "")
         return cleaned.split(artistSeparators).firstOrNull { it.isNotBlank() }?.trim()
     }
+
+    /** Artist credit for display, preserving punctuation in names such as AC/DC. */
+    internal fun artistDisplayName(name: String): String =
+        youtubeChannelNoise.replace(artistFeaturing.replace(name.trim(), "").trimEnd(), "").trimEnd()
 
     /** The key two credits share when they name the same lead artist; null for unknown or various artists. */
     fun artistKey(name: String): String? {

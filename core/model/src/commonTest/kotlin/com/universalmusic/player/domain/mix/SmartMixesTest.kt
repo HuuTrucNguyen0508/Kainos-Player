@@ -374,6 +374,18 @@ class SmartMixesTest {
     }
 
     @Test
+    fun mixArtistNamesKeepBandPunctuationAndPreferAnExistingSoloCredit() {
+        val bandNames = listOf("Tyler, The Creator", "AC/DC", "Simon & Garfunkel", "Florence + The Machine", "Earth, Wind & Fire")
+        val local = files("Ada & Bram", 3) + files("Ada feat. Cleo - Topic", 3) + files("Ada", 3) +
+            bandNames.flatMap { files(it, 3) }
+        val library = library(local = local, listens = session(NOW - DAY, local))
+
+        val mix = buildSmartMixes(library, NOW, TODAY).single()
+
+        assertEquals((bandNames + "Ada").toSet(), mix.identity.artists.toSet())
+    }
+
+    @Test
     fun anArtistsYouTubeChannelIsTheSameArtist() {
         // Ada's YouTube uploads come from "Ada - Topic" and are played in the same evenings.
         val base = twoCircles()

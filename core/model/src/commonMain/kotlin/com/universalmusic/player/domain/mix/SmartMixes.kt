@@ -210,11 +210,14 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
     private fun artistOf(track: Track): Int? {
         val name = track.artists.firstOrNull()?.name ?: return null
         val key = DuplicateTracks.artistKey(name) ?: return null
-        return artistIndex.getOrPut(key) {
+        val displayName = DuplicateTracks.artistDisplayName(name)
+        val index = artistIndex.getOrPut(key) {
             artistKeys += key
-            artistNames += DuplicateTracks.primaryArtistName(name) ?: name
+            artistNames += displayName
             artistNames.lastIndex
         }
+        if (displayName.length < artistNames[index].length) artistNames[index] = displayName
+        return index
     }
 
     private fun readHistory() {
