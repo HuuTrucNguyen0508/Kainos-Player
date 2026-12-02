@@ -240,7 +240,8 @@ private fun MixCover(mix: SmartMix, size: Dp) {
     val rounding = LocalSkinTokens.current.rounding
     val tiles = mixCoverTiles(mix)
     val gap = 2.dp
-    Box(Modifier.size(size).clip(RoundedCornerShape(rounding.normal))) {
+    // Decoration: the card's description names the mix, so placeholder letters stay out of it.
+    Box(Modifier.size(size).clip(RoundedCornerShape(rounding.normal)).clearAndSetSemantics {}) {
         if (tiles.size < 4) {
             tiles.firstOrNull()?.let { ArtworkImage(it.artwork, "", Modifier.fillMaxSize(), seed = it.seed, shape = RoundedCornerShape(0.dp)) }
                 ?: PlaceholderArt(mix.id, Modifier.fillMaxSize())

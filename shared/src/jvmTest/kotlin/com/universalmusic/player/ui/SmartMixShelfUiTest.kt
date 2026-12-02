@@ -202,6 +202,15 @@ class SmartMixShelfUiTest {
         }
     }
 
+    @Test fun aScreenReaderHearsEachCardOnceWithoutItsCoverLetters() = runComposeUiTest {
+        show(MixHome(listOf(circle)))
+
+        // No song has art, so the cover is lettered placeholders; the letters are decoration.
+        val card = onNodeWithContentDescription("Play Ada mix.", substring = true).fetchSemanticsNode().config
+        assertEquals(1, card[SemanticsProperties.ContentDescription].size, card.toString())
+        assertEquals(null, card.getOrNull(SemanticsProperties.Text), card.toString())
+    }
+
     @Test fun savingAMixMakesAKainosPlaylistAndSaysSo() = runComposeUiTest {
         val home = MixHome(listOf(circle))
         show(home)
