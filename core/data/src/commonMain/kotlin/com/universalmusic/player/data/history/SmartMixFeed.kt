@@ -36,7 +36,7 @@ class SmartMixFeed(
     favorites: Flow<Set<String>>,
     remembered: Flow<List<Track>>,
     liked: Flow<List<Track>>,
-    /** Changes after each recorded listen; only its timing is used. */
+    /** Emits after each recorded listen; history is read again only then. */
     history: Flow<PlayHistory>,
     private val readListens: suspend () -> ListenLog,
     private val clock: () -> Long,
@@ -52,20 +52,26 @@ class SmartMixFeed(
         val favorites: Set<String>,
         val remembered: List<Track>,
         val liked: List<Track>,
+        val history: PlayHistory,
         val day: Long,
     )
+
+    /** The listens read for one [PlayHistory] emission, so a heart or a rescan builds from memory. */
+    private var log: Pair<PlayHistory, ListenLog>? = null
 
     init {
         @OptIn(FlowPreview::class)
         scope.launch {
-            combine(local, favorites, remembered, liked, combine(day, history) { today, _ -> today }) { files, hearts, saved, likes, today ->
-                Sources(files, hearts, saved, likes, today)
+            combine(local, favorites, remembered, liked, combine(history, day, ::Pair)) { files, hearts, saved, likes, (played, today) ->
+                Sources(files, hearts, saved, likes, played, today)
             }
                 .debounce(SMART_MIX_SETTLE_MS)
                 .collectLatest { sources ->
                     AppFailures.reporting {
                         _mixes.value = withContext(workContext) {
-                            val library = MixLibrary(sources.local, sources.favorites, sources.remembered, sources.liked, readListens())
+                            val listens = log?.takeIf { it.first === sources.history }?.second
+                                ?: readListens().also { log = sources.history to it }
+                            val library = MixLibrary(sources.local, sources.favorites, sources.remembered, sources.liked, listens)
                             buildSmartMixes(library, clock(), sources.day)
                         }
                     }

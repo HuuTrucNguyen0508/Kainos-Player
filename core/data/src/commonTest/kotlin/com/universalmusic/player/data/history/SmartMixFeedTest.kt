@@ -46,11 +46,12 @@ class SmartMixFeedTest {
         val local = MutableStateFlow(emptyList<Track>())
         val history = MutableStateFlow(PlayHistory.EMPTY)
         val day = MutableStateFlow(NOW / DAY)
+        val favorites = MutableStateFlow(emptySet<String>())
         var log = ListenLog(listens, files)
         var reads = 0
         val feed = SmartMixFeed(
             local = local,
-            favorites = MutableStateFlow(emptySet()),
+            favorites = favorites,
             remembered = MutableStateFlow(emptyList()),
             liked = MutableStateFlow(emptyList()),
             history = history,
@@ -123,5 +124,23 @@ class SmartMixFeedTest {
         advanceTimeBy(10 * 60_000L)
 
         assertEquals(listOf(localEpochDay(oneAm), localEpochDay(oneAm + DAY)), days)
+    }
+
+    @Test
+    fun aHeartOrARescanRebuildsWithoutRereadingHistory() = runTest {
+        val rig = Rig(this, files, evenings())
+        rig.local.value = files
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+        assertEquals(1, rig.feed.mixes.value.size)
+
+        rig.favorites.value = setOf("local:Ada-0")
+        // Cleo's files leave the scan: two artists are too few for a mix.
+        rig.local.value = files.filterNot { it.artists.first().name == "Cleo" }
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+
+        assertEquals(emptyList(), rig.feed.mixes.value)
+        assertEquals(1, rig.reads)
     }
 }
