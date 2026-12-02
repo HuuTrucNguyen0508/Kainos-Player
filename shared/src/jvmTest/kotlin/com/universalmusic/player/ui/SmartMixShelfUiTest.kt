@@ -90,21 +90,22 @@ private val liked = SmartMix(
     freshCount = 14,
 )
 
-private class MixHome(mixes: List<SmartMix>) {
+/** Home with [mixes]; [listened] false is a listener with only Spotify Liked Songs: no files, hearts or plays. */
+private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = true) {
     val mixes = MutableStateFlow(mixes)
     var played: Pair<List<Track>, Int>? = null
     val saved = mutableListOf<Pair<String, List<Track>>>()
 
     fun presenter(scope: CoroutineScope) = HomePresenter(
-        recentlyPlayed = MutableStateFlow(localTracks(4)),
+        recentlyPlayed = MutableStateFlow(if (listened) localTracks(4) else emptyList()),
         homePins = MutableStateFlow(emptyList<PersistedHomePin>()),
-        favoriteIds = MutableStateFlow(setOf("local:1")),
+        favoriteIds = MutableStateFlow(if (listened) setOf("local:1") else emptySet()),
         savedTracks = MutableStateFlow(emptyList()),
         spotifyTracks = MutableStateFlow(emptyList()),
         spotifyState = MutableStateFlow(ProviderState.AVAILABLE),
         youtubeState = MutableStateFlow(ProviderState.AVAILABLE),
         localState = MutableStateFlow(ProviderState.AVAILABLE),
-        localTracks = MutableStateFlow(localTracks(12)),
+        localTracks = MutableStateFlow(if (listened) localTracks(12) else emptyList()),
         discoverWeekly = MutableStateFlow<Playlist?>(null),
         kainosPlaylists = MutableStateFlow(emptyList()),
         spotifyPlaylists = MutableStateFlow(emptyList()),
@@ -206,6 +207,13 @@ class SmartMixShelfUiTest {
         waitForIdle()
 
         onNodeWithText("Smart mixes", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun aListenerWithOnlyLikedSongsSeesTheirMixesInsteadOfFirstRun() = runComposeUiTest {
+        show(MixHome(listOf(liked), listened = false))
+
+        onNodeWithText("Smart mixes", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        onNodeWithContentDescription("Play Gil mix.", substring = true).assertExists()
     }
 
     /**

@@ -368,7 +368,8 @@ internal class HomePresenter(
                 folderTrackCounts = counts,
             ),
             loadedDiscover = discover,
-            empty = homeIsEmpty(
+            // Liked Songs alone can make mixes, and a listener with mixes is not new here.
+            empty = mixes.isEmpty() && homeIsEmpty(
                 recent,
                 providers.localTracks,
                 discover,
