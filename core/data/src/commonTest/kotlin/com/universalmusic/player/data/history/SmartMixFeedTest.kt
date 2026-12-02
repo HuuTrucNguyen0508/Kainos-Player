@@ -8,6 +8,7 @@ import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.platform.localEpochDay
 import com.universalmusic.player.platform.localUtcOffsetMs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -124,6 +125,29 @@ class SmartMixFeedTest {
         advanceTimeBy(10 * 60_000L)
 
         assertEquals(listOf(localEpochDay(oneAm), localEpochDay(oneAm + DAY)), days)
+    }
+
+    @Test
+    fun aListenShowsWhileTheLibraryKeepsChangingThroughACoverPass() = runTest {
+        val rig = Rig(this, files, evenings())
+        rig.local.value = files
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+        assertTrue("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+
+        // A cover pass republishes the library every 300 ms for a minute.
+        backgroundScope.launch {
+            repeat(200) { pass ->
+                rig.local.value = files.mapIndexed { i, track -> if (i <= pass % files.size) track.copy(localContentKey = "key-$pass-$i") else track }
+                delay(300)
+            }
+        }
+        rig.log = rig.log.copy(listens = rig.log.listens + Listen("local:Ada-0", NOW - HOUR, 200_000, true))
+        rig.history.value = PlayHistory(emptyList(), mapOf("local:Ada-0" to NOW - HOUR))
+        advanceTimeBy(SMART_MIX_MAX_WAIT_MS + 1)
+        runCurrent()
+
+        assertFalse("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
     }
 
     @Test
