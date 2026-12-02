@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
@@ -35,8 +36,8 @@ const val SMART_MIX_MAX_WAIT_MS = 10_000L
 
 /**
  * Today's Smart mixes, rebuilt on [workContext] whenever the library, hearts, Liked Songs or this
- * device's history change, and when the local day turns. Mixes live only in memory: they are never
- * stored, synced or sent anywhere, and building one makes no network call.
+ * device's history change, at local midnight and at hourly ticks so songs can finish resting.
+ * Mixes live only in memory, and building one makes no network call.
  */
 class SmartMixFeed(
     local: Flow<List<Track>>,
@@ -48,7 +49,7 @@ class SmartMixFeed(
     private val readListens: suspend () -> ListenLog,
     private val clock: () -> Long,
     scope: CoroutineScope,
-    day: Flow<Long> = localDays(clock),
+    day: Flow<Long> = mixRebuildDays(clock),
     private val workContext: CoroutineContext = Dispatchers.Default,
 ) {
     private val _mixes = MutableStateFlow<List<SmartMix>?>(null)
@@ -115,17 +116,24 @@ internal fun <T : Any> Flow<T>.settle(quietMs: Long, maxWaitMs: Long): Flow<T> =
     }
 }
 
-/** How often [localDays] reads the wall clock. */
+/** How often the feed reads the wall clock. */
 const val LOCAL_DAY_POLL_MS = 5 * 60_000L
+private const val MIX_REFRESH_HOUR_MS = 60 * 60_000L
+
+private data class MixClock(val day: Long, val hour: Long)
 
 /**
  * The listener's local day, emitted again within [LOCAL_DAY_POLL_MS] of each local midnight. It
  * polls the wall clock instead of sleeping until midnight: a sleep runs on a monotonic clock that
  * stops while the device is suspended, and its length goes stale when daylight saving shifts.
  */
-fun localDays(clock: () -> Long): Flow<Long> = flow {
+fun localDays(clock: () -> Long): Flow<Long> = mixRebuildDays(clock).distinctUntilChanged()
+
+/** Re-emits the same local day at each hourly tick so the feed checks for songs off their rest. */
+private fun mixRebuildDays(clock: () -> Long): Flow<Long> = flow {
     while (true) {
-        emit(localEpochDay(clock()))
+        val now = clock()
+        emit(MixClock(localEpochDay(now), now / MIX_REFRESH_HOUR_MS))
         delay(LOCAL_DAY_POLL_MS)
     }
-}.distinctUntilChanged()
+}.distinctUntilChanged().map { it.day }

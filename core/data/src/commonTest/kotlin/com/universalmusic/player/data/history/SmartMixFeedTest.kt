@@ -116,6 +116,36 @@ class SmartMixFeedTest {
     }
 
     @Test
+    fun aRestedSongReturnsWhileTheLibraryAndHistoryAreIdle() = runTest {
+        val songId = "local:Ada-0"
+        val noon = localEpochDay(NOW) * DAY - localUtcOffsetMs(NOW) + 12 * HOUR
+        val heard = Listen(songId, noon - 3 * HOUR, 200_000, true)
+        var reads = 0
+        val feed = SmartMixFeed(
+            local = MutableStateFlow(files),
+            favorites = MutableStateFlow(emptySet()),
+            remembered = MutableStateFlow(emptyList()),
+            liked = MutableStateFlow(emptyList()),
+            history = MutableStateFlow(PlayHistory.EMPTY),
+            readListens = { reads += 1; ListenLog(evenings() + heard, files) },
+            clock = { noon + testScheduler.currentTime },
+            scope = backgroundScope,
+            workContext = StandardTestDispatcher(testScheduler),
+        )
+
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        val firstMix = checkNotNull(feed.mixes.value).single()
+        assertFalse(firstMix.tracks.any { it.canonicalId == songId })
+
+        // There is no library or history update. Give the clock up to one more hourly tick.
+        advanceTimeBy(2 * HOUR + LOCAL_DAY_POLL_MS + SMART_MIX_SETTLE_MS)
+        val refreshed = checkNotNull(feed.mixes.value).single()
+        assertEquals(firstMix.day, refreshed.day)
+        assertTrue(refreshed.tracks.any { it.canonicalId == songId }, "the four-hour rest ended")
+        assertEquals(1, reads)
+    }
+
+    @Test
     fun theDayTurnsOverWhenTheDeviceSleptThroughMidnight() = runTest {
         val oneAm = localEpochDay(NOW) * DAY - localUtcOffsetMs(NOW) + HOUR
         var wall = oneAm
