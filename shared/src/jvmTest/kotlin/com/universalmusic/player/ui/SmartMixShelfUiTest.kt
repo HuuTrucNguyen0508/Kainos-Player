@@ -1,0 +1,259 @@
+package com.universalmusic.player.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.Density
+import com.universalmusic.player.app.SourceTools
+import com.universalmusic.player.data.library.PersistedHomePin
+import com.universalmusic.player.data.settings.AppSettings
+import com.universalmusic.player.data.settings.FolioTint
+import com.universalmusic.player.domain.matching.track
+import com.universalmusic.player.domain.mix.MixBond
+import com.universalmusic.player.domain.mix.MixIdentity
+import com.universalmusic.player.domain.mix.SmartMix
+import com.universalmusic.player.domain.model.Playlist
+import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.ProviderState
+import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.playback.NowPlayingState
+import com.universalmusic.player.ui.components.FrostGround
+import com.universalmusic.player.ui.components.NyxGround
+import com.universalmusic.player.ui.components.skinGround
+import com.universalmusic.player.ui.screens.HomeContent
+import com.universalmusic.player.ui.screens.HomePresenter
+import com.universalmusic.player.ui.screens.SourcesPresenter
+import com.universalmusic.player.ui.theme.KainosPalette
+import com.universalmusic.player.ui.theme.KainosTheme
+import com.universalmusic.player.ui.theme.Skin
+import com.universalmusic.player.ui.theme.folioPalette
+import com.universalmusic.player.ui.theme.frostPalette
+import com.universalmusic.player.ui.theme.nyxPalette
+import com.universalmusic.player.ui.theme.skinTokens
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** Songs from all three sources, never one artist twice in a row. */
+private fun mixSongs(lead: String, others: List<String>, count: Int): List<Track> {
+    val artists = listOf(lead) + others
+    val providers = listOf(ProviderId.LOCAL, ProviderId.SPOTIFY, ProviderId.YOUTUBE_MUSIC, ProviderId.SPOTIFY)
+    return List(count) { i ->
+        val artist = artists[i % artists.size]
+        track("$artist song $i", artist, provider = providers[i % providers.size], canonicalId = "mix:$lead:$i")
+    }
+}
+
+private val circle = SmartMix(
+    id = "circle:ada",
+    identity = MixIdentity.Circle(listOf("Ada", "Bram", "Cleo", "Dex", "Eli"), MixBond.PLAYED_TOGETHER),
+    tracks = mixSongs("Ada", listOf("Bram", "Cleo", "Dex", "Eli"), 28),
+    freshCount = 11,
+)
+
+private val genre = SmartMix(
+    id = "genre:ambient",
+    identity = MixIdentity.Genre("ambient", listOf("Mara", "Noor", "Otto")),
+    tracks = mixSongs("Mara", listOf("Noor", "Otto"), 18),
+    freshCount = 0,
+)
+
+private val liked = SmartMix(
+    id = "circle:gil",
+    identity = MixIdentity.Circle(listOf("Gil", "Hana", "Ivo"), MixBond.LIKED_TOGETHER),
+    tracks = mixSongs("Gil", listOf("Hana", "Ivo"), 30),
+    freshCount = 14,
+)
+
+private class MixHome(mixes: List<SmartMix>) {
+    val mixes = MutableStateFlow(mixes)
+    var played: Pair<List<Track>, Int>? = null
+    val saved = mutableListOf<Pair<String, List<Track>>>()
+
+    fun presenter(scope: CoroutineScope) = HomePresenter(
+        recentlyPlayed = MutableStateFlow(localTracks(4)),
+        homePins = MutableStateFlow(emptyList<PersistedHomePin>()),
+        favoriteIds = MutableStateFlow(setOf("local:1")),
+        savedTracks = MutableStateFlow(emptyList()),
+        spotifyTracks = MutableStateFlow(emptyList()),
+        spotifyState = MutableStateFlow(ProviderState.AVAILABLE),
+        youtubeState = MutableStateFlow(ProviderState.AVAILABLE),
+        localState = MutableStateFlow(ProviderState.AVAILABLE),
+        localTracks = MutableStateFlow(localTracks(12)),
+        discoverWeekly = MutableStateFlow<Playlist?>(null),
+        kainosPlaylists = MutableStateFlow(emptyList()),
+        spotifyPlaylists = MutableStateFlow(emptyList()),
+        nowPlaying = MutableStateFlow(NowPlayingState()),
+        settings = MutableStateFlow(AppSettings()),
+        ready = MutableStateFlow(true),
+        sources = SourcesPresenter(
+            settings = MutableStateFlow(AppSettings()),
+            tools = MutableStateFlow(SourceTools()),
+            local = MutableStateFlow(ProviderState.AVAILABLE),
+            tracks = MutableStateFlow(localTracks(12)),
+            spotify = MutableStateFlow(ProviderState.AVAILABLE),
+            youtube = MutableStateFlow(ProviderState.AVAILABLE),
+            desktop = true,
+            folderPicker = true,
+            defaultMusicFolder = { "" },
+            recheckTools = {},
+            scope = scope,
+        ).state,
+        pickFolder = {},
+        defaultMusicFolder = { "" },
+        tracksInLocalFolder = { emptyList() },
+        loadSpotifyPlaylistTracks = { emptyList() },
+        playKainosPlaylist = { false },
+        playAlbumById = { false },
+        playLocalFolder = { false },
+        playFavoritesTracks = { false },
+        resumeListeningSession = {},
+        moveHomePin = { _, _ -> },
+        unpinHome = {},
+        pinSuggestionHome = {},
+        scope = scope,
+        smartMixes = mixes,
+        createPlaylist = { title, tracks -> saved += title to tracks },
+    )
+
+    @Composable
+    fun Content() {
+        val scope = rememberCoroutineScope()
+        val presenter = remember { presenter(scope) }
+        HomeContent(
+            presenter = presenter,
+            onPlayTracks = { tracks, index -> played = tracks to index },
+            onOpenNowPlaying = {},
+            onOpenSettings = {},
+            onOpenSearch = {},
+            onOpenLibrary = {},
+        )
+    }
+}
+
+@OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class, ExperimentalComposeUiApi::class)
+class SmartMixShelfUiTest {
+    private fun ComposeUiTest.show(home: MixHome) = setContent { TestTheme { home.Content() } }
+
+    @Test fun tappingAMixPlaysItsSongsFromTheTop() = runComposeUiTest {
+        val home = MixHome(listOf(circle, genre))
+        show(home)
+
+        onNodeWithContentDescription("Play Ada mix. Artists you play together. With Bram, Cleo, Dex and more. 28 songs · 11 rarely played", substring = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals(circle.tracks to 0, home.played)
+    }
+
+    @Test fun eachCardSaysWhyItsSongsGoTogether() = runComposeUiTest {
+        show(MixHome(listOf(circle, genre, liked)))
+
+        onNodeWithContentDescription("Play Ambient mix. Tagged ambient in your files. Mara, Noor and Otto. 18 songs, ", substring = true).assertExists()
+        onNodeWithContentDescription("Play Gil mix. Liked around the same time. With Hana and Ivo.", substring = true).assertExists()
+        // The card names its source blend for screen readers as the hairline shows it.
+        onNodeWithContentDescription("7 Local, 14 Spotify, 7 YouTube.", substring = true).assertExists()
+        onAllNodesWithContentDescription("Save ", substring = true).fetchSemanticsNodes().also { assertEquals(3, it.size) }.forEach { button ->
+            val minimum = 48 * density.density
+            assertTrue(button.size.width >= minimum && button.size.height >= minimum, "save target ${button.size}")
+        }
+    }
+
+    @Test fun savingAMixMakesAKainosPlaylistAndSaysSo() = runComposeUiTest {
+        val home = MixHome(listOf(circle))
+        show(home)
+
+        onNodeWithContentDescription("Save Ada mix as a playlist").performScrollTo().performClick()
+        waitForIdle()
+
+        assertEquals(listOf("Ada mix" to circle.tracks), home.saved)
+        assertEquals(null, home.played)
+        onNodeWithText("Saved \"Ada mix\" to your playlists.", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun theShelfIsHiddenWithoutMixesAndAppearsWhenTheyArrive() = runComposeUiTest {
+        val home = MixHome(emptyList())
+        show(home)
+        onNodeWithText("Smart mixes", useUnmergedTree = true).assertDoesNotExist()
+
+        home.mixes.value = listOf(genre)
+        waitForIdle()
+
+        onNodeWithText("Smart mixes", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    /**
+     * Renders the whole Home with three mixes in every skin, light and dark, at phone, desktop and
+     * spread widths, and writes each frame as a PNG under `build/smart-mix-proof` for review.
+     */
+    @Test fun theShelfFitsEverySkinAtPhoneAndDesktopWidths() {
+        val output = File(System.getProperty("user.dir"), "build/smart-mix-proof").apply { mkdirs() }
+        for (skin in Skin.entries) for (dark in listOf(false, true)) for (width in listOf(400, 1600, 2200)) {
+            if (skin == Skin.NYX && !dark) continue
+            val name = "${skin.name.lowercase()}-${if (dark) "dark" else "light"}-$width"
+            val nodes = render(File(output, "$name.png"), width, 1500, skin, dark) { MixHome(listOf(circle, genre, liked)).Content() }
+            val described = nodes.mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
+            assertTrue(described.count { it.startsWith("Play ") && it.contains(" mix.") } == 3, "$name cards: $described")
+        }
+    }
+
+    private fun palette(skin: Skin, dark: Boolean): KainosPalette = when (skin) {
+        Skin.FROST -> frostPalette(dark)
+        Skin.NYX -> nyxPalette()
+        else -> folioPalette(FolioTint.FOLIO, dark)
+    }
+
+    private fun render(png: File, width: Int, height: Int, skin: Skin, dark: Boolean, content: @Composable () -> Unit): List<SemanticsNode> {
+        val scheduler = TestCoroutineScheduler()
+        val scene = ImageComposeScene(width = width, height = height, density = Density(1f), coroutineContext = StandardTestDispatcher(scheduler)) {
+            val palette = palette(skin, dark)
+            KainosTheme(palette, skinTokens(skin)) {
+                // The app's scaffold sets this; without it text falls back to black.
+                CompositionLocalProvider(LocalContentColor provides palette.scheme.onBackground) {
+                    when (skin) {
+                        Skin.FROST -> FrostGround(Modifier.fillMaxSize()) { content() }
+                        Skin.NYX -> NyxGround(Modifier.fillMaxSize()) { content() }
+                        else -> Box(Modifier.fillMaxSize().skinGround()) { content() }
+                    }
+                }
+            }
+        }
+        try {
+            repeat(4) {
+                scene.render(it * 500_000_000L).close()
+                scheduler.runCurrent()
+            }
+            scene.render(2_000_000_000L).use { image -> png.writeBytes(checkNotNull(image.encodeToData()).bytes) }
+            fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+            return scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        } finally {
+            scene.close()
+        }
+    }
+}

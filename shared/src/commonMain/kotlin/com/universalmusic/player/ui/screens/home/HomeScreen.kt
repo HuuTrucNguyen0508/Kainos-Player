@@ -94,7 +94,7 @@ internal fun HomeContent(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val firstRunTop = (maxHeight * .1f).coerceIn(28.dp, 96.dp)
-        val hasHistory = ui.shelves.isNotEmpty() ||
+        val hasHistory = ui.shelves.isNotEmpty() || ui.mixes.isNotEmpty() ||
             continueListeningTracks(ui.recent, ui.sessionFocus, playerPaneVisible).isNotEmpty()
         val layout = homeColumns(maxWidth, hasHistory)
         // Each grid is sized against the column it sits in, not the page.
@@ -203,7 +203,7 @@ internal fun HomeContent(
                 )
             }
         }
-        // "Pick up where you left off": what you played, and the history shelves.
+        // "Pick up where you left off": what you played, today's mixes, and the history shelves.
         val historySection: @Composable ColumnScope.() -> Unit = {
             ContinueListeningSection(
                 tracks = continueListening,
@@ -211,8 +211,16 @@ internal fun HomeContent(
                 onPlayTracks = onPlayTracks,
                 trackActions = trackActions,
             )
+            if (ui.mixes.isNotEmpty() && continueListening.isNotEmpty()) Spacer(Modifier.height(20.dp))
+            SmartMixShelf(
+                mixes = ui.mixes,
+                columns = columns,
+                note = ui.mixNote,
+                onPlay = { presenter.playMix(it, onPlayTracks) },
+                onSave = presenter::saveMix,
+            )
             ui.shelves.forEachIndexed { index, shelf ->
-                if (index > 0 || continueListening.isNotEmpty()) Spacer(Modifier.height(20.dp))
+                if (index > 0 || continueListening.isNotEmpty() || ui.mixes.isNotEmpty()) Spacer(Modifier.height(20.dp))
                 HistoryShelf(shelf, columns, onPlayTracks, trackActions = trackActions)
             }
         }
