@@ -152,18 +152,19 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
     /** Recordings with any copy heard in the last [MIX_REST_MS]; filled once history is read. */
     private val restingRecordings = HashSet<String>()
 
-    // Hide duplicates' matcher over the same lists Library groups, so the copy Library shows is the
-    // one a mix plays. Streamed tracks known only from history join last and can never outrank it.
     private val copies = run {
         // Liked Songs before hearts: a heart keeps the track as it was, Liked says whether it plays today.
-        (library.local + library.liked + library.remembered + library.history.tracks).forEach {
+        (library.local + library.liked + library.remembered).forEach {
             byId.putIfAbsent(it.canonicalId, it)
         }
+        val historyOnly = library.history.tracks.filter { byId.putIfAbsent(it.canonicalId, it) == null }
         // Only copies that play here group: a deleted file or a greyed-out Spotify like must not hide one that does.
-        fun live(tracks: List<Track>) = tracks.filter {
+        fun live(tracks: List<Track>) = tracks.map { byId.getValue(it.canonicalId) }.filter {
             it.playableSources().isNotEmpty() && (DuplicateTracks.origin(it) != DuplicateTracks.Origin.LOCAL || it.canonicalId in localIds)
         }
-        DuplicateTracks.group(live(library.local) + live(library.remembered) + live(library.liked) + live(library.history.tracks))
+        val libraryCopies = live(library.local + library.remembered + library.liked)
+        // History can supply a recording or add plays to a Library keeper.
+        DuplicateTracks.group(libraryCopies, live(historyOnly))
     }
 
     fun build(): List<SmartMix> {

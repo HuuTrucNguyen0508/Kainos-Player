@@ -148,6 +148,37 @@ class SmartMixesTest {
     }
 
     @Test
+    fun historyOnlyCopiesKeepTheLibraryVersionAndStillShareItsRest() {
+        val local = listOf("Bram", "Cleo").flatMap { files(it, 6) }
+        val heart = mixTrack("yt:ada-heart", "Ada", title = "Ada song")
+        val historyCopy = mixTrack("spotify:ada-copy", "Ada", title = heart.title)
+        val historyOnly = List(2) { mixTrack("spotify:ada-other-$it", "Ada", title = "Another Ada song $it") }
+        val listens = session(NOW - DAY, local + historyOnly + historyCopy)
+        val library = library(
+            local = local,
+            favorites = setOf(heart.canonicalId),
+            remembered = listOf(heart),
+            listens = listens,
+            historyTracks = historyOnly + historyCopy,
+        )
+
+        val songs = buildSmartMixes(library, NOW, TODAY).single().tracks
+        assertTrue(heart in songs, "the heart is the copy Library shows")
+        assertFalse(historyCopy in songs)
+        assertTrue(songs.containsAll(historyOnly), "unique recordings still join from history")
+
+        val heardRecently = library.copy(
+            history = library.history.copy(
+                listens = listens + Listen(historyCopy.canonicalId, NOW - HOUR, 200_000, true),
+            ),
+        )
+        val rested = buildSmartMixes(heardRecently, NOW, TODAY).single().tracks
+        assertFalse(heart in rested, "the history copy was heard an hour ago")
+        assertFalse(historyCopy in rested)
+        assertTrue(rested.containsAll(historyOnly))
+    }
+
+    @Test
     fun aPlayOfTheHiddenCopyCountsForTheKeptOne() {
         val base = twoCircles()
         val local = base.local.first { it.canonicalId == "local:Cleo-2" }
