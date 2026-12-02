@@ -1,0 +1,254 @@
+package com.universalmusic.player.domain.mix
+
+import com.universalmusic.player.data.history.Listen
+import com.universalmusic.player.data.history.ListenLog
+import com.universalmusic.player.domain.model.ArtistRef
+import com.universalmusic.player.domain.model.PlaybackHandle
+import com.universalmusic.player.domain.model.PlaybackSource
+import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.Track
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+private const val MINUTE = 60_000L
+private const val HOUR = 60 * MINUTE
+private const val DAY = 24 * HOUR
+private const val NOW = 20_000 * DAY
+private const val TODAY = 20_000L
+
+internal fun mixTrack(
+    id: String,
+    artist: String,
+    title: String = id,
+    genre: String? = null,
+    playable: Boolean = true,
+    durationMs: Long = 200_000,
+): Track {
+    val provider = when {
+        id.startsWith("spotify:") -> ProviderId.SPOTIFY
+        id.startsWith("yt:") -> ProviderId.YOUTUBE_MUSIC
+        else -> ProviderId.LOCAL
+    }
+    return Track(
+        canonicalId = id,
+        title = title,
+        artists = listOf(ArtistRef("artist:$artist", artist)),
+        durationMs = durationMs,
+        genre = genre,
+        sources = listOf(PlaybackSource(provider, id, isPlayable = playable, handle = PlaybackHandle.ProviderPlayback(provider, id))),
+    )
+}
+
+/** [count] local files by [artist], ids `local:<artist>-<n>`. */
+private fun files(artist: String, count: Int, genre: String? = null) =
+    List(count) { mixTrack("local:$artist-$it", artist, title = "$artist song $it", genre = genre) }
+
+/** One finished listen of each track, back to back from [startMs]. */
+private fun session(startMs: Long, tracks: List<Track>): List<Listen> =
+    tracks.mapIndexed { index, track -> Listen(track.canonicalId, startMs + index * 4 * MINUTE, 200_000, completed = true) }
+
+private fun library(
+    local: List<Track> = emptyList(),
+    favorites: Set<String> = emptySet(),
+    remembered: List<Track> = emptyList(),
+    liked: List<Track> = emptyList(),
+    listens: List<Listen> = emptyList(),
+    historyTracks: List<Track> = emptyList(),
+) = MixLibrary(local, favorites, remembered, liked, ListenLog(listens.sortedBy { it.startedAtMs }, historyTracks))
+
+/**
+ * Two groups of three artists, eight files each, played in separate sessions every evening. The
+ * first five files of each artist are played often; the other three never.
+ */
+private fun twoCircles(): MixLibrary {
+    val rock = listOf("Ada", "Bram", "Cleo").flatMap { files(it, 8) }
+    val jazz = listOf("Dex", "Eli", "Fay").flatMap { files(it, 8) }
+    fun often(tracks: List<Track>, evening: Int) =
+        tracks.filterIndexed { i, _ -> i % 8 < 5 && (i + evening) % 2 == 0 }
+    val listens = (1..20).flatMap { evening ->
+        val base = NOW - evening * DAY
+        session(base, often(rock, evening)) + session(base + 6 * HOUR, often(jazz, evening))
+    }
+    return library(local = rock + jazz, listens = listens)
+}
+
+private fun assertNoArtistTwiceInARow(mix: SmartMix) {
+    mix.tracks.zipWithNext().forEach { (a, b) ->
+        assertNotEquals(a.artists.first().name, b.artists.first().name, "${mix.id}: ${a.title} then ${b.title}")
+    }
+}
+
+class SmartMixesTest {
+    @Test
+    fun artistsPlayedInTheSameSessionsFormOneMixEach() {
+        val mixes = buildSmartMixes(twoCircles(), NOW, TODAY)
+
+        assertEquals(2, mixes.size)
+        val groups = mixes.map { it.identity.artists.toSet() }.toSet()
+        assertEquals(setOf(setOf("Ada", "Bram", "Cleo"), setOf("Dex", "Eli", "Fay")), groups)
+        mixes.forEach { mix ->
+            assertEquals(MixBond.PLAYED_TOGETHER, (mix.identity as MixIdentity.Circle).bond)
+            assertTrue(mix.tracks.size in MIX_MIN_TRACKS..MIX_TARGET_TRACKS, "${mix.tracks.size} tracks")
+            assertEquals(mix.tracks.size, mix.tracks.distinctBy { it.canonicalId }.size)
+            assertNoArtistTwiceInARow(mix)
+        }
+    }
+
+    @Test
+    fun theSameDayGivesTheSameMixesAndTheNextDayReordersThem() {
+        val library = twoCircles()
+
+        val today = buildSmartMixes(library, NOW, TODAY)
+        assertEquals(today, buildSmartMixes(library, NOW, TODAY))
+        val tomorrow = buildSmartMixes(library, NOW, TODAY + 1)
+        assertNotEquals(today.map { mix -> mix.tracks.map { it.canonicalId } }, tomorrow.map { mix -> mix.tracks.map { it.canonicalId } })
+    }
+
+    @Test
+    fun aSongPlayedInTheLastFewHoursStaysOut() {
+        val base = twoCircles()
+        val justPlayed = base.local.first { it.canonicalId == "local:Ada-0" }
+        val library = base.copy(
+            history = base.history.copy(listens = base.history.listens + Listen(justPlayed.canonicalId, NOW - HOUR, 200_000, true)),
+        )
+
+        val ids = buildSmartMixes(library, NOW, TODAY).flatMap { mix -> mix.tracks.map { it.canonicalId } }
+
+        assertFalse("local:Ada-0" in ids)
+        assertTrue(ids.isNotEmpty())
+    }
+
+    @Test
+    fun aMostlySkippedSongStaysOut() {
+        val base = twoCircles()
+        val skips = List(4) { Listen("local:Bram-6", NOW - (2 + it) * DAY, 5_000, completed = false) }
+        val library = base.copy(history = base.history.copy(listens = (base.history.listens + skips).sortedBy { it.startedAtMs }))
+
+        val ids = buildSmartMixes(library, NOW, TODAY).flatMap { mix -> mix.tracks.map { it.canonicalId } }
+
+        assertFalse("local:Bram-6" in ids)
+    }
+
+    @Test
+    fun aRecordingFromTwoSourcesAppearsOnceAsTheCopyLibraryKeeps() {
+        val base = twoCircles()
+        // Every Ada file is also liked on Spotify; the local file is the copy Library shows.
+        val spotifyCopies = base.local.filter { it.artists.first().name == "Ada" }
+            .map { mixTrack("spotify:${it.canonicalId.substringAfter(':')}", "Ada", title = it.title) }
+        val library = base.copy(liked = spotifyCopies, favorites = spotifyCopies.map { it.canonicalId }.toSet())
+
+        val tracks = buildSmartMixes(library, NOW, TODAY).flatMap { it.tracks }
+
+        assertTrue(tracks.none { it.canonicalId.startsWith("spotify:") })
+        assertEquals(tracks.size, tracks.distinctBy { it.title }.size)
+        assertTrue(tracks.any { it.canonicalId.startsWith("local:Ada") })
+    }
+
+    @Test
+    fun aPlayOfTheHiddenCopyCountsForTheKeptOne() {
+        val base = twoCircles()
+        val local = base.local.first { it.canonicalId == "local:Cleo-2" }
+        val spotify = mixTrack("spotify:Cleo-2", "Cleo", title = local.title)
+        val library = base.copy(
+            liked = listOf(spotify),
+            history = base.history.copy(listens = base.history.listens + Listen(spotify.canonicalId, NOW - HOUR, 200_000, true)),
+        )
+
+        val ids = buildSmartMixes(library, NOW, TODAY).flatMap { mix -> mix.tracks.map { it.canonicalId } }
+
+        assertFalse("local:Cleo-2" in ids, "played an hour ago as its Spotify copy")
+        assertFalse("spotify:Cleo-2" in ids)
+    }
+
+    @Test
+    fun onlyPlayableTracksAndFilesStillInTheScanJoin() {
+        val base = twoCircles()
+        val gone = mixTrack("local:Ada-gone", "Ada")
+        val greyed = mixTrack("spotify:Ada-greyed", "Ada", playable = false)
+        val library = base.copy(
+            favorites = setOf(gone.canonicalId, greyed.canonicalId),
+            remembered = listOf(gone, greyed),
+        )
+
+        val ids = buildSmartMixes(library, NOW, TODAY).flatMap { mix -> mix.tracks.map { it.canonicalId } }
+
+        assertFalse(gone.canonicalId in ids)
+        assertFalse(greyed.canonicalId in ids)
+    }
+
+    @Test
+    fun aMixBlendsFamiliarFavouritesWithLessPlayedSongs() {
+        val mix = buildSmartMixes(twoCircles(), NOW, TODAY).first()
+        val share = mix.freshCount.toDouble() / mix.tracks.size
+        assertTrue(share in 0.25..0.6, "fresh share $share")
+    }
+
+    @Test
+    fun aNewListenerWithOnlyLikedSongsStillGetsAMix() {
+        // Liked in bursts: each artist's songs sit near two others' in the Liked order.
+        val artists = listOf("Gil", "Hana", "Ivo", "Jun", "Kai", "Lea")
+        val liked = (0 until 60).map { i ->
+            val artist = artists[(i / 3) % 3 + if (i < 30) 0 else 3]
+            mixTrack("spotify:$artist-$i", artist, title = "$artist liked $i")
+        }
+
+        val mixes = buildSmartMixes(library(liked = liked), NOW, TODAY)
+
+        assertTrue(mixes.isNotEmpty())
+        mixes.forEach { mix ->
+            assertTrue(mix.tracks.size >= MIX_MIN_TRACKS)
+            assertNoArtistTwiceInARow(mix)
+        }
+        assertEquals(MixBond.LIKED_TOGETHER, (mixes.first().identity as MixIdentity.Circle).bond)
+    }
+
+    @Test
+    fun heartsWithNothingThatGroupsFallBackToOneFavouritesMix() {
+        val hearted = (0 until 20).map { mixTrack("spotify:h$it", "Artist ${it % 5}") }
+
+        val mixes = buildSmartMixes(
+            library(favorites = hearted.map { it.canonicalId }.toSet(), remembered = hearted),
+            NOW,
+            TODAY,
+        )
+
+        assertEquals(1, mixes.size)
+        assertTrue(mixes.single().identity is MixIdentity.Favourites)
+    }
+
+    @Test
+    fun localFilesSharingAGenreTagMakeAGenreMix() {
+        val local = files("Mara", 6, genre = "Ambient") + files("Noor", 6, genre = "ambient; Drone") + files("Otto", 6, genre = "Ambient")
+
+        val mixes = buildSmartMixes(library(local = local), NOW, TODAY)
+
+        val genre = mixes.single().identity as MixIdentity.Genre
+        assertEquals("Ambient", genre.genre)
+        assertEquals(setOf("Mara", "Noor", "Otto"), genre.artists.toSet())
+    }
+
+    @Test
+    fun tooLittleMusicGivesNoMixes() {
+        assertEquals(emptyList(), buildSmartMixes(library(local = files("Solo", 30)), NOW, TODAY))
+        assertEquals(emptyList(), buildSmartMixes(library(), NOW, TODAY))
+    }
+
+    @Test
+    fun noMoreThanFourMixesAndNoSongInTwo() {
+        val artists = List(24) { "Band $it" }
+        val local = artists.flatMap { files(it, 6) }
+        val listens = (1..60).flatMap { evening ->
+            val group = artists.chunked(3)[evening % 8]
+            session(NOW - evening * DAY, local.filter { it.artists.first().name in group }.filterIndexed { i, _ -> i % 2 == evening % 2 })
+        }
+
+        val mixes = buildSmartMixes(library(local = local, listens = listens), NOW, TODAY)
+
+        assertEquals(MIX_LIMIT, mixes.size)
+        val ids = mixes.flatMap { mix -> mix.tracks.map { it.canonicalId } }
+        assertEquals(ids.size, ids.toSet().size)
+    }
+}
