@@ -180,6 +180,23 @@ class SmartMixesTest {
     }
 
     @Test
+    fun aHeartedFileThatWasDeletedDoesNotHideItsLiveSpotifyCopy() {
+        val artists = listOf("Gil", "Hana", "Ivo", "Jun", "Kai", "Lea")
+        val liked = (0 until 60).map { i ->
+            val artist = artists[(i / 3) % 3 + if (i < 30) 0 else 3]
+            mixTrack("spotify:$artist-$i", artist, title = "$artist liked $i")
+        }
+        // Each song was also a local file, hearted, then deleted: Kainos still remembers it.
+        val deleted = liked.map { mixTrack("local:${it.canonicalId.substringAfter(':')}", it.artists.first().name, title = it.title) }
+        val withGhosts = library(liked = liked, favorites = deleted.map { it.canonicalId }.toSet(), remembered = deleted)
+
+        val mixes = buildSmartMixes(withGhosts, NOW, TODAY)
+
+        assertTrue(mixes.isNotEmpty())
+        assertEquals(buildSmartMixes(library(liked = liked), NOW, TODAY).map { it.tracks }, mixes.map { it.tracks })
+    }
+
+    @Test
     fun aMixKeepsEverySongItsArtistsCanSpaceOut() {
         // Twelve tagged files, 5/4/3 by artist: exactly enough for one mix, and always spaceable.
         val local = files("Mara", 5, genre = "Ambient") + files("Noor", 4, genre = "Ambient") + files("Otto", 3, genre = "Ambient")

@@ -150,10 +150,9 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         (library.local + library.remembered + library.liked + library.history.tracks).forEach {
             byId.putIfAbsent(it.canonicalId, it)
         }
-        DuplicateTracks.group(
-            library.local + library.remembered + library.liked +
-                library.history.tracks.filter { DuplicateTracks.origin(it) != DuplicateTracks.Origin.LOCAL },
-        )
+        // A remembered file outside the scan is gone, and must not hide a copy that still plays.
+        fun live(tracks: List<Track>) = tracks.filter { DuplicateTracks.origin(it) != DuplicateTracks.Origin.LOCAL || it.canonicalId in localIds }
+        DuplicateTracks.group(library.local + live(library.remembered) + library.liked + live(library.history.tracks))
     }
 
     fun build(): List<SmartMix> {
