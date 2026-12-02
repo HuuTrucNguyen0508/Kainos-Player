@@ -99,6 +99,27 @@ data class SmartMix(
 fun buildSmartMixes(library: MixLibrary, nowMs: Long, day: Long): List<SmartMix> =
     MixBuilder(library, nowMs, day).build()
 
+/**
+ * Keeps the drawn order but never puts one artist twice in a row. An artist holding more than half
+ * of what is left goes next, so every song stays when some order without repeats exists; only
+ * songs with nowhere to go are left out.
+ */
+internal fun <T> spaceByArtist(drawn: List<T>, artistOf: (T) -> Any): List<T> {
+    val waiting = drawn.toMutableList()
+    val left = drawn.groupingBy(artistOf).eachCount().toMutableMap()
+    val out = ArrayList<T>(drawn.size)
+    while (waiting.isNotEmpty()) {
+        val last = out.lastOrNull()?.let(artistOf)
+        val crowding = left.entries.firstOrNull { (artist, count) -> artist != last && 2 * count > waiting.size }?.key
+        val index = waiting.indexOfFirst { artistOf(it) != last && (crowding == null || artistOf(it) == crowding) }
+        if (index < 0) break
+        val next = waiting.removeAt(index)
+        left[artistOf(next)] = left.getValue(artistOf(next)) - 1
+        out += next
+    }
+    return out
+}
+
 private class Candidate(val track: Track, val artist: Int) {
     var plays = 0
     var skips = 0
@@ -362,22 +383,10 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
             if (queue === familiarQueue) familiarTaken += 1
             drawn += next
         }
-        val spaced = spaceArtists(drawn)
+        val spaced = spaceByArtist(drawn) { it.artist }
         if (spaced.size < MIX_MIN_TRACKS || spaced.distinctBy { it.artist }.size < MIX_MIN_ARTISTS) return null
         usedTracks += spaced.map { it.track.canonicalId }
         return Picked(spaced, spaced.filterTo(HashSet()) { !it.familiar() })
-    }
-
-    /** Keeps the drawn order but never puts one artist twice in a row; a song with nowhere to go is left out. */
-    private fun spaceArtists(drawn: List<Candidate>): List<Candidate> {
-        val waiting = drawn.toMutableList()
-        val out = ArrayList<Candidate>(drawn.size)
-        while (waiting.isNotEmpty()) {
-            val index = waiting.indexOfFirst { it.artist != out.lastOrNull()?.artist }
-            if (index < 0) break
-            out += waiting.removeAt(index)
-        }
-        return out
     }
 
     private fun Picked.toMix(id: String, lead: Int?, identity: (List<String>) -> MixIdentity): SmartMix {

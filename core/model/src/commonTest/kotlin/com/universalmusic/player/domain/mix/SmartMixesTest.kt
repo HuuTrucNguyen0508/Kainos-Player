@@ -180,6 +180,27 @@ class SmartMixesTest {
     }
 
     @Test
+    fun aMixKeepsEverySongItsArtistsCanSpaceOut() {
+        // Twelve tagged files, 5/4/3 by artist: exactly enough for one mix, and always spaceable.
+        val local = files("Mara", 5, genre = "Ambient") + files("Noor", 4, genre = "Ambient") + files("Otto", 3, genre = "Ambient")
+        for (day in TODAY until TODAY + 60) {
+            val mix = buildSmartMixes(library(local = local), NOW, day).singleOrNull()
+            assertEquals(12, mix?.tracks?.size, "day $day")
+            assertNoArtistTwiceInARow(mix!!)
+        }
+    }
+
+    @Test
+    fun spacingNeverDropsASongWhenAnOrderWithoutRepeatsExists() {
+        val drawn = "BCBCBCBAAAAA".mapIndexed { i, artist -> "$artist$i" }
+
+        val spaced = spaceByArtist(drawn) { it.first() }
+
+        assertEquals(drawn.sorted(), spaced.sorted())
+        spaced.zipWithNext().forEach { (a, b) -> assertNotEquals(a.first(), b.first(), spaced.toString()) }
+    }
+
+    @Test
     fun aMixBlendsFamiliarFavoritesWithLessPlayedSongs() {
         val mix = buildSmartMixes(twoCircles(), NOW, TODAY).first()
         val share = mix.freshCount.toDouble() / mix.tracks.size
