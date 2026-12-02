@@ -16,6 +16,7 @@ import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.platform.currentTimeMillis
 import com.universalmusic.player.platform.defaultLocalMusicFolder
+import com.universalmusic.player.platform.localEpochDay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +45,8 @@ internal data class HomeUiState(
     val favorites: FavoritesSummary,
     val shelves: List<HomeShelf>,
     val mixes: List<SmartMix>,
+    /** Ids of today's mixes already saved as playlists. */
+    val savedMixIds: Set<String>,
     val libraryLines: List<LibraryLine>,
     val localTrackCount: Int,
     val discoverBusy: Boolean,
@@ -53,6 +56,8 @@ internal data class HomeUiState(
     /** The last Smart mix saved as a playlist, shown under the mixes. */
     val mixNote: String?,
 )
+
+private data class MixSlice(val mixes: List<SmartMix>, val saved: Map<String, Long>)
 
 private data class HomeActionUi(
     val discoverBusy: Boolean = false,
@@ -100,6 +105,8 @@ internal class HomePresenter(
     private val duplicates: StateFlow<DuplicateGroups> = MutableStateFlow(DuplicateGroups.NONE),
     private val smartMixes: StateFlow<List<SmartMix>> = MutableStateFlow(emptyList()),
     private val createPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
+    /** Mix id to the local day it was saved; held outside the presenter so it outlasts Home. */
+    private val savedMixes: MutableStateFlow<Map<String, Long>> = MutableStateFlow(emptyMap()),
     /** Kept out of [state]: the gateway's replies must not rebuild the landing page. */
     val echo: StateFlow<EchoStatus?> = MutableStateFlow(null),
 ) {
@@ -135,7 +142,7 @@ internal class HomePresenter(
         combine(stableNow, settings, actions, ready, sources) { now, appSettings, action, loaded, readiness ->
             PlaybackSlice(now, appSettings, action, loaded, readiness)
         },
-        smartMixes,
+        combine(smartMixes, savedMixes, ::MixSlice),
     ) { library, providers, catalog, playback, mixes ->
         derive(library, providers, catalog, playback, mixes)
     }.stateIn(scope, SharingStarted.Eagerly, snapshot())
@@ -161,6 +168,7 @@ internal class HomePresenter(
     fun saveMix(mix: SmartMix) {
         val title = mixTitle(mix.identity)
         createPlaylist(title, mix.tracks)
+        savedMixes.update { it + (mix.id to localEpochDay(clock())) }
         actions.update { it.copy(mixNote = "Saved \"$title\" to your playlists.") }
     }
 
@@ -313,7 +321,7 @@ internal class HomePresenter(
             ready.value,
             sources.value,
         ),
-        smartMixes.value,
+        MixSlice(smartMixes.value, savedMixes.value),
     )
 
     private fun derive(
@@ -321,8 +329,9 @@ internal class HomePresenter(
         providers: ProviderSlice,
         catalog: CatalogSlice,
         playback: PlaybackSlice,
-        mixes: List<SmartMix>,
+        mixSlice: MixSlice,
     ): HomeUiState {
+        val mixes = mixSlice.mixes
         val now = playback.now
         val action = playback.action
         val folders = configuredMusicFolders(
@@ -391,6 +400,8 @@ internal class HomePresenter(
                 duplicates = catalog.duplicates,
             ),
             mixes = mixes,
+            // A mix keeps its id from day to day while its songs change, so a save counts for its day.
+            savedMixIds = localEpochDay(clock()).let { today -> mixSlice.saved.filterValues { it == today }.keys },
             libraryLines = libraryLines(playback.sources, favorites, library.kainos.size),
             localTrackCount = providers.localTracks.size,
             discoverBusy = action.discoverBusy,
@@ -479,6 +490,7 @@ internal class HomePresenter(
             duplicates = container.duplicateGroups,
             smartMixes = container.smartMixes,
             createPlaylist = { title, tracks -> container.kainosPlaylists.create(title, tracks) },
+            savedMixes = container.savedSmartMixes,
             echo = container.echoStatus?.status ?: MutableStateFlow(null),
         )
     }

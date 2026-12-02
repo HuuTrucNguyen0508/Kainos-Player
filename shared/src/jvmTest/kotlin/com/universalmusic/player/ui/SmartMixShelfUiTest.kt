@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -16,6 +19,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performScrollTo
@@ -36,6 +41,8 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.NowPlayingState
+import com.universalmusic.player.platform.currentTimeMillis
+import com.universalmusic.player.platform.localEpochDay
 import com.universalmusic.player.ui.components.FrostGround
 import com.universalmusic.player.ui.components.NyxGround
 import com.universalmusic.player.ui.components.skinGround
@@ -95,6 +102,8 @@ private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = tru
     val mixes = MutableStateFlow(mixes)
     var played: Pair<List<Track>, Int>? = null
     val saved = mutableListOf<Pair<String, List<Track>>>()
+    /** Lives in AppContainer, so it outlasts each Home presenter. */
+    val savedMixes = MutableStateFlow(emptyMap<String, Long>())
 
     fun presenter(scope: CoroutineScope) = HomePresenter(
         recentlyPlayed = MutableStateFlow(if (listened) localTracks(4) else emptyList()),
@@ -140,6 +149,7 @@ private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = tru
         scope = scope,
         smartMixes = mixes,
         createPlaylist = { title, tracks -> saved += title to tracks },
+        savedMixes = savedMixes,
     )
 
     @Composable
@@ -198,6 +208,25 @@ class SmartMixShelfUiTest {
         onNodeWithText("Saved \"Ada mix\" to your playlists.", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun aSavedMixStaysSavedAfterLeavingHomeAndComingBack() = runComposeUiTest {
+        val home = MixHome(listOf(circle, genre))
+        var onHome by mutableStateOf(true)
+        setContent { TestTheme { if (onHome) home.Content() } }
+
+        onNodeWithContentDescription("Save Ada mix as a playlist").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Saved Ada mix as a playlist").assertIsNotEnabled()
+
+        onHome = false
+        waitForIdle()
+        onHome = true
+        waitForIdle()
+
+        onNodeWithContentDescription("Saved Ada mix as a playlist").performScrollTo().assertIsNotEnabled()
+        onNodeWithContentDescription("Save Ambient mix as a playlist").assertIsEnabled()
+        assertEquals(listOf("Ada mix"), home.saved.map { it.first })
+    }
+
     @Test fun theShelfIsHiddenWithoutMixesAndAppearsWhenTheyArrive() = runComposeUiTest {
         val home = MixHome(emptyList())
         show(home)
@@ -225,10 +254,15 @@ class SmartMixShelfUiTest {
         for (skin in Skin.entries) for (dark in listOf(false, true)) for (width in listOf(400, 1600, 2200)) {
             if (skin == Skin.NYX && !dark) continue
             val name = "${skin.name.lowercase()}-${if (dark) "dark" else "light"}-$width"
-            val nodes = render(File(output, "$name.png"), width, 1500, skin, dark) { MixHome(listOf(circle, genre, liked)).Content() }
+            val nodes = render(File(output, "$name.png"), width, 1500, skin, dark) { savedAmbient().Content() }
             val described = nodes.mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
             assertTrue(described.count { it.startsWith("Play ") && it.contains(" mix.") } == 3, "$name cards: $described")
         }
+    }
+
+    /** Three mixes with the Ambient mix already saved today, so the proof shows both save states. */
+    private fun savedAmbient() = MixHome(listOf(circle, genre, liked)).apply {
+        savedMixes.value = mapOf(genre.id to localEpochDay(currentTimeMillis()))
     }
 
     private fun palette(skin: Skin, dark: Boolean): KainosPalette = when (skin) {

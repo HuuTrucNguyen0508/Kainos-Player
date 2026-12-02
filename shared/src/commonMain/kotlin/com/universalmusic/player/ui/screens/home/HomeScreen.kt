@@ -215,6 +215,7 @@ internal fun HomeContent(
             SmartMixShelf(
                 mixes = ui.mixes,
                 columns = columns,
+                savedIds = ui.savedMixIds,
                 note = ui.mixNote,
                 onPlay = { presenter.playMix(it, onPlayTracks) },
                 onSave = presenter::saveMix,

@@ -407,6 +407,9 @@ class AppContainer(
         ).mixes
     }
 
+    /** Smart mix id to the local day it was saved as a playlist, so Home marks it saved that day. */
+    val savedSmartMixes = MutableStateFlow(emptyMap<String, Long>())
+
     val player = PlayerSession(
         engine = createPlaybackEngine(SpotifyPlaybackController(
             spotify::startConnectPlayback, spotify::pauseConnectPlayback,
