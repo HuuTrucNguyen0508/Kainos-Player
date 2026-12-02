@@ -25,7 +25,7 @@ private const val HOUR = 3_600_000L
 private const val DAY = 24 * HOUR
 private const val NOW = 20_000 * DAY
 
-private fun file(artist: String, n: Int) = Track(
+internal fun mixFile(artist: String, n: Int) = Track(
     canonicalId = "local:$artist-$n",
     title = "$artist $n",
     artists = listOf(ArtistRef("artist:$artist", artist)),
@@ -35,7 +35,7 @@ private fun file(artist: String, n: Int) = Track(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SmartMixFeedTest {
-    private val files = listOf("Ada", "Bram", "Cleo").flatMap { artist -> List(6) { file(artist, it) } }
+    private val files = listOf("Ada", "Bram", "Cleo").flatMap { artist -> List(6) { mixFile(artist, it) } }
 
     /** Every file played twice, one evening per day, all three artists together. */
     private fun evenings() = (1..2).flatMap { daysAgo ->
