@@ -392,7 +392,7 @@ class AppContainer(
     private val libraryMutex = Mutex()
 
     /** Home's Smart mixes. A hub-only process shows no Home, so it builds none. */
-    val smartMixes: StateFlow<List<SmartMix>> = if (hubOnly) {
+    val smartMixes: StateFlow<List<SmartMix>?> = if (hubOnly) {
         MutableStateFlow(emptyList())
     } else {
         SmartMixFeed(

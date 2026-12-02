@@ -44,7 +44,7 @@ class SmartMixFeedThreadTest {
                 day = flowOf(NOW / DAY),
             )
 
-            withTimeout(10_000) { feed.mixes.first { it.isNotEmpty() } }
+            withTimeout(10_000) { feed.mixes.first { !it.isNullOrEmpty() } }
 
             val name = checkNotNull(buildThread.get())
             assertNotEquals("fake-ui", name)

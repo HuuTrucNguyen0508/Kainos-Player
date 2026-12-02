@@ -1,7 +1,10 @@
 package com.universalmusic.player.ui.screens
 
 import com.universalmusic.player.data.history.PlayCount
+import com.universalmusic.player.data.history.ListenLog
 import com.universalmusic.player.data.history.PlayHistory
+import com.universalmusic.player.data.history.SMART_MIX_SETTLE_MS
+import com.universalmusic.player.data.history.SmartMixFeed
 import com.universalmusic.player.data.library.HomePinKind
 import com.universalmusic.player.data.local.AddedTrack
 import com.universalmusic.player.data.library.PersistedHomePin
@@ -10,6 +13,7 @@ import com.universalmusic.player.data.playlist.PersistedKainosPlaylist
 import com.universalmusic.player.data.playlist.PersistedPlaylistEntry
 import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.domain.matching.track
+import com.universalmusic.player.domain.mix.SmartMix
 import com.universalmusic.player.domain.model.AlbumRef
 import com.universalmusic.player.domain.model.Artwork
 import com.universalmusic.player.domain.model.Playlist
@@ -22,7 +26,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -394,6 +401,36 @@ class HomePresenterTest {
     }
 
     @Test
+    fun aListenerWithOnlyLikedSongsDoesNotSeeFirstRunWhileTheirMixesBuild() = runTest {
+        // Liked in bursts of three artists, so the Liked order alone makes a mix.
+        val artists = listOf("Gil", "Hana", "Ivo", "Jun", "Kai", "Lea")
+        val liked = MutableStateFlow((0 until 60).map { i ->
+            track("liked $i", artists[(i / 3) % 3 + if (i < 30) 0 else 3], provider = ProviderId.SPOTIFY, canonicalId = "spotify:$i")
+        })
+        val feed = SmartMixFeed(
+            local = MutableStateFlow(emptyList()),
+            favorites = MutableStateFlow(emptySet()),
+            remembered = MutableStateFlow(emptyList()),
+            liked = liked,
+            history = MutableStateFlow(PlayHistory.EMPTY),
+            readListens = { ListenLog.EMPTY },
+            clock = { 0 },
+            scope = backgroundScope,
+            day = MutableStateFlow(0L),
+            workContext = StandardTestDispatcher(testScheduler),
+        )
+        val presenter = homePresenter(spotifyTracks = liked, smartMixes = feed.mixes)
+        runCurrent()
+
+        assertFalse(presenter.state.value.let { it.empty && it.ready }, "first run shown before the first mixes were built")
+
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+        assertTrue(presenter.state.value.mixes.isNotEmpty())
+        assertFalse(presenter.state.value.empty)
+    }
+
+    @Test
     fun ageLabelsReadAsPlainRelativeTime() {
         val day = 24L * 60 * 60 * 1000
         assertEquals(
@@ -421,12 +458,14 @@ class HomePresenterTest {
         recentlyAdded: StateFlow<List<AddedTrack>> = MutableStateFlow(emptyList()),
         clock: () -> Long = { 0 },
         scope: CoroutineScope = backgroundScope,
+        spotifyTracks: StateFlow<List<Track>> = MutableStateFlow(emptyList()),
+        smartMixes: StateFlow<List<SmartMix>?> = MutableStateFlow(emptyList()),
     ) = HomePresenter(
         recentlyPlayed = recentlyPlayed,
         homePins = homePins,
         favoriteIds = favoriteIds,
         savedTracks = savedTracks,
-        spotifyTracks = MutableStateFlow(emptyList()),
+        spotifyTracks = spotifyTracks,
         spotifyState = spotifyState,
         youtubeState = youtubeState,
         localState = localState,
@@ -458,6 +497,7 @@ class HomePresenterTest {
         playHistory = playHistory,
         recentlyAdded = recentlyAdded,
         clock = clock,
+        smartMixes = smartMixes,
     )
 }
 

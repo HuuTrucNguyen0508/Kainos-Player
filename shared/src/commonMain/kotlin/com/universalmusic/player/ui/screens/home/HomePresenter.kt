@@ -57,7 +57,8 @@ internal data class HomeUiState(
     val mixNote: String?,
 )
 
-private data class MixSlice(val mixes: List<SmartMix>, val saved: Map<String, Long>)
+/** [mixes] is null until the first build ends. */
+private data class MixSlice(val mixes: List<SmartMix>?, val saved: Map<String, Long>)
 
 private data class HomeActionUi(
     val discoverBusy: Boolean = false,
@@ -103,7 +104,7 @@ internal class HomePresenter(
     private val recentlyAdded: StateFlow<List<AddedTrack>> = MutableStateFlow(emptyList()),
     private val clock: () -> Long = ::currentTimeMillis,
     private val duplicates: StateFlow<DuplicateGroups> = MutableStateFlow(DuplicateGroups.NONE),
-    private val smartMixes: StateFlow<List<SmartMix>> = MutableStateFlow(emptyList()),
+    private val smartMixes: StateFlow<List<SmartMix>?> = MutableStateFlow(emptyList()),
     private val createPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
     /** Mix id to the local day it was saved; held outside the presenter so it outlasts Home. */
     private val savedMixes: MutableStateFlow<Map<String, Long>> = MutableStateFlow(emptyMap()),
@@ -331,7 +332,9 @@ internal class HomePresenter(
         playback: PlaybackSlice,
         mixSlice: MixSlice,
     ): HomeUiState {
-        val mixes = mixSlice.mixes
+        val mixes = mixSlice.mixes.orEmpty()
+        // Liked Songs alone can make mixes, so until the first build such a listener may not be new.
+        val mixesPending = mixSlice.mixes == null && catalog.spotify.isNotEmpty()
         val now = playback.now
         val action = playback.action
         val folders = configuredMusicFolders(
@@ -386,7 +389,7 @@ internal class HomePresenter(
                 library.favorites,
                 now.track,
             ),
-            ready = playback.ready,
+            ready = playback.ready && !mixesPending,
             sources = playback.sources,
             firstSound = playback.sources.firstOrNull { it.source == MusicSource.Local }
                 ?.takeIf { playback.ready && providers.localTracks.isNotEmpty() && recent.isEmpty() && now.track == null },

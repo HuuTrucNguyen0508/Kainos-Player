@@ -51,8 +51,10 @@ class SmartMixFeed(
     day: Flow<Long> = localDays(clock),
     private val workContext: CoroutineContext = Dispatchers.Default,
 ) {
-    private val _mixes = MutableStateFlow<List<SmartMix>>(emptyList())
-    val mixes: StateFlow<List<SmartMix>> = _mixes.asStateFlow()
+    private val _mixes = MutableStateFlow<List<SmartMix>?>(null)
+
+    /** Null until the first build ends, so Home can tell "no mixes" from "not built yet". */
+    val mixes: StateFlow<List<SmartMix>?> = _mixes.asStateFlow()
 
     private data class Sources(
         val local: List<Track>,
@@ -73,14 +75,17 @@ class SmartMixFeed(
             }
                 .settle(SMART_MIX_SETTLE_MS, SMART_MIX_MAX_WAIT_MS)
                 .collectLatest { sources ->
+                    var built: List<SmartMix>? = null
                     AppFailures.reporting {
-                        _mixes.value = withContext(workContext) {
+                        built = withContext(workContext) {
                             val listens = log?.takeIf { it.first === sources.history }?.second
                                 ?: readListens().also { log = sources.history to it }
                             val library = MixLibrary(sources.local, sources.favorites, sources.remembered, sources.liked, listens)
                             buildSmartMixes(library, clock(), sources.day)
                         }
                     }
+                    // A failed build keeps the last mixes, and still ends the wait for the first.
+                    _mixes.value = built ?: _mixes.value.orEmpty()
                 }
         }
     }

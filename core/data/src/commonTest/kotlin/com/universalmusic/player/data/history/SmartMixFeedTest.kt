@@ -62,6 +62,9 @@ class SmartMixFeedTest {
             day = day,
             workContext = StandardTestDispatcher(scope.testScheduler),
         )
+
+        /** The last build; fails before the first. */
+        val mixes get() = checkNotNull(feed.mixes.value)
     }
 
     @Test
@@ -72,12 +75,12 @@ class SmartMixFeedTest {
         advanceTimeBy(500)
         rig.local.value = files
         advanceTimeBy(SMART_MIX_SETTLE_MS - 1)
-        assertEquals(emptyList(), rig.feed.mixes.value)
+        assertEquals(null, rig.feed.mixes.value)
 
         advanceTimeBy(2)
         runCurrent()
 
-        assertEquals(1, rig.feed.mixes.value.size)
+        assertEquals(1, rig.mixes.size)
         assertEquals(1, rig.reads)
     }
 
@@ -87,14 +90,14 @@ class SmartMixFeedTest {
         rig.local.value = files
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
-        assertTrue("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+        assertTrue("local:Ada-0" in rig.mixes.single().tracks.map { it.canonicalId })
 
         rig.log = rig.log.copy(listens = rig.log.listens + Listen("local:Ada-0", NOW - HOUR, 200_000, true))
         rig.history.value = PlayHistory(emptyList(), mapOf("local:Ada-0" to NOW - HOUR))
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
 
-        assertFalse("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+        assertFalse("local:Ada-0" in rig.mixes.single().tracks.map { it.canonicalId })
     }
 
     @Test
@@ -103,13 +106,13 @@ class SmartMixFeedTest {
         rig.local.value = files
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
-        val today = rig.feed.mixes.value.single().tracks
+        val today = rig.mixes.single().tracks
 
         rig.day.value += 1
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
 
-        assertNotEquals(today, rig.feed.mixes.value.single().tracks)
+        assertNotEquals(today, rig.mixes.single().tracks)
     }
 
     @Test
@@ -133,7 +136,7 @@ class SmartMixFeedTest {
         rig.local.value = files
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
-        assertTrue("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+        assertTrue("local:Ada-0" in rig.mixes.single().tracks.map { it.canonicalId })
 
         // A cover pass republishes the library every 300 ms for a minute.
         backgroundScope.launch {
@@ -147,7 +150,7 @@ class SmartMixFeedTest {
         advanceTimeBy(SMART_MIX_MAX_WAIT_MS + 1)
         runCurrent()
 
-        assertFalse("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+        assertFalse("local:Ada-0" in rig.mixes.single().tracks.map { it.canonicalId })
     }
 
     @Test
@@ -156,7 +159,7 @@ class SmartMixFeedTest {
         rig.local.value = files
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
-        assertEquals(1, rig.feed.mixes.value.size)
+        assertEquals(1, rig.mixes.size)
 
         rig.favorites.value = setOf("local:Ada-0")
         // Cleo's files leave the scan: two artists are too few for a mix.
@@ -164,7 +167,7 @@ class SmartMixFeedTest {
         advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
         runCurrent()
 
-        assertEquals(emptyList(), rig.feed.mixes.value)
+        assertEquals(emptyList(), rig.mixes)
         assertEquals(1, rig.reads)
     }
 }
