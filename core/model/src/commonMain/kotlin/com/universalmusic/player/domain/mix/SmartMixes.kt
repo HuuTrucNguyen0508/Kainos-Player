@@ -88,6 +88,8 @@ data class SmartMix(
     val tracks: List<Track>,
     /** Songs in [tracks] that are less played or long unplayed; the rest are familiar favorites. */
     val freshCount: Int,
+    /** The listener's local day these songs were picked for; [id] alone carries over to the next day. */
+    val day: Long,
 )
 
 /**
@@ -413,7 +415,7 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         val artists = counts.keys
             .sortedWith(compareByDescending<Int> { it == lead }.thenByDescending { counts.getValue(it) }.thenBy { artistNames[it] })
             .map { artistNames[it] }
-        return SmartMix(id, identity(artists), tracks.map { it.track }, freshCount = fresh.size)
+        return SmartMix(id, identity(artists), tracks.map { it.track }, freshCount = fresh.size, day = day)
     }
 
     /** Efraimidis–Spirakis key: sorting by it descending is a weighted draw without replacement. */

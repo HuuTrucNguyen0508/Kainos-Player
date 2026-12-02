@@ -32,7 +32,7 @@ class HomeMixesTest {
     fun sourcesCountInLibraryOrderAndMetaCountsRarelyPlayed() {
         val tracks = listOf(ProviderId.YOUTUBE_MUSIC, ProviderId.SPOTIFY, ProviderId.LOCAL, ProviderId.SPOTIFY)
             .mapIndexed { i, provider -> track("t$i", "A$i", provider = provider) }
-        val mix = SmartMix("m", MixIdentity.Favorites(listOf("A0")), tracks, freshCount = 3)
+        val mix = SmartMix("m", MixIdentity.Favorites(listOf("A0")), tracks, freshCount = 3, day = 0)
         assertEquals(listOf(SourceKind.Local to 1, SourceKind.Spotify to 2, SourceKind.YouTube to 1), mixSources(mix))
         assertEquals("4 songs · 3 rarely played", mixMeta(mix))
         assertEquals("4 songs", mixMeta(mix.copy(freshCount = 0)))
@@ -47,7 +47,7 @@ class HomeMixesTest {
             song("Ada", 0, "ada.jpg"), song("Ada", 1, "ada2.jpg"), song("Bram", 0), song("Cleo", 0, "shared.jpg"),
             song("Dex", 0, "shared.jpg"), song("Eli", 0, "eli.jpg"),
         )
-        val mix = SmartMix("m", MixIdentity.Favorites(listOf("Ada")), tracks, freshCount = 0)
+        val mix = SmartMix("m", MixIdentity.Favorites(listOf("Ada")), tracks, freshCount = 0, day = 0)
 
         // Bram has no art and gets a placeholder; Dex's cover repeats Cleo's, so Eli takes the fourth square.
         assertEquals(
@@ -59,7 +59,7 @@ class HomeMixesTest {
     @Test
     fun threeArtistsFillTheFourthSquareWithAnotherSong() {
         val tracks = listOf(song("Ada", 0), song("Bram", 0), song("Cleo", 0), song("Ada", 1, "ada.jpg"), song("Bram", 1))
-        val mix = SmartMix("m", MixIdentity.Favorites(listOf("Ada")), tracks, freshCount = 0)
+        val mix = SmartMix("m", MixIdentity.Favorites(listOf("Ada")), tracks, freshCount = 0, day = 0)
 
         assertEquals(listOf("Ada", "Bram", "Cleo", "Ada 1"), mixCoverTiles(mix).map { it.seed })
         assertEquals(Artwork("ada.jpg"), mixCoverTiles(mix).last().artwork)

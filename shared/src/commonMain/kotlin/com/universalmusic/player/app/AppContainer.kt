@@ -407,7 +407,7 @@ class AppContainer(
         ).mixes
     }
 
-    /** Smart mix id to the local day it was saved as a playlist, so Home marks it saved that day. */
+    /** Smart mix id to the day of the mix saved as a playlist, so Home marks only that day's mix saved. */
     val savedSmartMixes = MutableStateFlow(emptyMap<String, Long>())
 
     val player = PlayerSession(

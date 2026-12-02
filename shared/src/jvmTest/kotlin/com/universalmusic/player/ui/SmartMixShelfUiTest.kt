@@ -76,11 +76,14 @@ private fun mixSongs(lead: String, others: List<String>, count: Int): List<Track
     }
 }
 
+private val today = localEpochDay(currentTimeMillis())
+
 private val circle = SmartMix(
     id = "circle:ada",
     identity = MixIdentity.Circle(listOf("Ada", "Bram", "Cleo", "Dex", "Eli"), MixBond.PLAYED_TOGETHER),
     tracks = mixSongs("Ada", listOf("Bram", "Cleo", "Dex", "Eli"), 28),
     freshCount = 11,
+    day = today,
 )
 
 private val genre = SmartMix(
@@ -88,6 +91,7 @@ private val genre = SmartMix(
     identity = MixIdentity.Genre("ambient", listOf("Mara", "Noor", "Otto")),
     tracks = mixSongs("Mara", listOf("Noor", "Otto"), 18),
     freshCount = 0,
+    day = today,
 )
 
 private val liked = SmartMix(
@@ -95,10 +99,11 @@ private val liked = SmartMix(
     identity = MixIdentity.Circle(listOf("Gil", "Hana", "Ivo"), MixBond.LIKED_TOGETHER),
     tracks = mixSongs("Gil", listOf("Hana", "Ivo"), 30),
     freshCount = 14,
+    day = today,
 )
 
 /** Home with [mixes]; [listened] false is a listener with only Spotify Liked Songs: no files, hearts or plays. */
-private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = true) {
+private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = true, private val clock: () -> Long = ::currentTimeMillis) {
     val mixes = MutableStateFlow(mixes)
     var played: Pair<List<Track>, Int>? = null
     val saved = mutableListOf<Pair<String, List<Track>>>()
@@ -147,6 +152,7 @@ private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = tru
         unpinHome = {},
         pinSuggestionHome = {},
         scope = scope,
+        clock = clock,
         smartMixes = mixes,
         createPlaylist = { title, tracks -> saved += title to tracks },
         savedMixes = savedMixes,
@@ -227,6 +233,21 @@ class SmartMixShelfUiTest {
         assertEquals(listOf("Ada mix"), home.saved.map { it.first })
     }
 
+    @Test fun aMixSavedJustAfterMidnightCountsOnlyForTheDayItWasBuiltFor() = runComposeUiTest {
+        // At 00:02 the shelf still shows yesterday's Ada mix: the feed checks the day every few minutes.
+        val home = MixHome(listOf(circle.copy(day = today - 1)))
+        show(home)
+        onNodeWithContentDescription("Save Ada mix as a playlist").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithContentDescription("Saved Ada mix as a playlist").assertIsNotEnabled()
+
+        // Today's Ada mix keeps the id but has new songs, and has not been saved.
+        home.mixes.value = listOf(circle.copy(day = today, tracks = circle.tracks.reversed()))
+        waitForIdle()
+
+        onNodeWithContentDescription("Save Ada mix as a playlist").performScrollTo().assertIsEnabled()
+    }
+
     @Test fun theShelfIsHiddenWithoutMixesAndAppearsWhenTheyArrive() = runComposeUiTest {
         val home = MixHome(emptyList())
         show(home)
@@ -262,7 +283,7 @@ class SmartMixShelfUiTest {
 
     /** Three mixes with the Ambient mix already saved today, so the proof shows both save states. */
     private fun savedAmbient() = MixHome(listOf(circle, genre, liked)).apply {
-        savedMixes.value = mapOf(genre.id to localEpochDay(currentTimeMillis()))
+        savedMixes.value = mapOf(genre.id to genre.day)
     }
 
     private fun palette(skin: Skin, dark: Boolean): KainosPalette = when (skin) {
