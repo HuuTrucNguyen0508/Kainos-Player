@@ -338,6 +338,42 @@ class SmartMixesTest {
     }
 
     @Test
+    fun aHeartedSongSpotifyNowGreysOutStaysOutDespiteItsOlderPlayableSnapshot() {
+        val hearted = (0 until 20).map { mixTrack("spotify:h$it", "Artist ${it % 5}", title = "Song $it") }
+        // The heart saved the song while it played; Liked Songs now says Spotify cannot play it.
+        val nowGreyed = mixTrack("spotify:h0", "Artist 0", title = "Song 0", playable = false)
+
+        val mixes = buildSmartMixes(
+            library(favorites = hearted.map { it.canonicalId }.toSet(), remembered = hearted, liked = listOf(nowGreyed)),
+            NOW,
+            TODAY,
+        )
+
+        assertTrue(mixes.isNotEmpty())
+        assertFalse(mixes.any { mix -> mix.tracks.any { it.canonicalId == "spotify:h0" } })
+    }
+
+    @Test
+    fun twoCopiesOfOneRecordingFromTheSameSourceShareASlotAndARest() {
+        // Every Ada song also sits in a second folder, and Hide duplicates groups only across sources.
+        val base = twoCircles()
+        val copies = base.local.filter { it.artists.first().name == "Ada" }
+            .map { mixTrack(it.canonicalId.replace("local:", "local:copy-"), "Ada", title = it.title) }
+        val library = base.copy(
+            local = base.local + copies,
+            // The other copy of Ada's first song played an hour ago.
+            history = base.history.copy(listens = base.history.listens + Listen("local:copy-Ada-0", NOW - HOUR, 200_000, true)),
+        )
+
+        val mixes = buildSmartMixes(library, NOW, TODAY)
+
+        assertTrue(mixes.isNotEmpty())
+        val titles = mixes.flatMap { mix -> mix.tracks.map { it.title } }
+        assertEquals(titles.size, titles.distinct().size, "a recording appears twice: $titles")
+        assertFalse("Ada song 0" in titles)
+    }
+
+    @Test
     fun anArtistsYouTubeChannelIsTheSameArtist() {
         // Ada's YouTube uploads come from "Ada - Topic" and are played in the same evenings.
         val base = twoCircles()

@@ -123,6 +123,8 @@ internal fun <T> spaceByArtist(drawn: List<T>, artistOf: (T) -> Any): List<T> {
 }
 
 private class Candidate(val track: Track, val artist: Int) {
+    /** Same for every copy of one recording, including same-source copies Hide duplicates leaves apart. */
+    val recording: String = DuplicateTracks.key(track) ?: track.canonicalId
     var plays = 0
     var skips = 0
     var lastPlayedAtMs: Long? = null
@@ -145,12 +147,16 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
     private val candidates = LinkedHashMap<String, Candidate>()
     private val edges = HashMap<Long, Edge>()
     private val usedArtists = HashSet<Int>()
-    private val usedTracks = HashSet<String>()
+    /** Recordings already in an earlier mix. */
+    private val usedRecordings = HashSet<String>()
+    /** Recordings with any copy heard in the last [MIX_REST_MS]; filled once history is read. */
+    private val restingRecordings = HashSet<String>()
 
     // Hide duplicates' matcher over the same lists Library groups, so the copy Library shows is the
     // one a mix plays. Streamed tracks known only from history join last and can never outrank it.
     private val copies = run {
-        (library.local + library.remembered + library.liked + library.history.tracks).forEach {
+        // Liked Songs before hearts: a heart keeps the track as it was, Liked says whether it plays today.
+        (library.local + library.liked + library.remembered + library.history.tracks).forEach {
             byId.putIfAbsent(it.canonicalId, it)
         }
         // Only copies that play here group: a deleted file or a greyed-out Spotify like must not hide one that does.
@@ -166,6 +172,8 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         library.liked.forEach { candidateFor(it.canonicalId)?.liked = true }
         readHistory()
         readLikedWindows()
+        candidates.values.filter { candidate -> candidate.lastPlayedAtMs?.let { nowMs - it < MIX_REST_MS } == true }
+            .mapTo(restingRecordings) { it.recording }
 
         val byArtist = candidates.values.groupBy { it.artist }
         val circles = circleSeeds(byArtist).iterator()
@@ -371,22 +379,25 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
 
     /**
      * About [FAMILIAR_SHARE] familiar favorites, the rest less played or long unplayed, each side
-     * drawn by weight in the day's order. Songs heard in the last [MIX_REST_MS] and songs mostly
-     * skipped stay out, no artist passes [ARTIST_SHARE], and no artist plays twice in a row.
+     * drawn by weight in the day's order, each recording once. A recording with any copy heard in
+     * the last [MIX_REST_MS] and songs mostly skipped stay out, no artist passes [ARTIST_SHARE],
+     * and no artist plays twice in a row.
      */
     private fun pick(members: List<Candidate>, salt: String): Picked? {
         val eligible = members.filter { candidate ->
-            candidate.track.canonicalId !in usedTracks &&
-                (candidate.lastPlayedAtMs?.let { nowMs - it >= MIX_REST_MS } ?: true) &&
+            candidate.recording !in usedRecordings &&
+                candidate.recording !in restingRecordings &&
                 !(candidate.skips >= 3 && candidate.skips > candidate.plays)
         }
-        if (eligible.size < MIX_MIN_TRACKS) return null
+        val recordings = eligible.mapTo(HashSet()) { it.recording }.size
+        if (recordings < MIX_MIN_TRACKS) return null
         val (familiar, fresh) = eligible.partition { it.familiar() }
         val familiarQueue = ArrayDeque(familiar.sortedByDescending { draw(salt, it, 1.0 + minOf(it.plays, 20) + (if (it.hearted) 3 else 0) + (if (it.liked) 1 else 0)) })
         val freshQueue = ArrayDeque(fresh.sortedByDescending { draw(salt, it, 1.0 + (if (it.hearted || it.liked) 2 else 0) + (if (it.longUnplayed()) 2 else 0)) })
-        val target = minOf(MIX_TARGET_TRACKS, eligible.size)
+        val target = minOf(MIX_TARGET_TRACKS, recordings)
         val cap = maxOf(2, ceil(target * ARTIST_SHARE).toInt())
         val perArtist = HashMap<Int, Int>()
+        val drawnRecordings = HashSet<String>()
         val drawn = mutableListOf<Candidate>()
         var familiarTaken = 0
         while (drawn.size < target && (familiarQueue.isNotEmpty() || freshQueue.isNotEmpty())) {
@@ -398,7 +409,8 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
                 else -> familiarQueue
             }
             val next = queue.removeFirst()
-            if ((perArtist[next.artist] ?: 0) >= cap) continue
+            if ((perArtist[next.artist] ?: 0) >= cap || next.recording in drawnRecordings) continue
+            drawnRecordings += next.recording
             perArtist[next.artist] = (perArtist[next.artist] ?: 0) + 1
             if (queue === familiarQueue) familiarTaken += 1
             drawn += next
@@ -410,7 +422,7 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
 
     /** Makes the card and takes its songs out of the mixes still to come. */
     private fun Picked.toMix(id: String, lead: Int?, identity: (List<String>) -> MixIdentity): SmartMix {
-        usedTracks += tracks.map { it.track.canonicalId }
+        usedRecordings += tracks.map { it.recording }
         val counts = tracks.groupingBy { it.artist }.eachCount()
         val artists = counts.keys
             .sortedWith(compareByDescending<Int> { it == lead }.thenByDescending { counts.getValue(it) }.thenBy { artistNames[it] })
