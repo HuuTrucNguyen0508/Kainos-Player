@@ -310,15 +310,20 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
 
     private class GenreGroup(val key: String, val name: String, val members: MutableList<Candidate> = mutableListOf())
 
-    /** Local genre tags, most-filled first with the day's reordering, each split on ; / and commas. */
+    /**
+     * Local genre tags, most-filled first with the day's reordering, each split on ; / and commas.
+     * Streamed songs carry no tags, so an untagged song takes its artist's most used local tag.
+     */
     private fun genres(): List<GenreGroup> {
+        val tagsOf = candidates.values.associateWith { genreTags(it.track.genre) }
+        // Each artist's most used tag; a tie goes to the first key in alphabetical order.
+        val artistTag = tagsOf.entries
+            .flatMap { (candidate, tags) -> tags.map { tag -> candidate.artist to tag } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, tags) -> tags.sortedBy { it.second }.groupingBy { it }.eachCount().maxBy { it.value }.key }
         val groups = LinkedHashMap<String, GenreGroup>()
-        for (candidate in candidates.values) {
-            val tag = candidate.track.genre ?: continue
-            tag.split(';', '/', ',')
-                .map { it.trim() to TrackNormalizer.fold(it) }
-                .filter { (_, key) -> key.length >= 2 && !key.all { it.isDigit() || it == ' ' } && key !in vagueGenres }
-                .distinctBy { it.second }
+        for ((candidate, tags) in tagsOf) {
+            (tags.ifEmpty { listOfNotNull(artistTag[candidate.artist]) })
                 .forEach { (name, key) -> groups.getOrPut(key) { GenreGroup(key, name) }.members += candidate }
         }
         return groups.values
@@ -327,6 +332,13 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
                 compareByDescending<GenreGroup> { it.members.size * (0.35 + unit("genre", it.key)) }.thenBy { it.key },
             )
     }
+
+    /** A tag split into its genres as (shown name, folded key), leaving out years and vague words. */
+    private fun genreTags(tag: String?): List<Pair<String, String>> =
+        tag.orEmpty().split(';', '/', ',')
+            .map { it.trim() to TrackNormalizer.fold(it) }
+            .filter { (_, key) -> key.length >= 2 && !key.all { it.isDigit() || it == ' ' } && key !in vagueGenres }
+            .distinctBy { it.second }
 
     private fun genreMix(genre: GenreGroup): SmartMix? {
         val id = "genre:${genre.key}"

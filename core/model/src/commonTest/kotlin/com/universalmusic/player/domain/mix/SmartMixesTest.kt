@@ -269,6 +269,26 @@ class SmartMixesTest {
     }
 
     @Test
+    fun anArtistsLocalGenreCarriesToTheirUntaggedStreamedSongs() {
+        // Nine tagged files are too few alone; each artist's hearted Spotify songs have no tags.
+        val local = listOf("Mara", "Noor", "Otto").flatMap { files(it, 3, genre = "Ambient") }
+        val streamed = listOf("Mara", "Noor", "Otto").flatMap { artist ->
+            List(2) { mixTrack("spotify:$artist-s$it", artist, title = "$artist single $it") }
+        }
+        val untaggedLoner = files("Pia", 4)
+
+        val mixes = buildSmartMixes(
+            library(local = local + untaggedLoner, favorites = streamed.map { it.canonicalId }.toSet(), remembered = streamed),
+            NOW,
+            TODAY,
+        )
+
+        val mix = mixes.single()
+        assertEquals("Ambient", (mix.identity as MixIdentity.Genre).genre)
+        assertEquals((local + streamed).map { it.canonicalId }.toSet(), mix.tracks.map { it.canonicalId }.toSet())
+    }
+
+    @Test
     fun tooLittleMusicGivesNoMixes() {
         assertEquals(emptyList(), buildSmartMixes(library(local = files("Solo", 30)), NOW, TODAY))
         assertEquals(emptyList(), buildSmartMixes(library(), NOW, TODAY))
