@@ -177,9 +177,15 @@ object DuplicateTracks {
         return artistKey(first)
     }
 
-    private fun artistKey(name: String): String? {
+    /** The lead artist [name] credits as shown, without a YouTube channel suffix or collaborators. */
+    fun primaryArtistName(name: String): String? {
         val cleaned = youtubeChannelNoise.replace(name.trim(), "")
-        val primary = cleaned.split(artistSeparators).firstOrNull { it.isNotBlank() } ?: return null
+        return cleaned.split(artistSeparators).firstOrNull { it.isNotBlank() }?.trim()
+    }
+
+    /** The key two credits share when they name the same lead artist; null for unknown or various artists. */
+    fun artistKey(name: String): String? {
+        val primary = primaryArtistName(name) ?: return null
         val folded = TrackNormalizer.fold(primary).removePrefix("the ").trim()
         return folded.takeIf { it.isNotEmpty() && it !in unknownArtists }
     }

@@ -138,6 +138,7 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
     private val byId = LinkedHashMap<String, Track>()
     private val localIds = library.local.mapTo(HashSet()) { it.canonicalId }
     private val artistIndex = LinkedHashMap<String, Int>()
+    private val artistKeys = ArrayList<String>()
     private val artistNames = ArrayList<String>()
     private val candidates = LinkedHashMap<String, Candidate>()
     private val edges = HashMap<Long, Edge>()
@@ -150,9 +151,11 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         (library.local + library.remembered + library.liked + library.history.tracks).forEach {
             byId.putIfAbsent(it.canonicalId, it)
         }
-        // A remembered file outside the scan is gone, and must not hide a copy that still plays.
-        fun live(tracks: List<Track>) = tracks.filter { DuplicateTracks.origin(it) != DuplicateTracks.Origin.LOCAL || it.canonicalId in localIds }
-        DuplicateTracks.group(library.local + live(library.remembered) + library.liked + live(library.history.tracks))
+        // Only copies that play here group: a deleted file or a greyed-out Spotify like must not hide one that does.
+        fun live(tracks: List<Track>) = tracks.filter {
+            it.playableSources().isNotEmpty() && (DuplicateTracks.origin(it) != DuplicateTracks.Origin.LOCAL || it.canonicalId in localIds)
+        }
+        DuplicateTracks.group(live(library.local) + live(library.remembered) + live(library.liked) + live(library.history.tracks))
     }
 
     fun build(): List<SmartMix> {
@@ -193,12 +196,13 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         return Candidate(track, artist).also { candidates[keeperId] = it }
     }
 
+    /** The track's lead artist as Hide duplicates keys it, so a YouTube channel is its artist. */
     private fun artistOf(track: Track): Int? {
-        val name = track.artists.firstOrNull()?.name?.trim().orEmpty()
-        val key = TrackNormalizer.fold(TrackNormalizer.stripFeaturing(name)).removePrefix("the ").trim()
-        if (key.isEmpty() || key == "unknown artist" || key == "various artists") return null
+        val name = track.artists.firstOrNull()?.name ?: return null
+        val key = DuplicateTracks.artistKey(name) ?: return null
         return artistIndex.getOrPut(key) {
-            artistNames += name
+            artistKeys += key
+            artistNames += DuplicateTracks.primaryArtistName(name) ?: name
             artistNames.lastIndex
         }
     }
@@ -277,9 +281,9 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         byArtist.keys
             .filter { neighbours.containsKey(it) }
             .map { it to affinity(byArtist.getValue(it)) }
-            .sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { artistNames[it.first] })
+            .sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { artistKeys[it.first] })
             .take(SEED_CANDIDATES)
-            .sortedByDescending { (artist, score) -> score * (0.35 + unit("seed", artistNames[artist])) }
+            .sortedByDescending { (artist, score) -> score * (0.35 + unit("seed", artistKeys[artist])) }
             .map { it.first }
 
     private fun affinity(tracks: List<Candidate>): Double =
@@ -293,14 +297,15 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
             // Cosine, so an artist who goes with everything does not crowd out the close ones.
             .sortedWith(
                 compareByDescending<Pair<Int, Edge>> { (artist, edge) -> edge.total / sqrt(seedStrength * strength.getValue(artist)) }
-                    .thenBy { artistNames[it.first] },
+                    .thenBy { artistKeys[it.first] },
             )
             .take(CIRCLE_NEIGHBOURS)
         if (chosen.size < MIX_MIN_ARTISTS - 1) return null
         val circle = listOf(seed) + chosen.map { it.first }
         val members = circle.flatMap { byArtist.getValue(it) }
-        val id = "circle:${artistNames[seed].lowercase()}"
-        val picked = pick(members, id) ?: return null
+        val id = "circle:${artistKeys[seed]}"
+        // The card is named for the seed, so a seed whose songs all rest today makes no circle.
+        val picked = pick(members, id)?.takeIf { picked -> picked.tracks.any { it.artist == seed } } ?: return null
         usedArtists += circle
         val bond = if (chosen.sumOf { it.second.played } >= chosen.sumOf { it.second.liked }) MixBond.PLAYED_TOGETHER else MixBond.LIKED_TOGETHER
         return picked.toMix(id, lead = seed) { artists -> MixIdentity.Circle(artists, bond) }
@@ -316,15 +321,17 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
      */
     private fun genres(): List<GenreGroup> {
         val tagsOf = candidates.values.associateWith { genreTags(it.track.genre) }
-        // Each artist's most used tag; a tie goes to the first key in alphabetical order.
-        val artistTag = tagsOf.entries
-            .flatMap { (candidate, tags) -> tags.map { tag -> candidate.artist to tag } }
-            .groupBy({ it.first }, { it.second })
-            .mapValues { (_, tags) -> tags.sortedBy { it.second }.groupingBy { it }.eachCount().maxBy { it.value }.key }
         val groups = LinkedHashMap<String, GenreGroup>()
         for ((candidate, tags) in tagsOf) {
-            (tags.ifEmpty { listOfNotNull(artistTag[candidate.artist]) })
-                .forEach { (name, key) -> groups.getOrPut(key) { GenreGroup(key, name) }.members += candidate }
+            tags.forEach { (name, key) -> groups.getOrPut(key) { GenreGroup(key, name) }.members += candidate }
+        }
+        // Each artist's most used tag however it is spelled; a tie goes to the first key in alphabetical order.
+        val artistTag = tagsOf.entries
+            .flatMap { (candidate, tags) -> tags.map { (_, key) -> candidate.artist to key } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, keys) -> keys.sorted().groupingBy { it }.eachCount().maxBy { it.value }.key }
+        for ((candidate, tags) in tagsOf) {
+            if (tags.isEmpty()) artistTag[candidate.artist]?.let { groups.getValue(it).members += candidate }
         }
         return groups.values
             .filter { group -> group.members.distinctBy { it.artist }.size >= MIX_MIN_ARTISTS }
@@ -396,11 +403,12 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         }
         val spaced = spaceByArtist(drawn) { it.artist }
         if (spaced.size < MIX_MIN_TRACKS || spaced.distinctBy { it.artist }.size < MIX_MIN_ARTISTS) return null
-        usedTracks += spaced.map { it.track.canonicalId }
         return Picked(spaced, spaced.filterTo(HashSet()) { !it.familiar() })
     }
 
+    /** Makes the card and takes its songs out of the mixes still to come. */
     private fun Picked.toMix(id: String, lead: Int?, identity: (List<String>) -> MixIdentity): SmartMix {
+        usedTracks += tracks.map { it.track.canonicalId }
         val counts = tracks.groupingBy { it.artist }.eachCount()
         val artists = counts.keys
             .sortedWith(compareByDescending<Int> { it == lead }.thenByDescending { counts.getValue(it) }.thenBy { artistNames[it] })

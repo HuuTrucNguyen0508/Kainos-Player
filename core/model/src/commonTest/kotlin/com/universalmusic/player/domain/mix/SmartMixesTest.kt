@@ -289,6 +289,74 @@ class SmartMixesTest {
     }
 
     @Test
+    fun aCircleIsNamedForAnArtistWhoseSongsAreInIt() {
+        // Four artists played together; every Ada song was heard an hour ago, so Ada rests today.
+        val local = listOf("Ada", "Bram", "Cleo", "Dex").flatMap { files(it, 8) }
+        val listens = (1..20).flatMap { evening -> session(NOW - evening * DAY, local.filterIndexed { i, _ -> (i + evening) % 2 == 0 }) } +
+            session(NOW - HOUR, local.filter { it.artists.first().name == "Ada" })
+        val library = library(local = local, listens = listens)
+
+        for (day in TODAY until TODAY + 30) {
+            buildSmartMixes(library, NOW, day).forEach { mix ->
+                val lead = mix.identity.artists.first()
+                assertEquals("circle:${lead.lowercase()}", mix.id, "day $day")
+                assertTrue(mix.tracks.any { it.artists.first().name == lead }, "day $day: ${mix.id}")
+            }
+        }
+    }
+
+    @Test
+    fun anArtistsGenreIsTheirMostUsedTagWhateverItsCase() {
+        // Mara tags four files Ambient (in two spellings) and three Drone: her streamed songs are Ambient.
+        val mara = listOf("Ambient", "Ambient", "ambient", "ambient", "Drone", "Drone", "Drone")
+            .mapIndexed { i, tag -> mixTrack("local:Mara-$i", "Mara", title = "Mara song $i", genre = tag) }
+        val others = listOf("Noor", "Otto", "Pia").flatMap { files(it, 4, genre = "Ambient") }
+        val streamed = List(2) { mixTrack("spotify:Mara-s$it", "Mara", title = "Mara single $it") }
+
+        val mixes = buildSmartMixes(
+            library(local = mara + others, favorites = streamed.map { it.canonicalId }.toSet(), remembered = streamed),
+            NOW,
+            TODAY,
+        )
+
+        val ambient = mixes.single { (it.identity as? MixIdentity.Genre)?.genre == "Ambient" }
+        assertTrue(ambient.tracks.map { it.canonicalId }.containsAll(streamed.map { it.canonicalId }), ambient.tracks.map { it.canonicalId }.toString())
+    }
+
+    @Test
+    fun aGreyedOutSpotifyCopyDoesNotHideAPlayableYouTubeOne() {
+        val hearted = (0 until 20).map { mixTrack("yt:h$it", "Artist ${it % 5}", title = "Song $it") }
+        // The same songs are in Liked Songs, but Spotify cannot play them in this region.
+        val greyed = hearted.map { mixTrack("spotify:h${it.canonicalId.substringAfter(':')}", it.artists.first().name, title = it.title, playable = false) }
+        val favorites = hearted.map { it.canonicalId }.toSet()
+
+        val alone = buildSmartMixes(library(favorites = favorites, remembered = hearted), NOW, TODAY)
+        val withGreyed = buildSmartMixes(library(favorites = favorites, remembered = hearted, liked = greyed), NOW, TODAY)
+
+        assertTrue(alone.isNotEmpty())
+        assertEquals(alone.map { it.tracks }, withGreyed.map { it.tracks })
+    }
+
+    @Test
+    fun anArtistsYouTubeChannelIsTheSameArtist() {
+        // Ada's YouTube uploads come from "Ada - Topic" and are played in the same evenings.
+        val base = twoCircles()
+        val uploads = List(4) { mixTrack("yt:ada-$it", "Ada - Topic", title = "Ada upload $it") }
+        val listens = (1..20).flatMap { evening -> session(NOW - evening * DAY + 3 * HOUR, uploads + base.local.filter { it.artists.first().name == "Bram" }.take(2)) }
+        val library = base.copy(history = ListenLog((base.history.listens + listens).sortedBy { it.startedAtMs }, uploads))
+
+        val mixes = buildSmartMixes(library, NOW, TODAY)
+
+        assertTrue(mixes.isNotEmpty())
+        mixes.forEach { mix ->
+            assertFalse("Ada - Topic" in mix.identity.artists, "${mix.id}: ${mix.identity.artists}")
+            mix.tracks.map { it.artists.first().name.removeSuffix(" - Topic") }.zipWithNext().forEach { (a, b) ->
+                assertNotEquals(a, b, "${mix.id}: ${mix.tracks.map { it.title }}")
+            }
+        }
+    }
+
+    @Test
     fun tooLittleMusicGivesNoMixes() {
         assertEquals(emptyList(), buildSmartMixes(library(local = files("Solo", 30)), NOW, TODAY))
         assertEquals(emptyList(), buildSmartMixes(library(), NOW, TODAY))
