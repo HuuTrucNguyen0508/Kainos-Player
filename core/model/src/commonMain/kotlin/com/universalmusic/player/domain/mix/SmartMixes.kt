@@ -185,13 +185,13 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
 
     private fun readHistory() {
         var sessionArtists = LinkedHashSet<Int>()
-        var sessionEnd = Long.MIN_VALUE
+        var sessionEnd: Long? = null
         for (listen in library.history.listens) {
-            if (listen.startedAtMs - sessionEnd > MIX_SESSION_GAP_MS) {
+            if (sessionEnd != null && listen.startedAtMs - sessionEnd > MIX_SESSION_GAP_MS) {
                 linkSession(sessionArtists)
                 sessionArtists = LinkedHashSet()
             }
-            sessionEnd = maxOf(sessionEnd, listen.startedAtMs + listen.listenedMs)
+            sessionEnd = maxOf(sessionEnd ?: listen.startedAtMs, listen.startedAtMs + listen.listenedMs)
             val candidate = candidateFor(listen.canonicalId)
             if (candidate != null) {
                 if (listen.counted) candidate.plays += 1 else candidate.skips += 1
