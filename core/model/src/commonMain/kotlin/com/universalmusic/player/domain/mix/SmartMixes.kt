@@ -27,13 +27,13 @@ const val MIX_MIN_ARTISTS = 3
 /** A song played this recently stays out of every mix. */
 const val MIX_REST_MS = 4 * HOUR_MS
 
-/** A favourite unplayed this long comes back as a fresh pick. */
+/** A favorite unplayed this long comes back as a fresh pick. */
 const val MIX_LONG_UNPLAYED_MS = 60 * DAY_MS
 
 /** Silence longer than this ends a listening session. */
 const val MIX_SESSION_GAP_MS = 30 * MINUTE_MS
 
-/** Share of a mix drawn from familiar favourites; the rest is less played or long unplayed. */
+/** Share of a mix drawn from familiar favorites; the rest is less played or long unplayed. */
 private const val FAMILIAR_SHARE = 0.6
 
 /** No artist takes more than this share of a mix. */
@@ -78,7 +78,7 @@ sealed interface MixIdentity {
     data class Genre(val genre: String, override val artists: List<String>) : MixIdentity
 
     /** Hearts and liked songs, for a listener with nothing that groups yet. */
-    data class Favourites(override val artists: List<String>) : MixIdentity
+    data class Favorites(override val artists: List<String>) : MixIdentity
 }
 
 data class SmartMix(
@@ -86,7 +86,7 @@ data class SmartMix(
     val id: String,
     val identity: MixIdentity,
     val tracks: List<Track>,
-    /** Songs in [tracks] that are less played or long unplayed; the rest are familiar favourites. */
+    /** Songs in [tracks] that are less played or long unplayed; the rest are familiar favorites. */
     val freshCount: Int,
 )
 
@@ -155,7 +155,7 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
             genreMix(genre)?.let(mixes::add)
         }
         addCircles(MIX_LIMIT)
-        if (mixes.isEmpty()) favouritesMix()?.let(mixes::add)
+        if (mixes.isEmpty()) favoritesMix()?.let(mixes::add)
         return mixes
     }
 
@@ -314,10 +314,10 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
         return picked.toMix(id, lead = null) { artists -> MixIdentity.Genre(genre.name, artists) }
     }
 
-    private fun favouritesMix(): SmartMix? {
-        val id = "favourites"
+    private fun favoritesMix(): SmartMix? {
+        val id = "favorites"
         val picked = pick(candidates.values.filter { it.hearted || it.liked }, id) ?: return null
-        return picked.toMix(id, lead = null) { artists -> MixIdentity.Favourites(artists) }
+        return picked.toMix(id, lead = null) { artists -> MixIdentity.Favorites(artists) }
     }
 
     // --- Picking ----------------------------------------------------------------------------
@@ -329,7 +329,7 @@ private class MixBuilder(private val library: MixLibrary, private val nowMs: Lon
     private fun Candidate.familiar(): Boolean = (hearted || plays >= 2) && !longUnplayed()
 
     /**
-     * About [FAMILIAR_SHARE] familiar favourites, the rest less played or long unplayed, each side
+     * About [FAMILIAR_SHARE] familiar favorites, the rest less played or long unplayed, each side
      * drawn by weight in the day's order. Songs heard in the last [MIX_REST_MS] and songs mostly
      * skipped stay out, no artist passes [ARTIST_SHARE], and no artist plays twice in a row.
      */

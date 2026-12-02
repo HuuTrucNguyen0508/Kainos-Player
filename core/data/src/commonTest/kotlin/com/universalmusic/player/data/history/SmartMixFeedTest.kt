@@ -1,0 +1,109 @@
+package com.universalmusic.player.data.history
+
+import com.universalmusic.player.domain.model.ArtistRef
+import com.universalmusic.player.domain.model.PlaybackHandle
+import com.universalmusic.player.domain.model.PlaybackSource
+import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.Track
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+
+private const val HOUR = 3_600_000L
+private const val DAY = 24 * HOUR
+private const val NOW = 20_000 * DAY
+
+private fun file(artist: String, n: Int) = Track(
+    canonicalId = "local:$artist-$n",
+    title = "$artist $n",
+    artists = listOf(ArtistRef("artist:$artist", artist)),
+    durationMs = 200_000,
+    sources = listOf(PlaybackSource(ProviderId.LOCAL, "$artist-$n", isPlayable = true, handle = PlaybackHandle.ProviderPlayback(ProviderId.LOCAL, "$artist-$n"))),
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SmartMixFeedTest {
+    private val files = listOf("Ada", "Bram", "Cleo").flatMap { artist -> List(6) { file(artist, it) } }
+
+    /** Every file played twice, one evening per day, all three artists together. */
+    private fun evenings() = (1..2).flatMap { daysAgo ->
+        files.mapIndexed { i, track -> Listen(track.canonicalId, NOW - daysAgo * DAY + i * 240_000L, 200_000, true) }
+    }
+
+    private class Rig(scope: TestScope, files: List<Track>, listens: List<Listen>) {
+        val local = MutableStateFlow(emptyList<Track>())
+        val history = MutableStateFlow(PlayHistory.EMPTY)
+        val day = MutableStateFlow(NOW / DAY)
+        var log = ListenLog(listens, files)
+        var reads = 0
+        val feed = SmartMixFeed(
+            local = local,
+            favorites = MutableStateFlow(emptySet()),
+            remembered = MutableStateFlow(emptyList()),
+            liked = MutableStateFlow(emptyList()),
+            history = history,
+            readListens = { reads += 1; log },
+            clock = { NOW },
+            scope = scope.backgroundScope,
+            day = day,
+            workContext = StandardTestDispatcher(scope.testScheduler),
+        )
+    }
+
+    @Test
+    fun buildsOnceTheLibraryHasSettled() = runTest {
+        val rig = Rig(this, files, evenings())
+        runCurrent()
+        rig.local.value = files.take(6)
+        advanceTimeBy(500)
+        rig.local.value = files
+        advanceTimeBy(SMART_MIX_SETTLE_MS - 1)
+        assertEquals(emptyList(), rig.feed.mixes.value)
+
+        advanceTimeBy(2)
+        runCurrent()
+
+        assertEquals(1, rig.feed.mixes.value.size)
+        assertEquals(1, rig.reads)
+    }
+
+    @Test
+    fun aNewListenRebuildsWithoutTheSongJustPlayed() = runTest {
+        val rig = Rig(this, files, evenings())
+        rig.local.value = files
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+        assertTrue("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+
+        rig.log = rig.log.copy(listens = rig.log.listens + Listen("local:Ada-0", NOW - HOUR, 200_000, true))
+        rig.history.value = PlayHistory(emptyList(), mapOf("local:Ada-0" to NOW - HOUR))
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+
+        assertFalse("local:Ada-0" in rig.feed.mixes.value.single().tracks.map { it.canonicalId })
+    }
+
+    @Test
+    fun theNextLocalDayRebuildsInANewOrder() = runTest {
+        val rig = Rig(this, files, evenings())
+        rig.local.value = files
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+        val today = rig.feed.mixes.value.single().tracks
+
+        rig.day.value += 1
+        advanceTimeBy(SMART_MIX_SETTLE_MS + 1)
+        runCurrent()
+
+        assertNotEquals(today, rig.feed.mixes.value.single().tracks)
+    }
+}

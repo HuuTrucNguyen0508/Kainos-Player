@@ -24,6 +24,7 @@ import com.universalmusic.player.data.cache.offlineOnly
 import com.universalmusic.player.data.cache.offlineQueue
 import com.universalmusic.player.data.config.AppConfig
 import com.universalmusic.player.data.history.ListeningHistory
+import com.universalmusic.player.data.history.SmartMixFeed
 import com.universalmusic.player.data.library.LibraryRepository
 import com.universalmusic.player.data.library.UserLibraryStore
 import com.universalmusic.player.data.playlist.KainosPlaylistRepository
@@ -74,6 +75,7 @@ import com.universalmusic.player.domain.failure.AppFailures
 import com.universalmusic.player.domain.matching.DuplicateGroups
 import com.universalmusic.player.domain.matching.DuplicateTracks
 import com.universalmusic.player.domain.matching.TrackMatcher
+import com.universalmusic.player.domain.mix.SmartMix
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.model.Playlist
 import com.universalmusic.player.domain.model.PlaylistTracksPage
@@ -388,6 +390,22 @@ class AppContainer(
         if (hide) DuplicateTracks.group(localTracks + saved + liked) else DuplicateGroups.NONE
     }.stateIn(scope, SharingStarted.Eagerly, DuplicateGroups.NONE)
     private val libraryMutex = Mutex()
+
+    /** Home's Smart mixes. A hub-only process shows no Home, so it builds none. */
+    val smartMixes: StateFlow<List<SmartMix>> = if (hubOnly) {
+        MutableStateFlow(emptyList())
+    } else {
+        SmartMixFeed(
+            local = local.libraryTracks,
+            favorites = library.favoriteIds,
+            remembered = library.savedTracks,
+            liked = spotifyTracks,
+            history = listeningHistory.history,
+            readListens = listeningHistory::listens,
+            clock = ::currentTimeMillis,
+            scope = scope,
+        ).mixes
+    }
 
     val player = PlayerSession(
         engine = createPlaybackEngine(SpotifyPlaybackController(

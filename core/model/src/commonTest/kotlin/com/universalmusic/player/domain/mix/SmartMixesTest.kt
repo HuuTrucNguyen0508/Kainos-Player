@@ -180,7 +180,7 @@ class SmartMixesTest {
     }
 
     @Test
-    fun aMixBlendsFamiliarFavouritesWithLessPlayedSongs() {
+    fun aMixBlendsFamiliarFavoritesWithLessPlayedSongs() {
         val mix = buildSmartMixes(twoCircles(), NOW, TODAY).first()
         val share = mix.freshCount.toDouble() / mix.tracks.size
         assertTrue(share in 0.25..0.6, "fresh share $share")
@@ -206,7 +206,7 @@ class SmartMixesTest {
     }
 
     @Test
-    fun heartsWithNothingThatGroupsFallBackToOneFavouritesMix() {
+    fun heartsWithNothingThatGroupsFallBackToOneFavoritesMix() {
         val hearted = (0 until 20).map { mixTrack("spotify:h$it", "Artist ${it % 5}") }
 
         val mixes = buildSmartMixes(
@@ -216,7 +216,7 @@ class SmartMixesTest {
         )
 
         assertEquals(1, mixes.size)
-        assertTrue(mixes.single().identity is MixIdentity.Favourites)
+        assertTrue(mixes.single().identity is MixIdentity.Favorites)
     }
 
     @Test
