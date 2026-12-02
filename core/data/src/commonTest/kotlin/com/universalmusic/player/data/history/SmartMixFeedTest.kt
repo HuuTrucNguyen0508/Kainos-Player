@@ -5,8 +5,11 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.PlaybackSource
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.platform.localEpochDay
+import com.universalmusic.player.platform.localUtcOffsetMs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -105,5 +108,20 @@ class SmartMixFeedTest {
         runCurrent()
 
         assertNotEquals(today, rig.feed.mixes.value.single().tracks)
+    }
+
+    @Test
+    fun theDayTurnsOverWhenTheDeviceSleptThroughMidnight() = runTest {
+        val oneAm = localEpochDay(NOW) * DAY - localUtcOffsetMs(NOW) + HOUR
+        var wall = oneAm
+        val days = mutableListOf<Long>()
+        backgroundScope.launch { localDays { wall }.collect { days += it } }
+        runCurrent()
+
+        // Asleep: the wall clock moves a day on while coroutine time, like a monotonic clock, barely moves.
+        wall += DAY
+        advanceTimeBy(10 * 60_000L)
+
+        assertEquals(listOf(localEpochDay(oneAm), localEpochDay(oneAm + DAY)), days)
     }
 }

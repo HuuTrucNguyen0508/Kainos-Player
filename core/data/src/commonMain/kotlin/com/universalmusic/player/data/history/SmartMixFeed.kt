@@ -6,7 +6,6 @@ import com.universalmusic.player.domain.mix.SmartMix
 import com.universalmusic.player.domain.mix.buildSmartMixes
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.platform.localEpochDay
-import com.universalmusic.player.platform.localUtcOffsetMs
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,15 +74,17 @@ class SmartMixFeed(
     }
 }
 
-private const val DAY_MS = 86_400_000L
+/** How often [localDays] reads the wall clock. */
+const val LOCAL_DAY_POLL_MS = 5 * 60_000L
 
-/** The listener's local day, emitted again just after each local midnight. */
+/**
+ * The listener's local day, emitted again within [LOCAL_DAY_POLL_MS] of each local midnight. It
+ * polls the wall clock instead of sleeping until midnight: a sleep runs on a monotonic clock that
+ * stops while the device is suspended, and its length goes stale when daylight saving shifts.
+ */
 fun localDays(clock: () -> Long): Flow<Long> = flow {
     while (true) {
-        val now = clock()
-        val today = localEpochDay(now)
-        emit(today)
-        val nextMidnightUtc = (today + 1) * DAY_MS - localUtcOffsetMs(now)
-        delay((nextMidnightUtc - now).coerceIn(1_000L, DAY_MS) + 1_000L)
+        emit(localEpochDay(clock()))
+        delay(LOCAL_DAY_POLL_MS)
     }
 }.distinctUntilChanged()
