@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.universalmusic.player.domain.matching.DuplicateTracks
 import com.universalmusic.player.domain.mix.MixBond
 import com.universalmusic.player.domain.mix.MixIdentity
 import com.universalmusic.player.domain.mix.SmartMix
@@ -102,14 +103,14 @@ internal fun mixCoverTiles(mix: SmartMix): List<MixTile> {
     val tiles = ArrayList<MixTile>(4)
     val usedTracks = HashSet<String>()
     val usedArt = HashSet<String>()
+    val usedArtists = HashSet<String>()
     fun take(oneArtistEach: Boolean) {
-        val usedArtists = tiles.mapTo(HashSet()) { it.seed }
         for (track in mix.tracks) {
             if (tiles.size == 4) return
             val artist = track.artists.firstOrNull()?.name ?: continue
             val art = track.artwork
             if (track.canonicalId in usedTracks || (art != null && art.url in usedArt)) continue
-            if (oneArtistEach && !usedArtists.add(artist)) continue
+            if (oneArtistEach && !usedArtists.add(DuplicateTracks.artistKey(artist) ?: artist)) continue
             usedTracks += track.canonicalId
             art?.let { usedArt += it.url }
             tiles += MixTile(art, if (oneArtistEach) artist else track.title)

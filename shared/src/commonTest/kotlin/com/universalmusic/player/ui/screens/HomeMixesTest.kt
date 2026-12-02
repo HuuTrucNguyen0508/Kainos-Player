@@ -57,6 +57,14 @@ class HomeMixesTest {
     }
 
     @Test
+    fun theCoverTreatsAYouTubeChannelAndItsArtistAsOneArtist() {
+        val tracks = listOf(song("Ada", 0), song("Ada - Topic", 0), song("Bram", 0), song("Cleo", 0), song("Dex", 0))
+        val mix = SmartMix("m", MixIdentity.Favorites(listOf("Ada")), tracks, freshCount = 0, day = 0)
+
+        assertEquals(listOf("Ada", "Bram", "Cleo", "Dex"), mixCoverTiles(mix).map { it.seed })
+    }
+
+    @Test
     fun threeArtistsFillTheFourthSquareWithAnotherSong() {
         val tracks = listOf(song("Ada", 0), song("Bram", 0), song("Cleo", 0), song("Ada", 1, "ada.jpg"), song("Bram", 1))
         val mix = SmartMix("m", MixIdentity.Favorites(listOf("Ada")), tracks, freshCount = 0, day = 0)
