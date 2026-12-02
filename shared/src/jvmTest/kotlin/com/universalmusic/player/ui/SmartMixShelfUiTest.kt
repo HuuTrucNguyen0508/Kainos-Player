@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,6 +30,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.toSize
 import com.universalmusic.player.app.SourceTools
 import com.universalmusic.player.data.library.PersistedHomePin
 import com.universalmusic.player.data.settings.AppSettings
@@ -64,6 +67,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Songs from all three sources, never one artist twice in a row. */
@@ -276,17 +280,31 @@ class SmartMixShelfUiTest {
     }
 
     /**
-     * Renders the whole Home with three mixes in every skin, light and dark, at phone, desktop and
-     * spread widths, and writes each frame as a PNG under `build/smart-mix-proof` for review.
+     * Renders the whole Home with three mixes in every skin, light and dark, at two phone widths,
+     * desktop and spread, checks every card and save button sits inside the page without overlapping,
+     * and writes each frame as a PNG under `build/smart-mix-proof` for review.
      */
     @Test fun theShelfFitsEverySkinAtPhoneAndDesktopWidths() {
         val output = File(System.getProperty("user.dir"), "build/smart-mix-proof").apply { mkdirs() }
-        for (skin in Skin.entries) for (dark in listOf(false, true)) for (width in listOf(400, 1600, 2200)) {
+        for (skin in Skin.entries) for (dark in listOf(false, true)) for (width in listOf(360, 400, 1600, 2200)) {
             if (skin == Skin.NYX && !dark) continue
             val name = "${skin.name.lowercase()}-${if (dark) "dark" else "light"}-$width"
-            val nodes = render(File(output, "$name.png"), width, 1500, skin, dark) { savedAmbient().Content() }
-            val described = nodes.mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString() }
-            assertTrue(described.count { it.startsWith("Play ") && it.contains(" mix.") } == 3, "$name cards: $described")
+            render(File(output, "$name.png"), width, 1500, skin, dark, content = { savedAmbient().Content() }) { nodes ->
+                fun described(match: (String) -> Boolean) = nodes.filter { node ->
+                    node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()?.let(match) == true
+                }
+                // At density 1 a pixel is a dp; the position and size are the laid-out box, not the scroll viewport's clip.
+                fun SemanticsNode.box() = Rect(positionInRoot, size.toSize())
+                val cards = described { it.startsWith("Play ") && it.contains(" mix.") }.map { it.box() }
+                // The icon carries the words; the box around it is the 48 dp touch target.
+                val saves = described { (it.startsWith("Save ") || it.startsWith("Saved ")) && it.endsWith(" as a playlist") }
+                    .map { icon -> generateSequence(icon) { it.parent }.first { it.size.width >= 48 && it.size.height >= 48 }.box() }
+                assertEquals(3, cards.size, "$name cards")
+                assertEquals(3, saves.size, "$name save buttons")
+                (cards + saves).forEach { box -> assertTrue(box.left >= 0f && box.right <= width, "$name: $box outside 0..$width") }
+                cards.forEachIndexed { i, a -> cards.drop(i + 1).forEach { b -> assertFalse(a.overlaps(b), "$name: cards $a and $b overlap") } }
+                saves.forEach { save -> assertTrue(cards.any { it.contains(save.topLeft) && it.contains(save.bottomRight - Offset(1f, 1f)) }, "$name: save $save outside every card") }
+            }
         }
     }
 
@@ -301,7 +319,8 @@ class SmartMixShelfUiTest {
         else -> folioPalette(FolioTint.FOLIO, dark)
     }
 
-    private fun render(png: File, width: Int, height: Int, skin: Skin, dark: Boolean, content: @Composable () -> Unit): List<SemanticsNode> {
+    /** Renders [content] to [png], then runs [check] on every semantics node while the layout is still live. */
+    private fun render(png: File, width: Int, height: Int, skin: Skin, dark: Boolean, content: @Composable () -> Unit, check: (List<SemanticsNode>) -> Unit) {
         val scheduler = TestCoroutineScheduler()
         val scene = ImageComposeScene(width = width, height = height, density = Density(1f), coroutineContext = StandardTestDispatcher(scheduler)) {
             val palette = palette(skin, dark)
@@ -323,7 +342,7 @@ class SmartMixShelfUiTest {
             }
             scene.render(2_000_000_000L).use { image -> png.writeBytes(checkNotNull(image.encodeToData()).bytes) }
             fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
-            return scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            check(scene.semanticsOwners.flatMap { descendants(it.unmergedRootSemanticsNode) })
         } finally {
             scene.close()
         }
