@@ -1,0 +1,30 @@
+diff --git a/connect/src/spirc.rs b/connect/src/spirc.rs
+index 3f9a06f..5d2a580 100644
+--- a/connect/src/spirc.rs
++++ b/connect/src/spirc.rs
+@@ -1007,9 +1007,14 @@ impl SpircTask {
+                     self.handle_activate()
+                 }
+ 
++                // The Web API sends its tracks inline under a `spotify:webapi:` uri,
++                // which context-resolve refuses with 400, so play the inline tracks.
++                let inline_tracks = !play.context.pages.is_empty();
+                 let context = match play.context.uri {
+-                    Some(s) => PlayContext::Uri(s),
+-                    None if !play.context.pages.is_empty() => PlayContext::Tracks(
++                    Some(s) if !(inline_tracks && s.starts_with("spotify:webapi:")) => {
++                        PlayContext::Uri(s)
++                    }
++                    _ if inline_tracks => PlayContext::Tracks(
+                         play.context
+                             .pages
+                             .iter()
+@@ -1018,7 +1023,7 @@ impl SpircTask {
+                             .flat_map(|t| t.uri)
+                             .collect(),
+                     ),
+-                    None => Err(SpircError::NoUri("context"))?,
++                    _ => Err(SpircError::NoUri("context"))?,
+                 };
+ 
+                 let context_options = play

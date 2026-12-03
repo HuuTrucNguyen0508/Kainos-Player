@@ -223,6 +223,29 @@ class SpotifyStartPathTest {
     }
 
     @Test
+    fun aPlayTheReceiverRefusesHoldsTheQueueInsteadOfSkipping() = runTest {
+        var plays = 0
+        val provider = provider(NamedReceiver()) { request ->
+            when (request.url.encodedPath) {
+                "/v1/me/player/devices" -> json(devices)
+                "/v1/me/player/play" -> {
+                    plays++
+                    respond(
+                        """{"error":{"status":403,"message":"Player command failed: Restriction violated","reason":"UNKNOWN"}}""",
+                        HttpStatusCode.Forbidden,
+                    )
+                }
+                else -> respond("", HttpStatusCode.NoContent)
+            }
+        }
+
+        val failure = assertFailsWith<ProviderUnavailableException> { provider.startConnectPlayback("song") }
+
+        assertEquals(1, plays)
+        assertTrue("Restriction violated" in failure.message.orEmpty())
+    }
+
+    @Test
     fun aRateLimitThatPersistsAfterTheShortWaitFailsTyped() = runTest {
         var polls = 0
         val provider = provider(NamedReceiver()) { request ->
