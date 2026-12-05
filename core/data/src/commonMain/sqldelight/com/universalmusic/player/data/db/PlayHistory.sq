@@ -42,3 +42,9 @@ LIMIT :limit;
 
 lastPlayed:
 SELECT canonical_id, max(started_at_ms) AS last_played_at_ms FROM play_event GROUP BY canonical_id;
+
+allEvents:
+SELECT canonical_id, started_at_ms, listened_ms, completed FROM play_event ORDER BY started_at_ms, id;
+
+allTracks:
+SELECT canonical_id, track_json FROM play_history_track;

@@ -53,32 +53,59 @@ object DuplicateTracks {
      * Groups [tracks] (any order) into kept copies and the copies they hide. Each hidden copy
      * matched its keeper on title, artist and duration, and came from another source.
      */
-    fun group(tracks: List<Track>): DuplicateGroups {
-        val buckets = LinkedHashMap<String, MutableList<Pair<Track, Origin>>>()
-        for (track in tracks) {
-            val origin = origin(track) ?: continue
-            val key = key(track) ?: continue
-            buckets.getOrPut(key) { mutableListOf() } += track to origin
+    fun group(tracks: List<Track>): DuplicateGroups = group(tracks, emptyList())
+
+    /** Fallback copies can join a preferred group or form their own without changing its keeper. */
+    internal fun group(tracks: List<Track>, fallback: List<Track>): DuplicateGroups {
+        val buckets = LinkedHashMap<String, MutableList<Copy>>()
+        fun add(copies: List<Track>, isFallback: Boolean) {
+            for (track in copies) {
+                val origin = origin(track) ?: continue
+                val key = key(track) ?: continue
+                buckets.getOrPut(key) { mutableListOf() } += Copy(track, origin, isFallback)
+            }
         }
+        add(tracks, isFallback = false)
+        add(fallback, isFallback = true)
+
         val keeperOf = HashMap<String, String>()
         for (bucket in buckets.values) {
-            if (bucket.size < 2 || bucket.map { it.second }.distinct().size < 2) continue
-            val indexes = Origin.entries.associateWith { DurationIndex() }
-            val candidates = bucket.distinctBy { it.first.canonicalId }
-            // Three source passes preserve preference without sorting or scanning prior keepers.
-            for (origin in Origin.entries) {
-                for ((track, source) in candidates) {
-                    if (source != origin) continue
-                    val keeper = Origin.entries.asSequence()
-                        .filter { it != origin }
-                        .mapNotNull { indexes.getValue(it).find(track.durationMs) }
-                        .firstOrNull()
-                    if (keeper == null) indexes.getValue(origin).add(track)
-                    else keeperOf[track.canonicalId] = keeper.canonicalId
-                }
+            if (bucket.size < 2 || bucket.none { it.origin != bucket.first().origin }) continue
+            val candidates = bucket.distinctBy { it.track.canonicalId }
+            if (candidates.none { it.isFallback }) {
+                groupCopies(candidates, keeperOf)
+            } else {
+                val (preferred, extras) = candidates.partition { !it.isFallback }
+                val preferredKeepers = groupCopies(preferred, keeperOf)
+                groupCopies(extras, keeperOf, preferredKeepers)
             }
         }
         return DuplicateGroups(keeperOf)
+    }
+
+    private data class Copy(val track: Track, val origin: Origin, val isFallback: Boolean)
+
+    private fun groupCopies(
+        copies: List<Copy>,
+        keeperOf: MutableMap<String, String>,
+        preferred: Map<Origin, DurationIndex>? = null,
+    ): Map<Origin, DurationIndex> {
+        if (copies.isEmpty()) return emptyMap()
+        val indexes = Origin.entries.associateWith { DurationIndex() }
+        // Three source passes preserve preference without sorting or scanning prior keepers.
+        for (origin in Origin.entries) {
+            for ((track, source) in copies) {
+                if (source != origin) continue
+                fun find(index: Map<Origin, DurationIndex>): Track? = Origin.entries.asSequence()
+                    .filter { it != origin }
+                    .mapNotNull { index[it]?.find(track.durationMs) }
+                    .firstOrNull()
+                val keeper = preferred?.let(::find) ?: find(indexes)
+                if (keeper == null) indexes.getValue(origin).add(track)
+                else keeperOf[track.canonicalId] = keeper.canonicalId
+            }
+        }
+        return indexes
     }
 
     /** Each bucket spans at most the tolerance. Only its extremes can be closest from outside. */
@@ -170,6 +197,7 @@ object DuplicateTracks {
 
     private val artistSeparators = Regex("""\s*(,|;|/|&|\+|\sx\s|\sfeat\.?\s|\sft\.\s|\sfeaturing\s|\svs\.?\s)\s*""", RegexOption.IGNORE_CASE)
     private val youtubeChannelNoise = Regex("""(?i)(\s+-\s+topic|vevo|\s+official)$""")
+    private val artistFeaturing = Regex("""(?i)(?:\s*[(\[]\s*|\s+)(?:feat\.?|ft\.?|featuring)\s+.*$""")
     private val unknownArtists = setOf("unknown", "unknown artist", "various artists", "various")
 
     private fun primaryArtist(track: Track): String? {
@@ -177,9 +205,19 @@ object DuplicateTracks {
         return artistKey(first)
     }
 
-    private fun artistKey(name: String): String? {
+    /** The lead artist [name] credits as shown, without a YouTube channel suffix or collaborators. */
+    fun primaryArtistName(name: String): String? {
         val cleaned = youtubeChannelNoise.replace(name.trim(), "")
-        val primary = cleaned.split(artistSeparators).firstOrNull { it.isNotBlank() } ?: return null
+        return cleaned.split(artistSeparators).firstOrNull { it.isNotBlank() }?.trim()
+    }
+
+    /** Artist credit for display, preserving punctuation in names such as AC/DC. */
+    internal fun artistDisplayName(name: String): String =
+        youtubeChannelNoise.replace(artistFeaturing.replace(name.trim(), "").trimEnd(), "").trimEnd()
+
+    /** The key two credits share when they name the same lead artist; null for unknown or various artists. */
+    fun artistKey(name: String): String? {
+        val primary = primaryArtistName(name) ?: return null
         val folded = TrackNormalizer.fold(primary).removePrefix("the ").trim()
         return folded.takeIf { it.isNotEmpty() && it !in unknownArtists }
     }
