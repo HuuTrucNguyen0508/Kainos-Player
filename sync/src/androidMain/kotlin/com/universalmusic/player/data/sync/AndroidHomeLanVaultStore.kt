@@ -15,7 +15,6 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class AndroidHomeLanVaultStore(
@@ -231,15 +230,11 @@ class AndroidHomeLanVaultStore(
     }
 
     override suspend fun loadTombstones(): List<VaultTombstone> = withContext(Dispatchers.IO) {
-        if (!stateFile.isFile) return@withContext emptyList()
-        runCatching {
-            json.decodeFromString<VaultSyncStateDocument>(stateFile.readText()).tombstones
-        }.getOrDefault(emptyList())
+        loadVaultTombstones(stateFile, json)
     }
 
     override suspend fun saveTombstones(tombstones: List<VaultTombstone>) = withContext(Dispatchers.IO) {
-        val doc = VaultSyncStateDocument(tombstones = mergeTombstones(tombstones, emptyList()))
-        stateFile.writeText(json.encodeToString(doc))
+        saveVaultTombstones(stateFile, json, tombstones)
     }
 
     private fun treeUri(): Uri? {
@@ -274,21 +269,30 @@ class AndroidHomeLanVaultStore(
                 if (ext !in VAULT_AUDIO_EXTENSIONS) continue
                 val location = DocumentsContract.buildDocumentUriUsingTree(treeUri, child.documentId).toString()
                 val old = keyedFiles[location]
-                val key = if (old != null && child.size != null && child.lastModified != null &&
+                val unchanged = old != null && child.size != null && child.lastModified != null &&
                     child.lastModified > 0 && old.sizeBytes == child.size && old.mtimeMs == child.lastModified
-                ) old.contentKey else contentKeyReader?.read(location)
+                val key = if (unchanged) old?.contentKey else contentKeyReader?.read(location)
+                // Read beside lc1 and cached the same way, so an unchanged file is not reopened.
+                val headKey = if (unchanged) old?.headKey else readHeadKey(location)
                 val entry = VaultFileEntry(
                     relPath = rel.normalizeVaultRelPath(),
                     sizeBytes = child.size ?: 0L,
                     mtimeMs = child.lastModified ?: 0L,
                     contentHash = "",
                     contentKey = key,
+                    headKey = headKey,
                 )
                 keyedFiles[location] = entry
                 into += entry
             }
         }
     }
+
+    private fun readHeadKey(location: String): String? = runCatching {
+        resolver.openFileDescriptor(Uri.parse(location), "r")?.use { descriptor ->
+            FileInputStream(descriptor.fileDescriptor).use { it.channel.readVaultHeadKey() }
+        }
+    }.getOrNull()
 
     private fun findDocument(relPath: String): Uri? {
         val tree = treeUri() ?: return null

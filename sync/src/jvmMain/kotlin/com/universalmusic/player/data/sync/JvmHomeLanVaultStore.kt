@@ -19,7 +19,6 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 class JvmHomeLanVaultStore(
@@ -57,6 +56,7 @@ class JvmHomeLanVaultStore(
                         mtimeMs = attrs.lastModifiedTime().toMillis(),
                         contentHash = hash,
                         contentKey = file.readLocalContentKey(),
+                        headKey = runCatching { FileChannel.open(file, READ).use { it.readVaultHeadKey() } }.getOrNull(),
                     )
                     return FileVisitResult.CONTINUE
                 }
@@ -176,16 +176,11 @@ class JvmHomeLanVaultStore(
     }
 
     override suspend fun loadTombstones(): List<VaultTombstone> = withContext(Dispatchers.IO) {
-        if (!Files.isRegularFile(statePath)) return@withContext emptyList()
-        runCatching {
-            json.decodeFromString<VaultSyncStateDocument>(Files.readString(statePath)).tombstones
-        }.getOrDefault(emptyList())
+        loadVaultTombstones(statePath.toFile(), json)
     }
 
     override suspend fun saveTombstones(tombstones: List<VaultTombstone>): Unit = withContext(Dispatchers.IO) {
-        Files.createDirectories(statePath.parent)
-        val doc = VaultSyncStateDocument(tombstones = mergeTombstones(tombstones, emptyList()))
-        Files.writeString(statePath, json.encodeToString(doc))
+        saveVaultTombstones(statePath.toFile(), json, tombstones)
     }
 
     private fun rootOrNull(): Path? {
