@@ -224,8 +224,7 @@ def verify_timestamp(timestamp: str | None) -> None:
 
 def verify_application_id(envelope: dict, expected_skill_id: str) -> None:
     if not expected_skill_id:
-        logger.warning("alexa_skill_id_unset category=config")
-        return
+        raise AlexaVerificationError("skill_id_unset", "Expected Alexa skill ID is not configured")
     context = envelope.get("context") or {}
     system = context.get("System") or {}
     application = system.get("application") or {}
