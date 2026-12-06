@@ -14,9 +14,13 @@ import kotlinx.serialization.json.Json
 
 private const val VAULT_HEAD_KEY_BYTES = 64 * 1024
 
-/** vh1 key: SHA-256 of the size (8 bytes, big-endian) and the first 64 KiB. Null if unreadable or changing. */
-fun FileChannel.readVaultHeadKey(): String? = runCatching {
+/**
+ * vh1 key: SHA-256 of the size (8 bytes, big-endian) and the first 64 KiB. Null if unreadable,
+ * changing, or not [expectedSize] long: a pipe fd from a SAF provider reports size 0.
+ */
+fun FileChannel.readVaultHeadKey(expectedSize: Long): String? = runCatching {
     val size = size()
+    if (size != expectedSize) return@runCatching null
     val head = ByteBuffer.allocate(minOf(size, VAULT_HEAD_KEY_BYTES.toLong()).toInt())
     while (head.hasRemaining()) {
         check(read(head, head.position().toLong()) > 0) { "File changed while reading head key" }

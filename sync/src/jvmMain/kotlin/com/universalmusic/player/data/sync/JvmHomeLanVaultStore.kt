@@ -56,7 +56,7 @@ class JvmHomeLanVaultStore(
                         mtimeMs = attrs.lastModifiedTime().toMillis(),
                         contentHash = hash,
                         contentKey = file.readLocalContentKey(),
-                        headKey = runCatching { FileChannel.open(file, READ).use { it.readVaultHeadKey() } }.getOrNull(),
+                        headKey = runCatching { FileChannel.open(file, READ).use { it.readVaultHeadKey(attrs.size()) } }.getOrNull(),
                     )
                     return FileVisitResult.CONTINUE
                 }

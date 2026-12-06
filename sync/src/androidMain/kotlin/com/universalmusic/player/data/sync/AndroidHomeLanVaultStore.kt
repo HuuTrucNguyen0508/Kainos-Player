@@ -273,7 +273,7 @@ class AndroidHomeLanVaultStore(
                     child.lastModified > 0 && old.sizeBytes == child.size && old.mtimeMs == child.lastModified
                 val key = if (unchanged) old?.contentKey else contentKeyReader?.read(location)
                 // Read beside lc1 and cached the same way, so an unchanged file is not reopened.
-                val headKey = if (unchanged) old?.headKey else readHeadKey(location)
+                val headKey = if (unchanged) old?.headKey else child.size?.let { readHeadKey(location, it) }
                 val entry = VaultFileEntry(
                     relPath = rel.normalizeVaultRelPath(),
                     sizeBytes = child.size ?: 0L,
@@ -288,9 +288,9 @@ class AndroidHomeLanVaultStore(
         }
     }
 
-    private fun readHeadKey(location: String): String? = runCatching {
+    private fun readHeadKey(location: String, size: Long): String? = runCatching {
         resolver.openFileDescriptor(Uri.parse(location), "r")?.use { descriptor ->
-            FileInputStream(descriptor.fileDescriptor).use { it.channel.readVaultHeadKey() }
+            FileInputStream(descriptor.fileDescriptor).use { it.channel.readVaultHeadKey(size) }
         }
     }.getOrNull()
 

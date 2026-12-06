@@ -1,12 +1,15 @@
 package com.universalmusic.player.data.sync
 
 import java.io.File
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
 
 class VaultIntegrityTest {
@@ -22,6 +25,16 @@ class VaultIntegrityTest {
         assertNotNull(aside, "corrupt state file was overwritten: ${dir.list().orEmpty().toList()}")
         assertEquals("""{"tombstones":[{"relPath":"a.fl""", aside.readText())
         assertEquals(listOf(tomb), store.loadTombstones())
+    }
+
+    @Test
+    fun headKeyIsNullWhenTheChannelSizeIsNotTheListedSize() = withDir { dir ->
+        // A pipe fd from a SAF provider reports size 0; its key must not stand for the file.
+        val file = File(dir, "song.flac").apply { writeBytes(ByteArray(10) { it.toByte() }) }
+        FileChannel.open(file.toPath(), StandardOpenOption.READ).use { channel ->
+            assertNull(channel.readVaultHeadKey(expectedSize = 0))
+            assertNotNull(channel.readVaultHeadKey(expectedSize = 10))
+        }
     }
 
     @Test
