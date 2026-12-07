@@ -47,6 +47,12 @@ class EqualizerSyncTest {
         ), rows)
     }
 
+    @Test fun anotherEncodeOfTheSameFileStillGetsTheCurveByUniqueBasename() {
+        val remote = EqSyncDocument("pc", listOf(EqSyncEntry("lc1:pc-24bit", "a.flac", auto = warm.encode(), custom = mine.encode(), customEditedAtMs = 9)))
+        val row = importEq(remote, listOf(subject("content://x/a.flac", "lc1:phone-16bit")), lookup()).single()
+        assertEquals(TrackEq(warm, mine, 9), row.eq)
+    }
+
     @Test fun ownAnalysisIsKeptButANewerEditStillLands() {
         val own = StoredEq("/pc/a.flac", 100, 200, EqOrigin.MEASURED, TrackEq(warm, null, 10))
         val remote = EqSyncDocument("phone", listOf(EqSyncEntry(null, "a.flac", auto = bright.encode(), custom = mine.encode(), customEditedAtMs = 20)))

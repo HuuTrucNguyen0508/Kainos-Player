@@ -73,12 +73,16 @@ fun exportEq(
 }
 
 /**
- * Rows for this device's files that [remote] changes, matched like loudness. An auto curve is
+ * Rows for this device's files that [remote] changes, matched like loudness except that a unique
+ * basename matches even when the content keys differ: a phone often holds another encode or a
+ * retag of the PC's file (16-bit FLAC, an edited MP3 tag), and a tonal curve fits those where a
+ * loudness measurement might not. An auto curve is
  * taken unless this device analysed the same file itself; an edit is taken when it is newer than
  * this device's last edit of that file.
  */
 fun importEq(remote: EqSyncDocument, subjects: List<LoudnessSubject>, rows: (String) -> StoredEq?): List<StoredEq> {
-    val match = PortableFileMatch(remote.entries, subjects, EqSyncEntry::contentKey, EqSyncEntry::fileName, EqSyncEntry::basenameUnique)
+    val match = PortableFileMatch(remote.entries, subjects, EqSyncEntry::contentKey, EqSyncEntry::fileName, EqSyncEntry::basenameUnique,
+        sameContentOnly = false)
     return subjects.mapNotNull { subject ->
         val entry = match.entryFor(subject) ?: return@mapNotNull null
         val existing = rows(subject.location)
