@@ -72,7 +72,7 @@ internal class DesktopTransport {
 
 /**
  * mpv's level filter for one file: its gain times its EQ preamp as an explicit volume, then one
- * one-octave `equalizer` per band below the sample rate's cutoff. Off, flat and curved are the same graph with other
+ * one-octave `equalizer` per band (double precision, so a 0 dB band is bit-transparent) below the sample rate's cutoff. Off, flat and curved are the same graph with other
  * numbers (unity volume, 0 dB bands): every shape outputs float, so a toggle or an edit replaces
  * the filter in place. A different graph changes the output format, and mpv reopens the output
  * and drops its buffer. A gapless successor carries its own copy as a per-file `af-add`, which
@@ -86,7 +86,7 @@ internal fun levellingFilter(enabled: Boolean, gain: ReplayGain?, eq: EqCurve?, 
     val bands = EqBands.centresHz.indices
         .filter { rate != null && PeakingEq.supportsCentre(EqBands.centresHz[it], rate) }
         .joinToString("") { band ->
-            String.format(Locale.ROOT, ",equalizer=f=%s:t=o:w=1:g=%.1f", EQ_CENTRE_LABELS[band], eq?.gainsDb?.get(band) ?: 0.0)
+            String.format(Locale.ROOT, ",equalizer=f=%s:t=o:w=1:g=%.1f:r=f64", EQ_CENTRE_LABELS[band], eq?.gainsDb?.get(band) ?: 0.0)
         }
     return "@kainos-level:lavfi=[volume=${String.format(Locale.ROOT, "%.6f", factor)}$bands]"
 }

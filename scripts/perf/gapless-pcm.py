@@ -39,7 +39,7 @@ for pair in ['same']:
         residual = np.abs(pcm - reference)
         error = float(np.max(residual[boundary-200:boundary+200]))
         max_error = float(np.max(residual))
-        assert max_error <= 2, (pair, k, max_error)
+        assert max_error == 0, (pair, k, max_error)
         rows.append(dict(pair=pair, run=k, boundary=boundary, pcm_samples=len(pcm),
                          seek_frame=start, join_max_error_lsb=error, max_error_lsb=max_error))
 (a.out/'results.json').write_text(json.dumps(rows, indent=2))

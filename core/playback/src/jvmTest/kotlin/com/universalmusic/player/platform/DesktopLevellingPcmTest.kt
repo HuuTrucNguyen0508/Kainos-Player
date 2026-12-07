@@ -313,7 +313,7 @@ class DesktopLevellingPcmTest {
         var editedAt = 0
         var offAt = 0
         val run = render(listOf(file), levelling = false, equalizer = curves) { session, property ->
-            assertTrue(property("af").orEmpty().contains("equalizer=f=1000:t=o:w=1:g=-6.0"), property("af"))
+            assertTrue(property("af").orEmpty().contains("equalizer=f=1000:t=o:w=1:g=-6.0:r=f64"), property("af"))
             assertEquals(10, Regex("equalizer=").findAll(property("af").orEmpty()).count(), "ten bands, always")
             withTimeout(5_000) { while ((property("time-pos")?.toDoubleOrNull() ?: 0.0) < 0.8) delay(10) }
             curves.curves = mapOf("edited.flac" to curve(5 to -3.0))
