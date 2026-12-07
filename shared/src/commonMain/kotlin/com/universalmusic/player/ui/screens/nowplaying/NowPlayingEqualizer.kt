@@ -95,6 +95,9 @@ private fun formatHalf(value: Double): String {
 }
 
 @Composable
+internal fun rememberEqualizerOpenState(available: Boolean) = remember(available) { mutableStateOf(false) }
+
+@Composable
 internal fun EqualizerDialog(
     location: String,
     title: String,

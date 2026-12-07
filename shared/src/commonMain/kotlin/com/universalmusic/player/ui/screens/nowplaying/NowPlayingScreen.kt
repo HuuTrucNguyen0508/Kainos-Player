@@ -86,7 +86,8 @@ fun NowPlayingScreen(
     // Identity stays fixed across metadata/artwork refresh for the same queue entry.
     val trackIdentity = ui.trackIdentity
     var showSleepTimerDialog by remember { mutableStateOf(false) }
-    var showEqualizer by remember { mutableStateOf(false) }
+    val equalizerLocation = ui.equalizerLocation
+    var showEqualizer by rememberEqualizerOpenState(equalizerLocation != null)
     val settings by presenter.settings.collectAsState()
     var showMatchCorrectionDialog by remember { mutableStateOf(false) }
     var showAudioDetails by remember(trackIdentity) { mutableStateOf(false) }
@@ -500,7 +501,6 @@ fun NowPlayingScreen(
             )
         }
 
-        val equalizerLocation = ui.equalizerLocation
         if (showEqualizer && equalizerLocation != null) {
             EqualizerDialog(
                 location = equalizerLocation,

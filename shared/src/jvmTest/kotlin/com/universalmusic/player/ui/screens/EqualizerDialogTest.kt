@@ -2,8 +2,12 @@ package com.universalmusic.player.ui.screens
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -70,6 +74,60 @@ class EqualizerDialogTest {
             render()
             tapBand()
             assertEquals(listOf("/first.flac", "/second.flac"), edited)
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test fun leavingLocalPlaybackClosesTheEqualizerUntilItIsOpenedAgain() {
+        val scheduler = TestCoroutineScheduler()
+        val track = mutableStateOf<String?>("/first.flac")
+        val scene = ImageComposeScene(900, 620, coroutineContext = StandardTestDispatcher(scheduler)) {
+            KainosTheme(folioPalette(FolioTint.FOLIO, false), skinTokens(Skin.FOLIO)) {
+                val location = track.value
+                var open by rememberEqualizerOpenState(location != null)
+                Box(Modifier.fillMaxSize()) {
+                    Button(onClick = { open = true }, enabled = location != null) { Text("Open EQ") }
+                    if (open && location != null) {
+                        EqualizerDialog(location, location, true, { flowOf(null) }, { _, _ -> },
+                            { _, _ -> CompletableDeferred(Unit) }, {}, { open = false })
+                    }
+                }
+            }
+        }
+        try {
+            fun render() = repeat(4) {
+                scene.render(scheduler.currentTime * 1_000_000).close()
+                scheduler.advanceTimeBy(16)
+            }
+
+            fun dialogVisible() = scene.nodes().any {
+                it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "Equalizer"
+            }
+
+            fun openDialog() {
+                val button = scene.nodes().single { it.config.getOrNull(SemanticsActions.OnClick) != null }
+                assertTrue(button.config[SemanticsActions.OnClick].action?.invoke() == true)
+                render()
+            }
+
+            render()
+            openDialog()
+            assertTrue(dialogVisible())
+
+            track.value = "/another.flac"
+            render()
+            assertTrue(dialogVisible())
+
+            track.value = null
+            render()
+            assertFalse(dialogVisible())
+
+            track.value = "/last.flac"
+            render()
+            assertFalse(dialogVisible())
+            openDialog()
+            assertTrue(dialogVisible())
         } finally {
             scene.close()
         }
