@@ -16,7 +16,9 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import com.universalmusic.player.data.equalizer.eqLocationKey
 import com.universalmusic.player.domain.playback.Biquad
+import com.universalmusic.player.domain.playback.EqBands
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.PeakingEq
@@ -41,9 +43,9 @@ internal fun androidLevellingGainDb(replayGain: ReplayGain): Double =
  * format, tags included, before that item's first sample, and it flushes its processors only once
  * the previous item has fully drained into the output. Taking the level at [stage] and switching
  * at that flush puts the change on the boundary sample, where a player volume change set on Exo's
- * item transition lands an output latency late. Filter state resets at every flush. Runs on Exo's
- * playback thread; Main sets [enabled], [equalizerEnabled] and [equalizer]. Each buffer reads the
- * current curve for its own file so updates also reach successors that have already been staged.
+ * item transition lands an output latency late. Runs on Exo's playback thread; Main sets
+ * [enabled], [equalizerEnabled] and [equalizer]. Each buffer reads the current curve for its file
+ * so updates also reach successors that have already been staged.
  */
 @OptIn(UnstableApi::class)
 internal class LevellingAudioProcessor : BaseAudioProcessor() {
@@ -55,7 +57,8 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
     private var playing: StagedLevel? = null
 
     private var filterCurve: EqCurve? = null
-    private var filtersReady = false
+    private var filterFormat: AudioProcessor.AudioFormat? = null
+    private var hasActiveFilters = false
     private var eqPreampDb = 0.0
     private var filters: Array<Biquad> = emptyArray()
     /** Transposed direct form II state: two values per filter per channel. */
@@ -63,7 +66,7 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
 
     fun stage(format: Format) {
         val level = format.customData as? ItemLevel
-        staged = StagedLevel(replayGainOf(format.metadata) ?: level?.analysedGain, level?.eqKey)
+        staged = StagedLevel(replayGainOf(format.metadata) ?: level?.analysedGain, level?.eqKey?.let(::eqLocationKey))
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
@@ -74,28 +77,31 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         playing = staged
-        filtersReady = false
-        state.fill(0.0)
     }
+
+    fun resetFilterState() = state.fill(0.0)
 
     override fun onReset() {
         staged = null
         playing = null
-        filtersReady = false
-        state.fill(0.0)
+        filterFormat = null
+        resetFilterState()
     }
 
     private fun prepareFilters(curve: EqCurve?) {
-        if (filtersReady && curve == filterCurve) return
-        val channels = inputAudioFormat.channelCount
+        val formatChanged = filterFormat != inputAudioFormat
+        if (!formatChanged && curve == filterCurve) return
         val sampleRate = inputAudioFormat.sampleRate.toDouble()
-        val next = curve?.let { PeakingEq.cascade(it, sampleRate).filter { f -> f != Biquad.Identity } }.orEmpty()
+        val gains = (curve ?: EqCurve.Flat).gainsDb
+        // A 0 dB band keeps its slot. Changing its gain must not move any other band's history.
+        filters = EqBands.centresHz.mapIndexedNotNull { band, hz ->
+            PeakingEq.design(hz, gains[band], sampleRate).takeIf { PeakingEq.supportsCentre(hz, sampleRate) }
+        }.toTypedArray()
+        if (formatChanged) state = DoubleArray(filters.size * inputAudioFormat.channelCount * 2)
+        hasActiveFilters = filters.any { it != Biquad.Identity }
         eqPreampDb = curve?.let { PeakingEq.preampDb(it, sampleRate) } ?: 0.0
-        // A changed curve keeps the running state so an edit does not click; a first build starts clean.
-        if (filters.size != next.size || state.size != next.size * channels * 2) state = DoubleArray(next.size * channels * 2)
-        filters = next.toTypedArray()
         filterCurve = curve
-        filtersReady = true
+        filterFormat = inputAudioFormat
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -107,10 +113,11 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
         val levelDb = (playing?.gain?.takeIf { enabled }?.let(::androidLevellingGainDb) ?: 0.0) + eqPreampDb
         val gain = 10.0.pow(levelDb / 20)
         val float = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        val filterPcm = hasActiveFilters || state.any { it != 0.0 }
         when {
-            filters.isEmpty() && gain == 1.0 -> output.put(inputBuffer)
-            filters.isEmpty() && float -> while (inputBuffer.hasRemaining()) output.putFloat(inputBuffer.float * gain.toFloat())
-            filters.isEmpty() -> while (inputBuffer.hasRemaining()) {
+            !filterPcm && gain == 1.0 -> output.put(inputBuffer)
+            !filterPcm && float -> while (inputBuffer.hasRemaining()) output.putFloat(inputBuffer.float * gain.toFloat())
+            !filterPcm -> while (inputBuffer.hasRemaining()) {
                 output.putShort((inputBuffer.short * gain).roundToInt().coerceIn(-32768, 32767).toShort())
             }
             else -> {
@@ -166,7 +173,7 @@ internal class LevellingRenderersFactory(
         }
     }
 
-    override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
+    public override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink {
         val sink = DefaultAudioSink.Builder(context)
             .setEnableFloatOutput(enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(enableAudioOutputPlaybackParams)
@@ -176,6 +183,12 @@ internal class LevellingRenderersFactory(
             override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
                 levelling.stage(inputFormat)
                 super.configure(inputFormat, specifiedBufferSize, outputChannels)
+            }
+
+            override fun flush() {
+                // A renderer seek or skip calls this. The sink's format handover flushes its own pipeline.
+                levelling.resetFilterState()
+                super.flush()
             }
         }
     }

@@ -187,6 +187,23 @@ class LevellingAudioProcessorTest {
         assertEquals(0.25, peakOf1kHz(phase = phase), 0.0005)
     }
 
+    @Test fun zeroingAnotherBandKeepsTheBassFilterRunning() {
+        val key = "/m/bass.flac"
+        val bassAndTreble = curve(0 to -6.0, 9 to -0.5)
+        val rate = 44_100
+        startStream(eqItem(key, bassAndTreble))
+        val signal = ShortArray(rate * 2) { sample ->
+            (16_384 * sin(2 * PI * 31 * (sample / 2) / rate)).toInt().toShort()
+        }
+        process(*signal)
+
+        curves[key] = bassAndTreble.withBand(9, 0.0)
+        val decoded = process(*signal.copyOf(400))
+        val expected = signal[399] * 10.0.pow(-6.0 / 20)
+
+        assertEquals(expected, decoded.last().toDouble(), 150.0)
+    }
+
     @Test fun turningTheEqualizerOffPlaysTheFileFlat() {
         startFloat(eqItem("/m/a.flac", curve(5 to -6.0)))
         processor.equalizerEnabled = false
