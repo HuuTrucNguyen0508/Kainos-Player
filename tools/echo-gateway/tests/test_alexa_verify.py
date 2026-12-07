@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import Prehashed
 from cryptography.x509.oid import ExtensionOID, NameOID
 
 from echo_gateway import alexa_verify
-from echo_gateway.alexa_verify import AlexaVerificationError, verify_alexa_signature
+from echo_gateway.alexa_verify import AlexaVerificationError, verify_alexa_signature, verify_application_id
 
 URL = "https://s3.amazonaws.com/echo.api/echo-api-cert.pem"
 BODY = b'{"hello": "alexa"}'
@@ -151,3 +151,15 @@ def test_cert_cache_refetches_after_it_ages(monkeypatch):
     assert alexa_verify._download_cert_chain(URL) == b"pem"
     assert len(fetched) == 2
     alexa_verify._cert_cache.clear()
+
+
+def test_application_id_rejects_when_expected_skill_id_unset():
+    envelope = {"context": {"System": {"application": {"applicationId": "amzn1.ask.skill.any"}}}}
+    with pytest.raises(AlexaVerificationError) as exc:
+        verify_application_id(envelope, "")
+    assert exc.value.category == "skill_id_unset"
+
+
+def test_application_id_accepts_matching_skill():
+    envelope = {"session": {"application": {"applicationId": "amzn1.ask.skill.ok"}}}
+    verify_application_id(envelope, "amzn1.ask.skill.ok")
