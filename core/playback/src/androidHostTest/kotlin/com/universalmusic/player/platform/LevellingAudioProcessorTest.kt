@@ -130,8 +130,33 @@ class LevellingAudioProcessorTest {
         assertEquals(0.25, peakOf1kHz(), 0.0005)
         val elsewhere = curve(2 to 4.0)
         startFloat(eqItem("/m/low.flac", elsewhere))
-        val expected = 0.25 * 10.0.pow((elsewhere.preampDb + PeakingEq.cascade(elsewhere, 44_100.0).sumOf { it.magnitudeDb(1_000.0, 44_100.0) }) / 20)
+        val expected = 0.25 * 10.0.pow((PeakingEq.preampDb(elsewhere, 44_100.0) + PeakingEq.cascade(elsewhere, 44_100.0).sumOf { it.magnitudeDb(1_000.0, 44_100.0) }) / 20)
         assertEquals(expected, peakOf1kHz(), 0.0005)
+    }
+
+    @Test fun overlappingBoostsKeepNearFullScalePcmClean() {
+        val boosted = EqCurve(List(EqBands.COUNT) { 4.0 })
+        for (encoding in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT)) {
+            val floats = encoding == C.ENCODING_PCM_FLOAT
+            val rate = 44_100
+            processor.stage(eqItem("/m/boosted.flac", boosted))
+            processor.configure(AudioProcessor.AudioFormat(rate, 1, encoding))
+            processor.flush()
+            val pcm = ByteBuffer.allocateDirect(rate * if (floats) 4 else 2).order(ByteOrder.nativeOrder())
+            repeat(rate) { frame ->
+                val sample = 0.9 * sin(2 * PI * 8055 * frame / rate)
+                if (floats) pcm.putFloat(sample.toFloat()) else pcm.putShort((sample * 32768).toInt().toShort())
+            }
+            pcm.flip()
+            processor.queueInput(pcm)
+            val output = processor.output
+            var peak = 0.0
+            repeat(rate) { frame ->
+                val sample = if (floats) output.float.toDouble() else output.short / 32768.0
+                if (frame >= rate / 2) peak = maxOf(peak, abs(sample))
+            }
+            assertEquals("Steady peak after EQ (encoding $encoding)", 0.9, peak, 0.015)
+        }
     }
 
     @Test fun anEditReachesOnlyTheItemPlayingAndEndsWithIt() {

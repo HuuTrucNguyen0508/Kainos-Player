@@ -7,6 +7,7 @@ import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EqBands
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.Levelling
+import com.universalmusic.player.domain.playback.PeakingEq
 import com.universalmusic.player.domain.playback.ReplayGain
 import com.universalmusic.player.domain.playback.VolumeLevelling
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,7 +78,8 @@ internal class DesktopTransport {
  */
 internal fun levellingFilter(enabled: Boolean, gain: ReplayGain?, eq: EqCurve? = null): String {
     val gainDb = gain?.takeIf { enabled }?.let(VolumeLevelling::appliedGainDb) ?: 0.0
-    val factor = 10.0.pow((gainDb + (eq?.preampDb ?: 0.0)) / 20)
+    val preampDb = eq?.let { PeakingEq.preampDb(it, 44_100.0) } ?: 0.0
+    val factor = 10.0.pow((gainDb + preampDb) / 20)
     val bands = EqBands.centresHz.indices.joinToString("") { band ->
         String.format(Locale.ROOT, ",equalizer=f=%s:t=o:w=1:g=%.1f", EQ_CENTRE_LABELS[band], eq?.gainsDb?.get(band) ?: 0.0)
     }

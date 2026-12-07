@@ -2,6 +2,7 @@ package com.universalmusic.player.domain.playback
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.log10
@@ -37,9 +38,6 @@ data class EqCurve(val gainsDb: List<Double>) {
             "EQ gains are multiples of 0.5 dB within ±$MAX_GAIN_DB dB: $gainsDb"
         }
     }
-
-    /** Lowers the whole track by its largest boost, so the curve never raises the peak band. */
-    val preampDb: Double get() = gainsDb.max().let { if (it > 0) -it else 0.0 }
 
     val isFlat: Boolean get() = gainsDb.all { it == 0.0 }
 
@@ -181,6 +179,25 @@ object PeakingEq {
             a1 = -2 * cosW0 / a0,
             a2 = (1 - alpha / a) / a0,
         )
+    }
+
+    /** Attenuates the input by the peak boost of the combined filters at the playback rate. */
+    fun preampDb(curve: EqCurve, sampleRate: Double): Double {
+        val filters = cascade(curve, sampleRate).filter { it != Biquad.Identity }
+        if (filters.isEmpty() || curve.gainsDb.none { it > 0.0 }) return 0.0
+        fun response(hz: Double) = filters.sumOf { it.magnitudeDb(hz, sampleRate) }
+        val centres = EqBands.centresHz.filter { it < sampleRate / 2 }
+        var peak = centres.maxOf(::response).coerceAtLeast(0.0)
+        if (filters.size == 1) return -peak
+        val low = minOf(1.0, sampleRate / 4)
+        val ratio = (sampleRate / (2 * low)).pow(1.0 / 2048)
+        var hz = low
+        repeat(2048) {
+            peak = maxOf(peak, response(hz))
+            hz *= ratio
+        }
+        // Round up to a hundredth of a dB to cover peaks between grid points.
+        return -ceil(peak * 100) / 100
     }
 
     /** One filter per band of [curve], in band order. */

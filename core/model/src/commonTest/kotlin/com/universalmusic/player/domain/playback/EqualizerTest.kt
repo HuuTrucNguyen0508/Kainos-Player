@@ -18,10 +18,10 @@ class EqualizerTest {
             EqCurve.rounded(listOf(0.3, -1.4, 30.0, -30.0, -0.1, 0.0, 0.0, 0.0, 0.0, 0.0)))
     }
 
-    @Test fun preampTakesBackTheLargestBoostOnly() {
-        assertEquals(-4.0, curve(0.0, 4.0, 1.0, 0.0, -6.0, 0.0, 0.0, 0.0, 0.0, 0.0).preampDb)
-        assertEquals(0.0, curve(-1.0, -2.0, 0.0, 0.0, -6.0, 0.0, 0.0, 0.0, 0.0, 0.0).preampDb)
-        assertEquals(0.0, EqCurve.Flat.preampDb)
+    @Test fun preampLeavesFlatAndCutOnlyCurvesAtUnity() {
+        val cuts = EqCurve.Flat.withBand(1, -6.0).withBand(2, -3.0)
+        assertEquals(0.0, PeakingEq.preampDb(cuts, 44_100.0))
+        assertEquals(0.0, PeakingEq.preampDb(EqCurve.Flat, 44_100.0))
     }
 
     @Test fun encodingRoundTripsAndRejectsGarbage() {

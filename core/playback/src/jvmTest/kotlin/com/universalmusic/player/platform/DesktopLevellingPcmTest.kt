@@ -239,7 +239,7 @@ class DesktopLevellingPcmTest {
         EqCurve.rounded(List(EqBands.COUNT) { band -> bands.firstOrNull { it.first == band }?.second ?: 0.0 })
 
     /** What our biquad design says the curve does to a 1 kHz tone, preamp included: the phone's math checked against ffmpeg. */
-    private fun at1k(curve: EqCurve) = UNITY * 10.0.pow((curve.preampDb + PeakingEq.cascade(curve, 44_100.0).sumOf { it.magnitudeDb(1_000.0, 44_100.0) }) / 20)
+    private fun at1k(curve: EqCurve) = UNITY * 10.0.pow((PeakingEq.preampDb(curve, 44_100.0) + PeakingEq.cascade(curve, 44_100.0).sumOf { it.magnitudeDb(1_000.0, 44_100.0) }) / 20)
 
     /** Each 10 ms window after a 50 ms filter settle, from [fromFrame] to [toFrame]. */
     private fun assertSteady(pcm: FloatArray, expected: Double, fromFrame: Int, toFrame: Int, label: String) {
@@ -250,6 +250,16 @@ class DesktopLevellingPcmTest {
 
     private class MutableCurves(var curves: Map<String, EqCurve>) : EqualizerLookup {
         override fun equalizerOf(location: String) = curves.entries.firstOrNull { location.endsWith(it.key) }?.value
+    }
+
+    @Test fun overlappingBoostsLeaveHeadroomInRealMpvPcm() {
+        val file = File(root, "full-scale.flac")
+        assertEquals(0, ProcessBuilder("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "aevalsrc=0.9*sin(2*PI*8055*t):s=44100:d=$SECONDS", "-c:a", "flac", file.absolutePath)
+            .inheritIO().start().waitFor())
+        val run = render(listOf(file), levelling = false,
+            equalizer = EqualizerLookup { EqCurve(List(EqBands.COUNT) { 4.0 }) })
+        assertEquals(0.9, peak(run.pcm, FRAMES / 2, FRAMES), 0.015, "Steady peak after EQ")
     }
 
     @Test fun eachFileGetsItsOwnCurveFromItsFirstGaplessSample() {

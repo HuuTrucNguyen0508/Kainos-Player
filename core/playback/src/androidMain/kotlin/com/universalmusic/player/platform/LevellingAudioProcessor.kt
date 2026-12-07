@@ -60,6 +60,7 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
 
     private var filterCurve: EqCurve? = null
     private var filtersReady = false
+    private var eqPreampDb = 0.0
     private var filters: Array<Biquad> = emptyArray()
     /** Transposed direct form II state: two values per filter per channel. */
     private var state = DoubleArray(0)
@@ -101,7 +102,9 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
     private fun prepareFilters(curve: EqCurve?) {
         if (filtersReady && curve == filterCurve) return
         val channels = inputAudioFormat.channelCount
-        val next = curve?.let { PeakingEq.cascade(it, inputAudioFormat.sampleRate.toDouble()).filter { f -> f != Biquad.Identity } }.orEmpty()
+        val sampleRate = inputAudioFormat.sampleRate.toDouble()
+        val next = curve?.let { PeakingEq.cascade(it, sampleRate).filter { f -> f != Biquad.Identity } }.orEmpty()
+        eqPreampDb = curve?.let { PeakingEq.preampDb(it, sampleRate) } ?: 0.0
         // A changed curve keeps the running state so an edit does not click; a first build starts clean.
         if (filters.size != next.size || state.size != next.size * channels * 2) state = DoubleArray(next.size * channels * 2)
         filters = next.toTypedArray()
@@ -115,7 +118,7 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
         val output = replaceOutputBuffer(size)
         val curve = currentCurve()
         prepareFilters(curve)
-        val levelDb = (playing?.gain?.takeIf { enabled }?.let(::androidLevellingGainDb) ?: 0.0) + (curve?.preampDb ?: 0.0)
+        val levelDb = (playing?.gain?.takeIf { enabled }?.let(::androidLevellingGainDb) ?: 0.0) + eqPreampDb
         val gain = 10.0.pow(levelDb / 20)
         val float = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         when {
