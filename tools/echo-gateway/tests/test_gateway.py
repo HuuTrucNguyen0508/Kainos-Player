@@ -286,6 +286,31 @@ def test_public_gateway_requires_skill_id():
         create_app(make_settings(alexa_skill_id="", skip_alexa_signature_verify=False))
 
 
+@pytest.mark.asyncio
+async def test_loopback_dev_mode_still_allows_empty_skill_id():
+    from datetime import datetime, timezone
+
+    app = create_app(make_settings(alexa_skill_id=""))
+    envelope = {
+        "version": "1.0",
+        "session": {"new": True, "sessionId": "s1", "application": {"applicationId": "amzn1.ask.skill.other"}, "user": {"userId": "u1"}},
+        "context": {"System": {
+            "application": {"applicationId": "amzn1.ask.skill.other"},
+            "user": {"userId": "u1"},
+            "device": {"deviceId": "d1", "supportedInterfaces": {"AudioPlayer": {}}},
+        }},
+        "request": {
+            "type": "LaunchRequest",
+            "requestId": "r1",
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "locale": "fr-FR",
+        },
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/alexa", json=envelope)
+    assert response.status_code == 200
+
+
 def test_signature_bypass_requires_loopback_public_url():
     with pytest.raises(ValueError, match="local"):
         create_app(make_settings(skip_alexa_signature_verify=True, public_base_url="https://public.example"))

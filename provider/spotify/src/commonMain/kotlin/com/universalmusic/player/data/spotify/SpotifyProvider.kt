@@ -589,6 +589,12 @@ class SpotifyProvider(
                 mapOf("attempt" to attempt + 1, "status" to response.status.value),
             )
             // #endregion
+            if (response.status == HttpStatusCode.Forbidden) {
+                // The player refused the command itself (no Premium, or a receiver that cannot load it);
+                // every next track would be refused the same way.
+                val reason = lastError?.let { SPOTIFY_ERROR_MESSAGE.find(it)?.groupValues?.get(1) }
+                throw ProviderUnavailableException("Spotify's player refused to start playback (403)${reason?.let { ": $it" }.orEmpty()}.")
+            }
             if (response.status.value !in setOf(404, 502, 503)) {
                 response.requireSuccess("Spotify Connect playback")
             }
@@ -1206,6 +1212,9 @@ private suspend fun HttpResponse.errorMessage(operation: String): Nothing {
     }
     throw SpotifyHttpException(status.value, "$operation failed (${status.value})${detail?.let { ": $it" }.orEmpty()}")
 }
+
+/** The `message` of a Web API error body. */
+private val SPOTIFY_ERROR_MESSAGE = Regex(""""message"\s*:\s*"([^"]*)"""")
 
 /** Retry-After in ms (delta-seconds form); null when absent or not numeric. */
 private fun HttpResponse.retryAfterMsOrNull(): Long? =
