@@ -259,6 +259,15 @@ class DesktopHomeLanSyncHub(
                         call.respondText(json.encodeToString(onLoudness(remote)), ContentType.Application.Json)
                     }
                 }
+                config.onEq?.let { onEq ->
+                    post(HOME_LAN_SYNC_PATH_V3_EQ) {
+                        call.pairedPeer() ?: return@post
+                        touchActivity()
+                        val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
+                        val remote = call.decodeOrRespondBadRequest<EqSyncDocument>(body) ?: return@post
+                        call.respondText(json.encodeToString(onEq(remote)), ContentType.Application.Json)
+                    }
+                }
                 config.cachedAudio?.let { host ->
                     post(HOME_LAN_SYNC_PATH_V3_CACHED_AUDIO) {
                         val peer = call.pairedPeer() ?: return@post

@@ -45,5 +45,7 @@ kotlin {
 tasks.named<Test>("jvmTest") {
     val avahi = providers.systemProperty("kainos.avahi").orNull == "true"
     systemProperty("kainos.avahi", avahi.toString())
-    testLogging.showStandardStreams = avahi
+    val realLibrary = providers.systemProperty("kainos.eq.realLibrary").orNull
+    if (realLibrary != null) systemProperty("kainos.eq.realLibrary", realLibrary)
+    testLogging.showStandardStreams = avahi || realLibrary != null
 }
