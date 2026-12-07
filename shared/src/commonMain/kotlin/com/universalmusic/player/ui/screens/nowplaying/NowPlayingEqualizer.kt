@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,14 +109,16 @@ internal fun EqualizerDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                EqualizerCurveEditor(
-                    curve = ui.curve,
-                    auto = ui.auto?.takeIf { ui.mode == EqMode.CUSTOM },
-                    active = enabled,
-                    onBand = presenter::setBand,
-                    onSettle = presenter::settle,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
+                key(location) {
+                    EqualizerCurveEditor(
+                        curve = ui.curve,
+                        auto = ui.auto?.takeIf { ui.mode == EqMode.CUSTOM },
+                        active = enabled,
+                        onBand = presenter::setBand,
+                        onSettle = presenter::settle,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     Text(
                         "Use per-track EQ",
