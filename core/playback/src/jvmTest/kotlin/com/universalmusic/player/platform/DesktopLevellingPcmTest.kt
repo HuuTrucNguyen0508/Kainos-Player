@@ -292,6 +292,21 @@ class DesktopLevellingPcmTest {
         assertSteady(run.pcm, at1k(elsewhere), FRAMES, 2 * FRAMES, "other band boosted")
     }
 
+    @Test fun aCurveReceivedAfterPreparingTheSuccessorReachesItsGaplessOutput() {
+        val first = tone("first.flac", 1_000)
+        val second = tone("second.flac", 1_000)
+        val curves = MutableCurves(mapOf("first.flac" to curve(5 to -3.0)))
+        val run = render(listOf(first, second), levelling = false, equalizer = curves) { session, _ ->
+            // render has observed the successor in mpv's playlist with no curve.
+            curves.curves = curves.curves + ("second.flac" to curve(5 to -6.0))
+            session.refreshEqualizer()
+        }
+        assertEquals(1, run.spawns)
+        assertEquals(2 * FRAMES, run.pcm.size)
+        assertSteady(run.pcm, UNITY * 0.707946, 0, FRAMES, "outgoing keeps its curve")
+        assertSteady(run.pcm, UNITY * 0.501187, FRAMES, 2 * FRAMES, "successor gets the new curve")
+    }
+
     @Test fun anEditAndATurnOffReachTheTrackPlayingWithoutReopeningTheOutput() {
         val file = tone("edited.flac", 1_000)
         val curves = MutableCurves(mapOf("edited.flac" to curve(5 to -6.0)))

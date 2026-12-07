@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import com.universalmusic.player.domain.playback.Biquad
 import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.PeakingEq
 import com.universalmusic.player.domain.playback.ReplayGain
 import com.universalmusic.player.domain.playback.VolumeLevelling
@@ -33,12 +34,6 @@ import kotlin.math.roundToInt
 internal fun androidLevellingGainDb(replayGain: ReplayGain): Double =
     VolumeLevelling.appliedGainDb(replayGain, ceilingDb = if (replayGain.peak == null) 0.0 else Double.POSITIVE_INFINITY)
 
-/** What the sink applies to the item at the output: its gain, its EQ curve and the location that names it. */
-internal data class StagedLevel(val gain: ReplayGain?, val eq: EqCurve?, val eqKey: String?)
-
-/** An edited curve for the item named [eqKey], applied from the next buffer instead of its staged one. */
-internal data class LiveEq(val eqKey: String, val curve: EqCurve?)
-
 /**
  * Applies each item's ReplayGain and EQ curve to its PCM inside Exo's audio sink: its tags, or
  * else the analysed gain [ItemGainAudioRenderer] attached to the decoded format, then a cascade
@@ -47,16 +42,17 @@ internal data class LiveEq(val eqKey: String, val curve: EqCurve?)
  * the previous item has fully drained into the output. Taking the level at [stage] and switching
  * at that flush puts the change on the boundary sample, where a player volume change set on Exo's
  * item transition lands an output latency late. Filter state resets at every flush. Runs on Exo's
- * playback thread; [enabled], [equalizerEnabled] and [liveEq] are written from Main.
+ * playback thread; Main sets [enabled], [equalizerEnabled] and [equalizer]. Each buffer reads the
+ * current curve for its own file so updates also reach successors that have already been staged.
  */
 @OptIn(UnstableApi::class)
 internal class LevellingAudioProcessor : BaseAudioProcessor() {
     @Volatile var enabled = true
     @Volatile var equalizerEnabled = true
-    @Volatile var liveEq: LiveEq? = null
-    @Volatile private var staged: StagedLevel? = null
-    @Volatile var playing: StagedLevel? = null
-        private set
+    @Volatile var equalizer = EqualizerLookup.None
+    private data class StagedLevel(val gain: ReplayGain?, val eqKey: String?)
+    private var staged: StagedLevel? = null
+    private var playing: StagedLevel? = null
 
     private var filterCurve: EqCurve? = null
     private var filtersReady = false
@@ -67,7 +63,7 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
 
     fun stage(format: Format) {
         val level = format.customData as? ItemLevel
-        staged = StagedLevel(replayGainOf(format.metadata) ?: level?.analysedGain, level?.eq, level?.eqKey)
+        staged = StagedLevel(replayGainOf(format.metadata) ?: level?.analysedGain, level?.eqKey)
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
@@ -78,7 +74,6 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         playing = staged
-        liveEq?.let { live -> if (live.eqKey != playing?.eqKey) liveEq = null }
         filtersReady = false
         state.fill(0.0)
     }
@@ -86,17 +81,8 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
     override fun onReset() {
         staged = null
         playing = null
-        liveEq = null
         filtersReady = false
         state.fill(0.0)
-    }
-
-    /** The curve heard now: an edit of the playing item wins over the one it was staged with. */
-    private fun currentCurve(): EqCurve? {
-        if (!equalizerEnabled) return null
-        val level = playing ?: return null
-        val live = liveEq
-        return if (live != null && live.eqKey == level.eqKey) live.curve else level.eq
     }
 
     private fun prepareFilters(curve: EqCurve?) {
@@ -116,7 +102,7 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
         val size = inputBuffer.remaining()
         if (size == 0) return
         val output = replaceOutputBuffer(size)
-        val curve = currentCurve()
+        val curve = playing?.eqKey?.takeIf { equalizerEnabled }?.let(equalizer::equalizerOf)
         prepareFilters(curve)
         val levelDb = (playing?.gain?.takeIf { enabled }?.let(::androidLevellingGainDb) ?: 0.0) + eqPreampDb
         val gain = 10.0.pow(levelDb / 20)

@@ -289,7 +289,7 @@ class AndroidPlaybackEngine internal constructor(
         successor.sync(
             player,
             activePlayGeneration,
-            decorate = { item, url -> item.withItemLevel(loudness, equalizer, url) },
+            decorate = { item, url -> item.withItemLevel(loudness, url) },
             track = AndroidMediaControls::queuedTrack,
         )
     }
@@ -360,6 +360,7 @@ class AndroidPlaybackEngine internal constructor(
                     AndroidMediaControls.forwardingPlayer?.let { forwarding ->
                         forwarding.onLevellingChanged = ::publishMedia3Levelling
                         forwarding.setLevelling(levellingEnabled)
+                        forwarding.setEqualizerLookup(equalizer)
                         forwarding.setEqualizer(equalizerEnabled)
                     }
                     AndroidMediaControls.forwardingPlayer?.expectTransitionMedia(handle.url)
@@ -377,7 +378,7 @@ class AndroidPlaybackEngine internal constructor(
                             url = handle.url,
                             track = track,
                             durationMs = track?.durationMs,
-                        ).withItemLevel(loudness, equalizer, handle.url),
+                        ).withItemLevel(loudness, handle.url),
                     )
                     player.prepare()
                     player.play()
@@ -679,10 +680,6 @@ class AndroidPlaybackEngine internal constructor(
     override fun configureEqualizer(enabled: Boolean) {
         equalizerEnabled = enabled
         launchMediaCommand { AndroidMediaControls.forwardingPlayer?.setEqualizer(enabled) }
-    }
-
-    override fun refreshEqualizer() {
-        launchMediaCommand { AndroidMediaControls.forwardingPlayer?.refreshEqualizer(equalizer::equalizerOf) }
     }
 
     /** Main thread, from the forwarding player, which applies the gain to ExoPlayer itself. */

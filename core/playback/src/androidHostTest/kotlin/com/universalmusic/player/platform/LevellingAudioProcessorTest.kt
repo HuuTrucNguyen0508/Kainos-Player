@@ -10,6 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import com.universalmusic.player.domain.playback.EqBands
 import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.PeakingEq
 import kotlin.math.PI
 import kotlin.math.abs
@@ -17,11 +18,11 @@ import kotlin.math.pow
 import kotlin.math.sin
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LevellingAudioProcessorTest {
-    private val processor = LevellingAudioProcessor()
+    private val curves = mutableMapOf<String, EqCurve?>()
+    private val processor = LevellingAudioProcessor().apply { equalizer = EqualizerLookup(curves::get) }
     private val pcm16 = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)
 
     private fun format(vararg tags: VorbisComment) =
@@ -74,8 +75,8 @@ class LevellingAudioProcessorTest {
         assertArrayEquals(shortArrayOf(5012), process(10_000))
     }
     @Test fun delayedOutputFormatsCarryTheirOwnGainAcrossLookaheadSkipAndSeek() {
-        val first = untagged.buildUpon().setCustomData(ItemLevel(com.universalmusic.player.domain.playback.ReplayGain(-13.0, 0.1), null, null)).build()
-        val next = untagged.buildUpon().setCustomData(ItemLevel(com.universalmusic.player.domain.playback.ReplayGain(-7.0, 0.1), null, null)).build()
+        val first = untagged.buildUpon().setCustomData(ItemLevel(com.universalmusic.player.domain.playback.ReplayGain(-13.0, 0.1), null)).build()
+        val next = untagged.buildUpon().setCustomData(ItemLevel(com.universalmusic.player.domain.playback.ReplayGain(-7.0, 0.1), null)).build()
         // The decoder can read the next item before the previous format reaches the sink.
         startStream(first)
         assertArrayEquals(shortArrayOf(5012), process(10_000))
@@ -97,7 +98,10 @@ class LevellingAudioProcessorTest {
     private fun curve(vararg bands: Pair<Int, Double>) =
         EqCurve.rounded(List(EqBands.COUNT) { band -> bands.firstOrNull { it.first == band }?.second ?: 0.0 })
 
-    private fun eqItem(key: String, curve: EqCurve?) = untagged.buildUpon().setCustomData(ItemLevel(null, curve, key)).build()
+    private fun eqItem(key: String, curve: EqCurve?): Format {
+        curves[key] = curve
+        return untagged.buildUpon().setCustomData(ItemLevel(null, key)).build()
+    }
 
     private fun startFloat(format: Format) {
         processor.stage(format)
@@ -173,14 +177,13 @@ class LevellingAudioProcessorTest {
         startFloat(eqItem("/m/a.flac", curve(5 to -6.0)))
         val phase = intArrayOf(0)
         assertEquals(0.125, peakOf1kHz(phase = phase), 0.0005)
-        processor.liveEq = LiveEq("/m/other.flac", EqCurve.Flat)
+        curves["/m/other.flac"] = EqCurve.Flat
         assertEquals(0.125, peakOf1kHz(phase = phase), 0.0005)
-        processor.liveEq = LiveEq("/m/a.flac", curve(5 to -3.0))
+        curves["/m/a.flac"] = curve(5 to -3.0)
         assertEquals(0.25 * 0.707946, peakOf1kHz(phase = phase), 0.0005)
         processor.flush() // a seek keeps the edit
         assertEquals(0.25 * 0.707946, peakOf1kHz(phase = phase), 0.0005)
         startFloat(eqItem("/m/b.flac", null))
-        assertNull(processor.liveEq)
         assertEquals(0.25, peakOf1kHz(phase = phase), 0.0005)
     }
 

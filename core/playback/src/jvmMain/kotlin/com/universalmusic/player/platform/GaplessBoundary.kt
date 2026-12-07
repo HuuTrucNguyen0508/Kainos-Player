@@ -28,7 +28,6 @@ internal class GaplessPlaylist {
     val entries: MutableMap<Long, ProbedSuccessor> = mutableMapOf()
     var nextDuration: Long? = null
     var nextReplayGain: ReplayGain? = null
-    var nextEq: EqCurve? = null
     var crossing: PreparedPlayback? = null
     var crossingRunning: Boolean = false
     var outputDrained: Boolean = false
@@ -45,7 +44,7 @@ internal class ProbedSuccessor(
     val prepared: PreparedPlayback,
     val durationMs: Long?,
     val replayGain: ReplayGain?,
-    val eq: EqCurve?,
+    var eq: EqCurve?,
 )
 
 /**
@@ -95,14 +94,25 @@ internal class GaplessBoundary(
         prepared?.takeIf { enabled && it.generation == transport.activeGeneration }?.let(::prepareNext)
     }
 
-    /**
-     * Levelling or EQ was turned on or off. The successor already in mpv's playlist carries the old
-     * setting in its own filter, so it is appended again; a successor already decoding took the
-     * change with the playing file's filter.
-     */
-    fun refreshSuccessorLocked() {
-        val active = slot.active ?: return
-        if (active.gapless && active.playlist.crossing == null) prepared?.let(::prepareNext)
+    fun decodingSuccessorLocked(active: ActiveProcess, path: String?): ProbedSuccessor? {
+        val entries = active.playlist.entries
+        val tracked = entries[active.playlist.decodingEntryId]
+        if (path == null || tracked?.prepared?.handle?.url?.let(::mpvMediaArgument) == path) return tracked
+        val reportedPath = (transport.handle as? PlaybackHandle.Url)?.url?.let(::mpvMediaArgument)
+        if (path == reportedPath) return null
+        // The socket can report a new path before its start-file event gets through the FIFO.
+        return entries.values.lastOrNull { mpvMediaArgument(it.prepared.handle.url) == path }
+    }
+
+    /** Refresh per-file mpv options only if the successor is still waiting in the playlist. */
+    fun refreshSuccessorLocked(active: ActiveProcess, decoding: ProbedSuccessor?, force: Boolean) {
+        val candidate = prepared ?: return
+        if (!active.gapless || active.playlist.crossing != null || decoding?.prepared === candidate) return
+        if (!force) {
+            val bound = active.playlist.entries.values.lastOrNull { it.prepared === candidate } ?: return
+            if (bound.eq == equalizer.equalizerOf(candidate.handle.url)) return
+        }
+        prepareNext(candidate)
     }
 
     fun configure(enabled: Boolean) {
@@ -136,7 +146,6 @@ internal class GaplessBoundary(
                     val analysed = if (candidate != null && compatible) loudness.loudnessOf(candidate.handle.url) else null
                     // Use the same album aggregate as the outgoing file, starting at the first sample.
                     val replayGain = VolumeLevelling.choose(tags, analysed)
-                    val eq = if (candidate != null && compatible) equalizer.equalizerOf(candidate.handle.url) else null
                     synchronized(transport.lock) {
                         if (preparationRevision != revision || prepared !== candidate || slot.active !== active) return@launch
                         slot.enqueueLocked apply@{
@@ -160,12 +169,11 @@ internal class GaplessBoundary(
                                 }
                             }
                             if (candidate != null) {
-                                synchronized(transport.lock) {
+                                val (eq, filter) = synchronized(transport.lock) {
                                     if (preparationRevision != revision || prepared !== candidate || slot.active !== active) return@apply
                                     playlist.nextDuration = duration
-                                }
-                                val filter = synchronized(transport.lock) {
-                                    levellingFilter(transport.levellingEnabled, replayGain, eq.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
+                                    val curve = equalizer.equalizerOf(candidate.handle.url)
+                                    curve to levellingFilter(transport.levellingEnabled, replayGain, curve.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
                                 }
                                 // Named: mpv 0.38 put an index before the options, and older mpv rejects it positionally.
                                 val id = runtime.loadEntry(
@@ -255,7 +263,6 @@ internal class GaplessBoundary(
                     playlist.crossingEntryId = playlist.decodingEntryId
                     playlist.nextDuration = binding.durationMs
                     playlist.nextReplayGain = binding.replayGain
-                    playlist.nextEq = binding.eq
                 }
                 "playback-restart" -> {
                     val next = playlist.crossing ?: return
@@ -332,14 +339,14 @@ internal class GaplessBoundary(
             synchronized(transport.lock) {
                 if (slot.active !== active || playlist.crossing !== next || next.generation != transport.activeGeneration) return@synchronized
                 playlist.entryId = playlist.crossingEntryId
-                playlist.entries.remove(playlist.entryId)
+                val decoded = playlist.entries.remove(playlist.entryId)
                 playlist.crossing = null
                 playlist.crossingRunning = false
                 val previous = transport.activeGeneration++
                 transport.handle = next.handle
                 transport.quality = next.quality
                 transport.replayGain = playlist.nextReplayGain
-                transport.eq = playlist.nextEq
+                transport.eq = decoded?.eq
                 ticker.anchor(0)
                 slot.epoch++
                 transport.publish(EngineState(status = if (playlist.crossingFailed) EngineStatus.FAILED else if (playlist.endedAfterCrossing) EngineStatus.ENDED else

@@ -77,13 +77,7 @@ class DesktopPlaybackEngine internal constructor(
         synchronized(transport.lock) {
             if (transport.levellingEnabled == enabled) return
             transport.levellingEnabled = enabled
-            val active = slot.active
-            val url = (transport.handle as? PlaybackHandle.Url)?.url
-            if (active != null && url != null && isLocalMediaUrl(url)) {
-                val filter = transport.levelFilterLocked()
-                slot.enqueueLocked { slot.sendIfActive(active, levellingCommand(filter)) }
-            }
-            gapless.refreshSuccessorLocked()
+            refreshLevelFiltersLocked(force = true)
             if (transport.current.levelling != null) {
                 transport.publish(transport.current.copy(levelling = transport.levellingLocked()))
             }
@@ -94,28 +88,38 @@ class DesktopPlaybackEngine internal constructor(
         synchronized(transport.lock) {
             if (transport.equalizerEnabled == enabled) return
             transport.equalizerEnabled = enabled
-            replaceLevelFilterLocked()
-            gapless.refreshSuccessorLocked()
+            refreshLevelFiltersLocked(force = true)
         }
     }
 
-    override fun refreshEqualizer() {
-        synchronized(transport.lock) {
-            val url = (transport.handle as? PlaybackHandle.Url)?.url?.takeIf(::isLocalMediaUrl) ?: return
-            val curve = equalizer.equalizerOf(url)
-            if (curve == transport.eq) return
-            transport.eq = curve
-            if (transport.equalizerEnabled) replaceLevelFilterLocked()
-        }
+    override fun refreshEqualizer() = synchronized(transport.lock) {
+        refreshLevelFiltersLocked(force = false)
     }
 
-    /** Sends the playing local file's level filter as it stands now. A successor keeps its own. */
-    private fun replaceLevelFilterLocked() {
+    /** Resolve the decoder's file inside the IPC queue. The reported track may still be audible in the output buffer. */
+    private fun refreshLevelFiltersLocked(force: Boolean) {
         val active = slot.active ?: return
-        val url = (transport.handle as? PlaybackHandle.Url)?.url ?: return
-        if (!isLocalMediaUrl(url)) return
-        val filter = transport.levelFilterLocked()
-        slot.enqueueLocked { slot.sendIfActive(active, levellingCommand(filter)) }
+        slot.enqueueLocked {
+            if (!slot.isActive(active)) return@enqueueLocked
+            val path = if (active.gapless) runtime.readProperty("path", active.socket) else null
+            val filter = synchronized(transport.lock) {
+                if (slot.active !== active) return@enqueueLocked
+                val reported = (transport.handle as? PlaybackHandle.Url)?.url?.takeIf(::isLocalMediaUrl)
+                    ?: return@enqueueLocked
+                val decoding = gapless.decodingSuccessorLocked(active, path)
+                val url = decoding?.prepared?.handle?.url ?: reported
+                if (path != null && path != mpvMediaArgument(url)) return@enqueueLocked
+                val curve = equalizer.equalizerOf(url)
+                val previous = if (decoding == null) transport.eq else decoding.eq
+                if (decoding == null) transport.eq = curve else decoding.eq = curve
+                if (force || transport.equalizerEnabled) gapless.refreshSuccessorLocked(active, decoding, force)
+                val gain = if (decoding == null) transport.replayGain else decoding.replayGain
+                if (force || (curve != previous && transport.equalizerEnabled)) {
+                    levellingFilter(transport.levellingEnabled, gain, curve.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
+                } else null
+            }
+            if (filter != null) slot.sendIfActive(active, levellingCommand(filter))
+        }
     }
 
     private var seekSequence = 0L
@@ -418,14 +422,13 @@ class DesktopPlaybackEngine internal constructor(
         // Only local files get the filter, so levelling never claims gain on a stream.
         val levelled = local
         val analysed = if (levelled) loudness.loudnessOf(url) else null
-        val eq = if (levelled) equalizer.equalizerOf(url) else null
         var filterAtLaunch = ""
         val active = synchronized(transport.lock) {
             if (token != transport.requestToken) return
             if (!restart || transport.replayGain == null) {
                 transport.replayGain = VolumeLevelling.choose(replayGain, analysed)
             }
-            transport.eq = eq
+            transport.eq = if (levelled) equalizer.equalizerOf(url) else null
             transport.sampleRateHz = sampleRateHz ?: transport.quality?.sampleRateHz?.takeIf { it > 0 }
             filterAtLaunch = transport.levelFilterLocked()
             val seamless = gapless.canJoin(url)

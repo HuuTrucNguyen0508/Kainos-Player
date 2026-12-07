@@ -259,7 +259,7 @@ class AppContainer(
         override fun export(deviceId: String) = equalizer.export(deviceId, local.loudnessSubjects())
         override suspend fun import(remote: EqSyncDocument): Int {
             equalizerLoaded.await()
-            return equalizer.import(remote, local.loudnessSubjects()).also { if (it > 0) player.refreshEqualizer() }
+            return equalizer.import(remote, local.loudnessSubjects())
         }
     }
     private val _localLibraryMessage = MutableStateFlow<String?>(null)
@@ -477,6 +477,11 @@ class AppContainer(
         scope.launch {
             val tracker = ListenTracker(::currentTimeMillis)
             player.nowPlaying.collect { state -> tracker.observe(state)?.let(listeningHistory::record) }
+        }
+    }
+    init {
+        if (!hubOnly) scope.launch {
+            equalizer.rows.collect { player.refreshEqualizer() }
         }
     }
     init { startupMark("player_end") }
