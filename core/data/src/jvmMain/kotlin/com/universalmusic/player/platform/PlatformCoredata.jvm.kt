@@ -132,6 +132,9 @@ actual fun createLocalLibraryScanCache(): LocalLibraryScanCache? = DbLocalLibrar
 actual fun createLoudnessStore(): com.universalmusic.player.data.loudness.LoudnessStore? =
     com.universalmusic.player.data.db.DbLoudnessStore(kainosStorage)
 
+actual fun createEqStore(): com.universalmusic.player.data.equalizer.EqStore? =
+    com.universalmusic.player.data.db.DbEqStore(kainosStorage)
+
 actual fun createSpotifyLibraryStore(): com.universalmusic.player.data.spotify.SpotifyLibraryStore =
     com.universalmusic.player.data.db.DbSpotifyLibraryStore(kainosStorage)
 
