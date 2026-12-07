@@ -16,7 +16,7 @@ import java.util.UUID
 /** Why a copy step was refused; [status] is the HTTP status a hub answers with. */
 class CachedAudioCopyRefused(val status: Int, message: String) : IllegalStateException(message)
 
-enum class CachedAudioWrite { STAGED, PUBLISHED, ALREADY_CACHED, NOT_WANTED }
+enum class CachedAudioWrite { STAGED, PUBLISHED, ALREADY_CACHED, REMOVED, NOT_WANTED }
 
 /**
  * Hearted-cache files as Home sync sees them. Reads reach only the file the cache index names for an
@@ -65,6 +65,11 @@ class CachedAudioCopies(
     suspend fun heldOwners(): Set<String> = cache.allEntries().mapTo(HashSet()) { it.ownerCanonicalId }
 
     suspend fun holds(ownerCanonicalId: String): Boolean = cache.get(ownerCanonicalId) != null
+
+    /** Owners the user removed from this device's offline copies; Download there allows them again. */
+    suspend fun declinedOwners(): Set<String> = cache.allUserExcluded()
+
+    suspend fun declines(ownerCanonicalId: String): Boolean = cache.isUserExcluded(ownerCanonicalId)
 
     /** The cached file [token] for [owner], or null once the cache no longer points at it. */
     private suspend fun currentFile(owner: String, token: String): File? {
@@ -190,6 +195,7 @@ class CachedAudioCopies(
         return when (adopted) {
             HeartedAudioCacheService.CopyAdoption.ADOPTED -> CachedAudioWrite.PUBLISHED
             HeartedAudioCacheService.CopyAdoption.ALREADY_CACHED -> CachedAudioWrite.ALREADY_CACHED
+            HeartedAudioCacheService.CopyAdoption.REMOVED -> CachedAudioWrite.REMOVED
             HeartedAudioCacheService.CopyAdoption.STALE -> CachedAudioWrite.NOT_WANTED
         }
     }

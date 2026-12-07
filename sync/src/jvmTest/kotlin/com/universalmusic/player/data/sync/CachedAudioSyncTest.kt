@@ -54,6 +54,64 @@ class CachedAudioSyncTest {
     private val size = VAULT_BLOB_CHUNK_BYTES * 2 + 1234
 
     @Test
+    fun receivingDevicesSuppressTransfersForRemovedOfflineCopies() = scenario(pcAccount = "acct", phoneAccount = "acct") { pc, phone, client ->
+        val upload = spotifyTrack("removed-on-pc")
+        val download = ytTrack("removed-on-phone")
+        for (track in listOf(upload, download)) {
+            pc.heart(track); phone.heart(track)
+        }
+        phone.seed(upload, bytes(4096, 1), spotifyMatch = true)
+        pc.seed(download, bytes(4096, 2))
+        pc.cache.setUserExcluded(upload.canonicalId, true)
+        phone.cache.setUserExcluded(download.canonicalId, true)
+
+        assertEquals(emptyList(), phone.plan(client))
+
+        pc.cache.setUserExcluded(upload.canonicalId, false)
+        phone.cache.setUserExcluded(download.canonicalId, false)
+        assertEquals(
+            listOf(download.canonicalId to VaultCopyDirection.TO_LOCAL, upload.canonicalId to VaultCopyDirection.TO_REMOTE),
+            phone.plan(client).map { it.offer.ownerCanonicalId to it.direction },
+        )
+    }
+
+    @Test
+    fun theHubNamesARemovedSpotifyMatchOnlyToAPeerOnTheSameAccount() = scenario(pcAccount = "acct", phoneAccount = "other") { pc, phone, client ->
+        pc.heart(spotifyTrack("mine")); pc.heart(ytTrack("anyone"))
+        pc.cache.setUserExcluded("spotify:mine", true)
+        pc.cache.setUserExcluded("yt:anyone", true)
+
+        val reply = assertNotNull(client.syncCachedAudio(phone.document()).getOrThrow())
+
+        assertEquals(listOf("yt:anyone"), reply.declinedOwners)
+    }
+
+    @Test
+    fun aRemovalLeftFromAnEarlierSpotifyAccountIsNotSentToTheNextOne() = scenario(pcAccount = "bob", phoneAccount = "bob") { pc, phone, client ->
+        // Removed while another account was signed in; that account's hearts are gone, its removal is not.
+        pc.cache.setUserExcluded("spotify:alice-track", true)
+        pc.heart(spotifyTrack("bob-track"))
+        pc.cache.setUserExcluded("spotify:bob-track", true)
+
+        val reply = assertNotNull(client.syncCachedAudio(phone.document()).getOrThrow())
+
+        assertEquals(listOf("spotify:bob-track"), reply.declinedOwners)
+    }
+
+    @Test
+    fun aDeviceSendsItsSpotifyOffersAndRemovalsOnlyToAPeerOnTheSameAccount() {
+        val offer = CachedAudioOffer(ownerCanonicalId = "spotify:s", fileToken = "f.m4a", sizeBytes = 1, youtubeVideoId = "v")
+        val document = CachedAudioSyncDocument("phone", "bob", listOf(offer, offer.copy(ownerCanonicalId = "yt:y")), emptyList(),
+            listOf("spotify:gone", "yt:gone"))
+        for (peer in listOf("alice", null)) {
+            val sent = document.forPeer(peer)
+            assertEquals(listOf("yt:y"), sent.offers.map { it.ownerCanonicalId }, "peer $peer")
+            assertEquals(listOf("yt:gone"), sent.declinedOwners, "peer $peer")
+        }
+        assertEquals(document, document.forPeer("bob"))
+    }
+
+    @Test
     fun aYouTubeHeartCachedOnTheHubDownloadsVerifiedAndPlaysFromThePhoneCache() = scenario { pc, phone, client ->
         val track = ytTrack("aaa")
         pc.heart(track); phone.heart(track)
@@ -180,10 +238,17 @@ class CachedAudioSyncTest {
         val track = ytTrack("excluded")
         pc.heart(track); phone.heart(track)
         pc.seed(track, bytes(4096, 2))
+        val pending = phone.plan(client).single()
         // The exclusion persisted by Downloads → Remove must survive even a confirmed peer copy.
         phone.cache.setUserExcluded(track.canonicalId, true)
-        val outcome = phone.execute(client, phone.plan(client).single())
-        assertContains(outcome, "Skipped Song excluded")
+        var chunks = 0
+        val counting = object : HomeLanSyncClient by client {
+            override suspend fun downloadCachedAudio(owner: String, token: String, offset: Long, length: Int) =
+                client.downloadCachedAudio(owner, token, offset, length).also { chunks++ }
+        }
+        val outcome = phone.execute(counting, pending)
+        assertContains(outcome, "Removed from offline copies")
+        assertEquals(0, chunks, "a removed copy must not use the network")
         assertNull(phone.cache.get(track.canonicalId))
         assertTrue(phone.cache.isUserExcluded(track.canonicalId))
         assertTrue(phone.audioFiles().isEmpty())
@@ -285,6 +350,50 @@ class CachedAudioSyncTest {
         assertTrue(client.downloadCachedAudio("yt:ggg", "../index.json", 0, 16).isFailure, "no paths")
         val upload = client.uploadCachedAudio("yt:ggg", tokens.getValue("yt:ggg"), 0, 4096, "0".repeat(64), bytes(4096, 1))
         assertContains(upload.exceptionOrNull()?.message.orEmpty(), "HTTP 409")
+    }
+
+    @Test
+    fun theHubRefusesARemovedOfflineCopyAtTheFirstChunk() = scenario { pc, phone, client ->
+        val track = ytTrack("removed-before-upload")
+        pc.heart(track); phone.heart(track)
+        val content = bytes(size, 4)
+        phone.seed(track, content)
+        val offer = phone.plan(client).single().offer
+        val hash = assertNotNull(phone.copies.sha256(track.canonicalId, offer.fileToken))
+        pc.cache.setUserExcluded(track.canonicalId, true)
+
+        val reply = client.uploadCachedAudio(track.canonicalId, offer.fileToken, 0, offer.sizeBytes, hash,
+            content.copyOfRange(0, VAULT_BLOB_CHUNK_BYTES))
+
+        assertTrue(pc.incoming().isEmpty(), "a refusal must leave no staged bytes")
+        assertContains(reply.exceptionOrNull()?.message.orEmpty(), "HTTP 409")
+        assertContains(reply.exceptionOrNull()?.message.orEmpty(),
+            "Removed from offline copies on Desk PC; tap Download there to allow copies")
+    }
+
+    @Test
+    fun theHubExplainsARemovalDuringAnUploadAndDiscardsTheCopy() = scenario { pc, phone, client ->
+        val track = ytTrack("removed-during-upload")
+        pc.heart(track); phone.heart(track)
+        phone.seed(track, bytes(size, 5))
+        val pending = phone.plan(client).single()
+        val removing = object : HomeLanSyncClient by client {
+            override suspend fun uploadCachedAudio(owner: String, token: String, offset: Long, totalSize: Long, sha256: String, chunk: ByteArray) =
+                client.uploadCachedAudio(owner, token, offset, totalSize, sha256, chunk).also {
+                    if (offset == 0L && it.isSuccess) {
+                        pc.service.removeAndKeepOff(owner)
+                        withTimeout(5_000) { while (!pc.cache.isUserExcluded(owner)) delay(1) }
+                    }
+                }
+        }
+
+        val failure = assertFails { phone.execute(removing, pending) }
+
+        assertContains(failure.message.orEmpty(), "HTTP 409")
+        assertContains(failure.message.orEmpty(), "Removed from offline copies on Desk PC")
+        assertNull(pc.cache.get(track.canonicalId))
+        assertTrue(pc.audioFiles().isEmpty())
+        assertTrue(pc.incoming().isEmpty())
     }
 
     @Test
@@ -403,7 +512,7 @@ class CachedAudioSyncTest {
                     pairing = PairingHost({ pcKey.fingerprint }, { "pc" }, onPaired = {}),
                     onHearts = { it },
                     onPlaylists = { it },
-                    cachedAudio = if (hubServesCachedAudio) CachedAudioHost({ "pc" }, pc.library, pc.copies) else null,
+                    cachedAudio = if (hubServesCachedAudio) CachedAudioHost({ "pc" }, pc.library, pc.copies, { "Desk PC" }) else null,
                     vault = null,
                     heartedVaultFileNames = { null },
                 ),

@@ -63,6 +63,21 @@ class HomeLanProtocolCompatibilityTest {
             handle = PlaybackHandle.Url("file:///music/song.flac"))))
 
     @Test
+    fun anOldCachedAudioDocumentStillPlansCopiesBothWays() {
+        fun offer(owner: String) = CachedAudioOffer(owner, owner.removePrefix("yt:"), "0".repeat(32) + ".m4a", 16)
+        val legacy = """{"deviceId":"old-phone","offers":[{"ownerCanonicalId":"yt:there","youtubeVideoId":"there",""" +
+            """"fileToken":"${"0".repeat(32)}.m4a","sizeBytes":16}],"heldOwners":["yt:there"]}"""
+        val local = CachedAudioSyncDocument("pc", offers = listOf(offer("yt:here")), heldOwners = listOf("yt:here"))
+
+        val planned = planCachedAudioTransfers(local, json.decodeFromString(legacy), setOf("yt:here", "yt:there"))
+
+        assertEquals(
+            listOf("yt:there" to VaultCopyDirection.TO_LOCAL, "yt:here" to VaultCopyDirection.TO_REMOTE),
+            planned.map { it.offer.ownerCanonicalId to it.direction },
+        )
+    }
+
+    @Test
     fun newHubServesKeyedV2AndDowngradedV1OverPinnedHttps() = runBlocking {
         val directory = Files.createTempDirectory("kainos-protocol-").toFile()
         var hub: DesktopHomeLanSyncHub? = null

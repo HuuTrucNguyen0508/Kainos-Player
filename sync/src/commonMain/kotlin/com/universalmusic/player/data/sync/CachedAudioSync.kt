@@ -21,12 +21,21 @@ suspend fun cachedAudioDocument(deviceId: String, library: LibraryRepository, co
     val tracks = library.savedTracks.value.associateBy { it.canonicalId }
     val offers = copies.offers { id -> tracks[id]?.let { it.title to it.artistLine } }
         .filter { it.ownerCanonicalId in favorites && cachedAudioMayCross(it.ownerCanonicalId, account, account) }
-    return CachedAudioSyncDocument(deviceId, account, offers, copies.heldOwners().sorted())
+    // Only hearted owners: a removal outlives the account that hearted it, and must not reach the next one.
+    val declined = copies.declinedOwners().filter { it in favorites && cachedAudioMayCross(it, account, account) }.sorted()
+    return CachedAudioSyncDocument(deviceId, account, offers, copies.heldOwners().sorted(), declined)
+}
+
+/** What of this document a peer on [peerAccount] may see: Spotify offers and removals only on the same account. */
+fun CachedAudioSyncDocument.forPeer(peerAccount: String?): CachedAudioSyncDocument {
+    fun crosses(owner: String) = cachedAudioMayCross(owner, spotifyAccountId, peerAccount)
+    return copy(offers = offers.filter { crosses(it.ownerCanonicalId) }, declinedOwners = declinedOwners.filter(::crosses))
 }
 
 /**
  * Pending copies after an exchange: the peer's offers this device hearts and lacks, and this device's
- * offers the peer lacks, each only when a Spotify match may cross between the two accounts.
+ * offers the peer lacks, each only when a Spotify match may cross between the two accounts and the
+ * receiving side has not removed its copy.
  */
 fun planCachedAudioTransfers(
     local: CachedAudioSyncDocument,
@@ -35,10 +44,12 @@ fun planCachedAudioTransfers(
 ): List<PendingCachedAudioTransfer> {
     fun mayCross(offer: CachedAudioOffer) = isCachedAudioFileToken(offer.fileToken) && offer.sizeBytes > 0L &&
         cachedAudioMayCross(offer.ownerCanonicalId, local.spotifyAccountId, remote.spotifyAccountId)
-    val localHeld = local.heldOwners.toSet() + local.offers.map { it.ownerCanonicalId }
-    val remoteHeld = remote.heldOwners.toSet() + remote.offers.map { it.ownerCanonicalId }
-    val down = remote.offers.filter { mayCross(it) && it.ownerCanonicalId in localFavorites && it.ownerCanonicalId !in localHeld }
-    val up = local.offers.filter { mayCross(it) && it.ownerCanonicalId !in remoteHeld }
+    fun notToSend(side: CachedAudioSyncDocument) =
+        side.heldOwners.toSet() + side.offers.map { it.ownerCanonicalId } + side.declinedOwners
+    val notDown = notToSend(local)
+    val notUp = notToSend(remote)
+    val down = remote.offers.filter { mayCross(it) && it.ownerCanonicalId in localFavorites && it.ownerCanonicalId !in notDown }
+    val up = local.offers.filter { mayCross(it) && it.ownerCanonicalId !in notUp }
     return down.distinctBy { it.ownerCanonicalId }.map { PendingCachedAudioTransfer(it, VaultCopyDirection.TO_LOCAL) } +
         up.distinctBy { it.ownerCanonicalId }.map { PendingCachedAudioTransfer(it, VaultCopyDirection.TO_REMOTE) }
 }
@@ -61,7 +72,9 @@ suspend fun executeCachedAudioTransfer(
     val name = offer.title.ifBlank { owner }
     when (transfer.direction) {
         VaultCopyDirection.TO_LOCAL -> {
+            val removedHere = "Skipped $name. Removed from offline copies on this device; tap Download to allow copies"
             if (copies.holds(owner)) return "$name was already cached"
+            if (copies.declines(owner)) return removedHere
             copies.beginIncoming(offer)
             try {
                 val hash = client.fetchCachedAudioHash(owner, offer.fileToken).getOrThrow()
@@ -78,6 +91,7 @@ suspend fun executeCachedAudioTransfer(
                 return when (outcome) {
                     CachedAudioWrite.PUBLISHED -> "Copied $name"
                     CachedAudioWrite.ALREADY_CACHED -> "$name was already cached"
+                    CachedAudioWrite.REMOVED -> removedHere
                     CachedAudioWrite.NOT_WANTED -> "Skipped $name: it was unhearted or the offline cache changed during the copy"
                     CachedAudioWrite.STAGED -> error("Copy of $name did not complete")
                 }
@@ -112,6 +126,7 @@ class CachedAudioHost(
     private val hubDeviceId: () -> String,
     private val library: LibraryRepository,
     private val copies: CachedAudioCopies,
+    private val hubDeviceName: () -> String,
     private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
 ) {
     private class PeerView(val spotifyAccountId: String?, val offers: Map<String, CachedAudioOffer>)
@@ -133,10 +148,7 @@ class CachedAudioHost(
             peers[peer.deviceId] = PeerView(remote.spotifyAccountId, remote.offers.associateBy { it.ownerCanonicalId })
         }
         val local = cachedAudioDocument(hubDeviceId(), library, copies)
-        val reply = local.copy(offers = local.offers.filter {
-            cachedAudioMayCross(it.ownerCanonicalId, local.spotifyAccountId, remote.spotifyAccountId)
-        })
-        return HubAnswer(200, json.encodeToString(reply))
+        return HubAnswer(200, json.encodeToString(local.forPeer(remote.spotifyAccountId)))
     }
 
     /** Size of the served file, or null (404) when this owner's file is not one the peer may read. */
@@ -161,15 +173,19 @@ class CachedAudioHost(
         val offer = view(peer)?.offers?.get(owner)?.takeIf { it.fileToken == token && it.sizeBytes == total }
             ?: return HubAnswer(409, "This file was not offered in the last sync; sync again")
         if (!serves(peer, owner)) return HubAnswer(403, "Not hearted on this hub")
+        fun removed() = HubAnswer(409, "Removed from offline copies on ${hubDeviceName()}; tap Download there to allow copies")
         return try {
             if (offset == 0L) {
                 if (copies.holds(owner)) return HubAnswer(200, CACHED_AUDIO_ALREADY_CACHED)
+                // Older apps do not read declinedOwners, so refuse before they send the whole file.
+                if (copies.declines(owner)) return removed()
                 copies.beginIncoming(offer)
             }
             when (copies.writeIncoming(offer, offset, chunk, sha256) { library.isFavorite(owner) }) {
                 CachedAudioWrite.STAGED -> HubAnswer(200, "ok")
                 CachedAudioWrite.PUBLISHED -> HubAnswer(200, "published")
                 CachedAudioWrite.ALREADY_CACHED -> HubAnswer(200, CACHED_AUDIO_ALREADY_CACHED)
+                CachedAudioWrite.REMOVED -> removed()
                 CachedAudioWrite.NOT_WANTED -> HubAnswer(409, "Unhearted, or the offline cache changed during the copy")
             }
         } catch (refused: CachedAudioCopyRefused) {

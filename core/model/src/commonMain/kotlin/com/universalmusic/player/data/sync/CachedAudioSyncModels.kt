@@ -28,7 +28,7 @@ data class CachedAudioOffer(
     val spotifyViaYouTubeMatch: Boolean = false,
 )
 
-/** What one side of Sync now holds: its offers, and the Spotify account that scopes Spotify matches. */
+/** What one side of Sync now holds and declines, and the Spotify account that scopes Spotify matches. */
 @Serializable
 data class CachedAudioSyncDocument(
     val deviceId: String,
@@ -36,6 +36,8 @@ data class CachedAudioSyncDocument(
     val offers: List<CachedAudioOffer> = emptyList(),
     /** Owners already in this device's cache, offered or not, so the peer does not send them again. */
     val heldOwners: List<String> = emptyList(),
+    /** Owners whose offline copy the user removed from this device, so the peer does not send one back. */
+    val declinedOwners: List<String> = emptyList(),
 )
 
 /** A cached file waiting for Transfer or Skip, like a [PendingVaultTransfer]. */

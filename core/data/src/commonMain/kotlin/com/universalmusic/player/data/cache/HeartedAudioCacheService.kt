@@ -697,21 +697,23 @@ class HeartedAudioCacheService(
         (generations[ownerCanonicalId] ?: 0L) to clearGeneration
     }
 
-    enum class CopyAdoption { ADOPTED, ALREADY_CACHED, STALE }
+    enum class CopyAdoption { ADOPTED, ALREADY_CACHED, REMOVED, STALE }
 
     /**
      * Enters a file another device copied (already at [entry]'s `localUri` in the audio directory) as an
-     * ordinary download, so it plays offline and shows as Cached. Refuses a copy started before a clear,
-     * unheart or match change ([generation] from [copyGeneration]), and keeps the existing file when this
-     * owner got cached meanwhile. Throws when the budget cannot make room. The caller deletes its copy
-     * unless this returned [CopyAdoption.ADOPTED].
+     * ordinary download, so it plays offline and shows as Cached. Refuses a copy of audio the user removed
+     * ([CopyAdoption.REMOVED]) or one started before a clear, unheart or match change ([generation] from
+     * [copyGeneration]), and keeps the existing file when this owner got cached meanwhile. Throws when the
+     * budget cannot make room. The caller deletes its copy unless this returned [CopyAdoption.ADOPTED].
      */
     suspend fun adoptCopiedFile(entry: HeartedAudioCacheEntry, generation: Pair<Long, Long>): CopyAdoption {
         val owner = entry.ownerCanonicalId
         // Nothing after the commit may be cancelled, or the caller would delete a file the index names.
         return withContext(NonCancellable) {
             val adopted = mutationMutex.withLock {
-                if (!current(owner, generation) || cache.isUserExcluded(owner)) return@withLock CopyAdoption.STALE
+                // A removal also moves the generation, so ask about it first to report the real reason.
+                if (cache.isUserExcluded(owner)) return@withLock CopyAdoption.REMOVED
+                if (!current(owner, generation)) return@withLock CopyAdoption.STALE
                 if (cache.get(owner) != null) return@withLock CopyAdoption.ALREADY_CACHED
                 putReportingEvictions(entry)
                 val pinned = cache.isPinned(owner)
