@@ -98,6 +98,7 @@ import com.universalmusic.player.platform.createYouTubeStreamResolver
 import com.universalmusic.player.platform.createHeartedAudioCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -1135,9 +1136,9 @@ class AppContainer(
     }
 
     /** Saves the user's curve for [location] (null resets to auto) and applies it if that file is playing. */
-    fun saveEqualizer(location: String, curve: EqCurve?) {
+    fun saveEqualizer(location: String, curve: EqCurve?): Job {
         val editedAtMs = currentTimeMillis()
-        scope.launch {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             equalizerLoaded.await()
             runCatching { equalizer.edit(location, curve, editedAtMs) }.logged("Equalizer", "curve could not be saved")
             player.refreshEqualizer()

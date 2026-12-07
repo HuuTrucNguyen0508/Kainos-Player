@@ -1,5 +1,8 @@
 package com.universalmusic.player.data.equalizer
 
+import com.universalmusic.player.data.loudness.LoudnessSubject
+import com.universalmusic.player.data.sync.EqSyncDocument
+import com.universalmusic.player.data.sync.EqSyncEntry
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.TrackEq
 import kotlinx.coroutines.test.runTest
@@ -46,5 +49,35 @@ class EqualizerRepositoryTest {
         assertEquals(TrackEq(null, mine, 7), store.saved["/m/a.flac"]?.eq)
         val reloaded = EqualizerRepository(store).also { it.load() }
         assertEquals(mine, reloaded.equalizerOf("/m/a.flac"))
+    }
+    @Test fun syncExportsAndPersistsOnlySettledEdits() = runTest {
+        val store = MemoryStore()
+        val repository = EqualizerRepository(store)
+        val location = "/m/a.flac"
+        val subjects = listOf(LoudnessSubject(location, 1, 2, fileName = "a.flac"))
+        repository.edit(location, mine, 7)
+        repository.preview(location, warm)
+
+        assertEquals(mine.encode(), repository.export("desktop", subjects).entries.single().custom)
+        assertEquals(1, repository.import(EqSyncDocument("phone", listOf(EqSyncEntry(fileName = "a.flac", auto = EqCurve.Flat.encode()))), subjects))
+        assertEquals(TrackEq(EqCurve.Flat, mine, 7), store.saved[location]?.eq)
+        assertEquals(warm, repository.equalizerOf(location))
+
+        repository.edit(location, warm, 8)
+        assertEquals(warm.encode(), repository.export("desktop", subjects).entries.single().custom)
+    }
+
+    @Test fun peersConvergeWhenEditsHaveTheSameTimestamp() = runTest {
+        val first = EqualizerRepository(MemoryStore())
+        val second = EqualizerRepository(MemoryStore())
+        val location = "/m/a.flac"
+        val subjects = listOf(LoudnessSubject(location, 1, 2, fileName = "a.flac"))
+        first.edit(location, mine, 7)
+        second.edit(location, warm, 7)
+        val firstExport = first.export("desktop", subjects)
+        val secondExport = second.export("phone", subjects)
+        first.import(secondExport, subjects)
+        second.import(firstExport, subjects)
+        assertEquals(first.stored(location)?.eq, second.stored(location)?.eq)
     }
 }

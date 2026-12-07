@@ -8,6 +8,7 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.domain.playback.TrackEq
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -63,7 +64,7 @@ class EqualizerPresenterTest {
             location = "/music/a.flac",
             observe = stored,
             preview = { _, curve -> previews += curve },
-            save = { _, curve -> saves += curve },
+            save = { _, curve -> saves += curve; CompletableDeferred(Unit) },
             scope = backgroundScope,
             settleMs = 400,
         )
@@ -85,7 +86,7 @@ class EqualizerPresenterTest {
     fun closingThePanelSavesTheDragAndResetReturnsToAuto() = runTest {
         val stored = MutableStateFlow<TrackEq?>(TrackEq(auto, auto.withBand(9, 3.0), 7L))
         val saves = mutableListOf<EqCurve?>()
-        val presenter = EqualizerPresenter("/music/a.flac", stored, { _, _ -> }, { _, curve -> saves += curve }, backgroundScope)
+        val presenter = EqualizerPresenter("/music/a.flac", stored, { _, _ -> }, { _, curve -> saves += curve; CompletableDeferred(Unit) }, backgroundScope)
         runCurrent()
         presenter.setBand(3, -2.0)
         presenter.settle()
@@ -94,5 +95,27 @@ class EqualizerPresenterTest {
         assertEquals(1, saves.size, "a settled drag is saved once")
         presenter.resetToAuto()
         assertEquals(listOf(auto.withBand(9, 3.0).withBand(3, -2.0), null), saves)
+    }
+    @Test
+    fun aSlowSaveKeepsTheVisibleCurveAsTheStartingPointForTheNextEdit() = runTest {
+        val stored = MutableStateFlow<TrackEq?>(TrackEq(auto))
+        val previews = mutableListOf<EqCurve>()
+        val firstWrite = CompletableDeferred<Unit>()
+        val presenter = EqualizerPresenter(
+            "/music/a.flac", stored, { _, curve -> previews += curve }, { _, _ -> firstWrite }, backgroundScope,
+        )
+        runCurrent()
+        presenter.setBand(0, 5.0)
+        presenter.settle()
+        runCurrent()
+        assertEquals(5.0, presenter.state.value.curve.gainsDb[0])
+
+        presenter.setBand(1, -3.0)
+        stored.value = TrackEq(auto, auto.withBand(0, 5.0), 8)
+        firstWrite.complete(Unit)
+        runCurrent()
+        val latest = auto.withBand(0, 5.0).withBand(1, -3.0)
+        assertEquals(latest, previews.last())
+        assertEquals(latest, presenter.state.value.curve)
     }
 }

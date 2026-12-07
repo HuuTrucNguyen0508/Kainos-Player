@@ -2,6 +2,7 @@ package com.universalmusic.player.data.sync
 
 import com.universalmusic.player.data.equalizer.EqOrigin
 import com.universalmusic.player.data.equalizer.StoredEq
+import com.universalmusic.player.data.equalizer.hasLaterEditThan
 import com.universalmusic.player.data.loudness.LoudnessSubject
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.TrackEq
@@ -87,11 +88,11 @@ fun importEq(remote: EqSyncDocument, subjects: List<LoudnessSubject>, rows: (Str
                 eq = next.eq.copy(auto = auto),
             )
         }
-        val edited = entry.customEditedAtMs
         val custom = EqCurve.parse(entry.custom)
         // A custom text that does not parse is never read as a reset.
-        if (edited != null && edited > (existing.eq.customEditedAtMs ?: Long.MIN_VALUE) && (entry.custom == null || custom != null)) {
-            next = next.copy(eq = next.eq.copy(custom = custom, customEditedAtMs = edited))
+        if (entry.custom == null || custom != null) {
+            val withEdit = next.eq.copy(custom = custom, customEditedAtMs = entry.customEditedAtMs)
+            if (withEdit.hasLaterEditThan(existing.eq)) next = next.copy(eq = withEdit)
         }
         next.takeIf { it != rows(subject.location) && (it.autoOrigin != null || it.eq.customEditedAtMs != null) }
     }

@@ -25,6 +25,8 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
     private val _rows = MutableStateFlow<Map<String, StoredEq>>(emptyMap())
     val rows: StateFlow<Map<String, StoredEq>> = _rows.asStateFlow()
     private val writes = Mutex()
+    private class Preview(val curve: EqCurve)
+    private val previews = MutableStateFlow<Map<String, Preview>>(emptyMap())
 
     /** Reads the stored rows once; rows recorded before this finishes are kept over stored ones. */
     suspend fun load() {
@@ -32,7 +34,10 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
         _rows.update { current -> stored.associateBy(StoredEq::location) + current }
     }
 
-    override fun equalizerOf(location: String): EqCurve? = stored(location)?.eq?.applied
+    override fun equalizerOf(location: String): EqCurve? {
+        val key = eqLocationKey(location)
+        return previews.value[key]?.curve ?: _rows.value[key]?.eq?.applied
+    }
 
     override fun stored(location: String): StoredEq? = _rows.value[eqLocationKey(location)]
 
@@ -42,34 +47,45 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
         if (rows.isEmpty()) return
         writes.withLock {
             val current = _rows.value
-            // A row built from an older snapshot (an analysis, a sync) never undoes a newer edit.
             val keyed = rows.map { row ->
                 val key = eqLocationKey(row.location)
                 val now = current[key]?.eq
-                val keep = now != null && (now.customEditedAtMs ?: Long.MIN_VALUE) > (row.eq.customEditedAtMs ?: Long.MIN_VALUE)
-                row.copy(location = key, eq = if (keep) row.eq.copy(custom = now!!.custom, customEditedAtMs = now.customEditedAtMs) else row.eq)
+                val eq = if (now != null && now.hasLaterEditThan(row.eq)) {
+                    row.eq.copy(custom = now.custom, customEditedAtMs = now.customEditedAtMs)
+                } else row.eq
+                row.copy(location = key, eq = eq)
             }
-            store?.upsert(keyed)
-            _rows.update { it + keyed.associateBy(StoredEq::location) }
+            writeRows(keyed)
         }
     }
 
     /** Hears [custom] on [location] now without saving or stamping it. */
     fun preview(location: String, custom: EqCurve) {
         val key = eqLocationKey(location)
-        _rows.update { current -> current + (key to withCustom(current[key], key, custom, current[key]?.eq?.customEditedAtMs)) }
+        val preview = Preview(custom)
+        previews.update { it + (key to preview) }
     }
 
     /** Saves the user's curve for [location]; null resets it to auto. Stamped so the newest edit wins over Home sync. */
     suspend fun edit(location: String, custom: EqCurve?, editedAtMs: Long) {
         val key = eqLocationKey(location)
-        writes.withLock {
-            // Saves launched close together may run out of order; the later edit wins.
-            if ((_rows.value[key]?.eq?.customEditedAtMs ?: Long.MIN_VALUE) > editedAtMs) return
-            val row = withCustom(_rows.value[key], key, custom, editedAtMs)
-            store?.upsert(listOf(row))
-            _rows.update { current -> current + (key to row) }
+        val preview = previews.value[key]?.takeIf { custom == null || it.curve == custom }
+        try {
+            writes.withLock {
+                // Saves launched close together may run out of order; the later edit wins.
+                if ((_rows.value[key]?.eq?.customEditedAtMs ?: Long.MIN_VALUE) > editedAtMs) return
+                writeRows(listOf(withCustom(_rows.value[key], key, custom, editedAtMs)))
+            }
+        } finally {
+            // A save can finish after the next drag has already started.
+            if (preview != null) previews.update { if (it[key] === preview) it - key else it }
         }
+    }
+
+    private suspend fun writeRows(rows: List<StoredEq>) {
+        if (rows.isEmpty()) return
+        store?.upsert(rows)
+        _rows.update { it + rows.associateBy(StoredEq::location) }
     }
 
     private fun withCustom(row: StoredEq?, key: String, custom: EqCurve?, editedAtMs: Long?): StoredEq =
@@ -82,9 +98,9 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
     fun export(deviceId: String, subjects: List<LoudnessSubject>): EqSyncDocument = exportEq(deviceId, ::stored, subjects)
 
     /** Stores what [remote] sent about this device's [subjects]; returns how many rows changed. */
-    suspend fun import(remote: EqSyncDocument, subjects: List<LoudnessSubject>): Int {
+    suspend fun import(remote: EqSyncDocument, subjects: List<LoudnessSubject>): Int = writes.withLock {
         val received = importEq(remote, subjects, ::stored)
-        record(received)
-        return received.size
+        writeRows(received.map { it.copy(location = eqLocationKey(it.location)) })
+        received.size
     }
 }

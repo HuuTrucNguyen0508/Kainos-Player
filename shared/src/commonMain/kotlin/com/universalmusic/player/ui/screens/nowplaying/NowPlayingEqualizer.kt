@@ -60,6 +60,7 @@ import com.universalmusic.player.domain.playback.PeakingEq
 import com.universalmusic.player.ui.theme.AccentUse
 import com.universalmusic.player.ui.theme.Accents
 import com.universalmusic.player.ui.theme.LocalKainosPalette
+import kotlinx.coroutines.Job
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -90,7 +91,7 @@ internal fun EqualizerDialog(
     enabled: Boolean,
     observe: () -> kotlinx.coroutines.flow.Flow<com.universalmusic.player.domain.playback.TrackEq?>,
     preview: (String, EqCurve) -> Unit,
-    save: (String, EqCurve?) -> Unit,
+    save: (String, EqCurve?) -> Job,
     onEnabledChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {

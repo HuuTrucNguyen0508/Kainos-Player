@@ -35,6 +35,14 @@ data class StoredEq(
     fun measuredFor(subject: LoudnessSubject): Boolean = autoOrigin == EqOrigin.MEASURED && describes(subject)
 }
 
+/** Orders edits by stamp, then by their canonical curve so simultaneous edits converge. */
+fun TrackEq.hasLaterEditThan(other: TrackEq): Boolean {
+    val stamp = customEditedAtMs ?: return false
+    val otherStamp = other.customEditedAtMs ?: return true
+    if (stamp != otherStamp) return stamp > otherStamp
+    return custom?.encode().orEmpty() > other.custom?.encode().orEmpty()
+}
+
 fun eqLocationKey(location: String): String = loudnessLocationKey(location)
 
 interface EqStore {

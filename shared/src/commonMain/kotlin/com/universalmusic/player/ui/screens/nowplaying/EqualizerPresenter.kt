@@ -59,20 +59,22 @@ internal class EqualizerPresenter(
     private val location: String,
     observe: Flow<TrackEq?>,
     private val preview: (String, EqCurve) -> Unit,
-    private val save: (String, EqCurve?) -> Unit,
+    private val save: (String, EqCurve?) -> Job,
     private val scope: CoroutineScope,
     private val settleMs: Long = 400,
 ) {
-    private val dragging = MutableStateFlow<EqCurve?>(null)
+    private class Draft(val curve: EqCurve, val saving: Boolean = false)
+    private val draft = MutableStateFlow<Draft?>(null)
     private var pendingSave: Job? = null
 
-    val state: StateFlow<EqualizerUiState> = combine(observe, dragging, ::equalizerUiState)
+    val state: StateFlow<EqualizerUiState> = combine(observe, draft) { eq, edit -> equalizerUiState(eq, edit?.curve) }
         .stateIn(scope, SharingStarted.Eagerly, equalizerUiState(null, null))
 
     fun setBand(band: Int, gainDb: Double) {
-        val next = state.value.curve.withBand(band, gainDb)
-        if (next == state.value.curve && dragging.value != null) return
-        dragging.value = next
+        val current = draft.value?.curve ?: state.value.curve
+        val next = current.withBand(band, gainDb)
+        if (next == current) return
+        draft.value = Draft(next)
         preview(location, next)
         pendingSave?.cancel()
         pendingSave = scope.launch {
@@ -84,14 +86,19 @@ internal class EqualizerPresenter(
     /** A drag ended or the panel closed: save what is shown now. */
     fun settle() {
         pendingSave?.cancel()
-        val curve = dragging.value ?: return
-        save(location, curve)
-        dragging.value = null
+        val edit = draft.value?.takeUnless { it.saving } ?: return
+        val saving = Draft(edit.curve, saving = true)
+        draft.value = saving
+        val write = save(location, saving.curve)
+        scope.launch {
+            write.join()
+            draft.compareAndSet(saving, null)
+        }
     }
 
     fun resetToAuto() {
         pendingSave?.cancel()
-        dragging.value = null
+        draft.value = null
         save(location, null)
     }
 }

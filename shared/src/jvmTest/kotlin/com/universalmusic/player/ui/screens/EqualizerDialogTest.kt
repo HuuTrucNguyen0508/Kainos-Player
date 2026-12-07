@@ -17,6 +17,7 @@ import com.universalmusic.player.ui.theme.KainosTheme
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.folioPalette
 import com.universalmusic.player.ui.theme.skinTokens
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -33,7 +34,7 @@ class EqualizerDialogTest {
             KainosTheme(folioPalette(FolioTint.FOLIO, false), skinTokens(Skin.FOLIO)) {
                 Surface {
                     EqualizerDialog(track.value, track.value, true, { flowOf(TrackEq(custom = EqCurve.Flat)) },
-                        { location, _ -> edited += location }, { _, _ -> }, {}, {})
+                        { location, _ -> edited += location }, { _, _ -> CompletableDeferred(Unit) }, {}, {})
                 }
             }
         }
