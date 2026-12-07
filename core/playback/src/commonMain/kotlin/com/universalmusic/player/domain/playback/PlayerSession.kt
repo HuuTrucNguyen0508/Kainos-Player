@@ -290,8 +290,14 @@ class PlayerSession(
             _preferences.value = preferences
             engine.configureGapless(preferences.gapless && _nowPlaying.value.resolved?.source?.provider == ProviderId.LOCAL)
             engine.configureLevelling(preferences.volumeLevelling)
+            engine.configureEqualizer(preferences.perTrackEqualizer)
             prefetcher.schedule(turn.generation)
         }
+    }
+
+    /** The playing local file's EQ curve changed (an edit, a reset, a sync); the engine applies it now. */
+    fun refreshEqualizer() {
+        onSession { engine.refreshEqualizer() }
     }
 
     /**

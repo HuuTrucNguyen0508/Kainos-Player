@@ -42,6 +42,12 @@ interface PlaybackEngine {
     /** Turn ReplayGain levelling of local files on or off, including for the track playing now. */
     fun configureLevelling(enabled: Boolean) = Unit
 
+    /** Turn per-track EQ of local files on or off, including for the track playing now. */
+    fun configureEqualizer(enabled: Boolean) = Unit
+
+    /** Read the playing local file's curve again and apply it now, as after an edit in Now Playing. */
+    fun refreshEqualizer() = Unit
+
     /** Replace or cancel the single local successor. Generation identifies its owning track. */
     fun prepareNext(next: PreparedPlayback?) = Unit
 

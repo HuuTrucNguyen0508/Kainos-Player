@@ -1,10 +1,11 @@
 package com.universalmusic.player.platform
 
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.PlaybackEngine
 
-actual fun createPlaybackEngine(spotify: SpotifyPlaybackController, loudness: LoudnessLookup): PlaybackEngine =
-    DesktopPlaybackEngine(spotify, loudness = loudness)
+actual fun createPlaybackEngine(spotify: SpotifyPlaybackController, loudness: LoudnessLookup, equalizer: EqualizerLookup): PlaybackEngine =
+    DesktopPlaybackEngine(spotify, loudness = loudness, equalizer = equalizer)
 
 actual fun audioPlayerInstalled(): Boolean = SystemDesktopPlaybackRuntime.findOnPath("mpv") != null
 

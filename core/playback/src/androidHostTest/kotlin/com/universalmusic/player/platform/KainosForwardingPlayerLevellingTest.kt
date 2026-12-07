@@ -17,6 +17,8 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
 import com.universalmusic.player.domain.playback.GainSource
 import com.universalmusic.player.domain.playback.Levelling
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.MeasuredLoudness
 import com.universalmusic.player.domain.playback.TrackLoudness
@@ -24,6 +26,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -73,7 +76,7 @@ class KainosForwardingPlayerLevellingTest {
     }
 
     private fun measuredItem(lufs: Double, peak: Double) = MediaItem.fromUri("content://music/song.flac")
-        .withAnalysedGain(LoudnessLookup { TrackLoudness(MeasuredLoudness(lufs, peak)) }, "content://music/song.flac")
+        .withItemLevel(LoudnessLookup { TrackLoudness(MeasuredLoudness(lufs, peak)) }, EqualizerLookup.None, "content://music/song.flac")
 
     @Test fun anUntaggedItemIsLevelledByItsAnalysedLoudness() {
         // -30 LUFS asks for +19 dB; a -10 dBTP true peak allows +9 dB.
@@ -99,7 +102,7 @@ class KainosForwardingPlayerLevellingTest {
         }
         assertEquals(0.1f, render(), 1e-6f)
         processor.stage(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC)
-            .setCustomData(measuredItem(-21.0, -12.0).analysedGain()).build())
+            .setCustomData(measuredItem(-21.0, -12.0).itemLevel()).build())
         assertEquals("the previous item keeps its gain until its audio has drained", 0.1f, render(), 1e-6f)
         processor.flush()
         assertEquals(0.31623f, render(), 1e-4f)
@@ -131,5 +134,28 @@ class KainosForwardingPlayerLevellingTest {
         player.onAudioTracks(flac("-13.00 dB", "0.100000"))
         player.onAudioTracks(Tracks.EMPTY)
         assertEquals(null, player.levelling)
+    }
+
+    @Test fun aLocalItemCarriesItsCurveAndLocationAndAStreamCarriesNeither() {
+        val url = "content://music/song.flac"
+        val curve = EqCurve.rounded(listOf(1.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 3.5))
+        assertEquals(ItemLevel(null, curve, url), MediaItem.fromUri(url).withItemLevel(LoudnessLookup.None, EqualizerLookup { curve }, url).itemLevel())
+        assertEquals(ItemLevel(null, null, url), MediaItem.fromUri(url).withItemLevel(LoudnessLookup.None, EqualizerLookup.None, url).itemLevel())
+        val stream = "https://rr1.example/audio?sig=secret"
+        assertNull(MediaItem.fromUri(stream).withItemLevel(LoudnessLookup.None, EqualizerLookup { curve }, stream).itemLevel())
+    }
+
+    @Test fun anEditReachesTheItemTheSinkIsPlaying() {
+        val url = "content://music/song.flac"
+        val curve = EqCurve.rounded(listOf(1.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 3.5))
+        val item = MediaItem.fromUri(url).withItemLevel(LoudnessLookup.None, EqualizerLookup { curve }, url)
+        gain.stage(Format.Builder().setSampleMimeType(MimeTypes.AUDIO_FLAC).setCustomData(item.itemLevel()).build())
+        gain.configure(AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_FLOAT))
+        gain.flush()
+        val edited = curve.withBand(5, -3.0)
+        player.refreshEqualizer { location -> if (location == url) edited else null }
+        assertEquals(LiveEq(url, edited), gain.liveEq)
+        player.setEqualizer(false)
+        assertEquals(false, gain.equalizerEnabled)
     }
 }

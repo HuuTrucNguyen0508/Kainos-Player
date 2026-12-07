@@ -15,6 +15,7 @@ data class PlaybackPreferences(
     val preferredProvider: ProviderId? = null,
     val gapless: Boolean = true,
     val volumeLevelling: Boolean = true,
+    val perTrackEqualizer: Boolean = true,
 ) {
     companion object {
         val Default = PlaybackPreferences()

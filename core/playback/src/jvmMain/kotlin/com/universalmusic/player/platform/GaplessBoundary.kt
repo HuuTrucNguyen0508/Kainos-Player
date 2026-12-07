@@ -4,6 +4,8 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
 import com.universalmusic.player.domain.playback.PreparedPlayback
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.ReplayGain
 import com.universalmusic.player.domain.playback.VolumeLevelling
@@ -26,6 +28,7 @@ internal class GaplessPlaylist {
     val entries: MutableMap<Long, ProbedSuccessor> = mutableMapOf()
     var nextDuration: Long? = null
     var nextReplayGain: ReplayGain? = null
+    var nextEq: EqCurve? = null
     var crossing: PreparedPlayback? = null
     var crossingRunning: Boolean = false
     var outputDrained: Boolean = false
@@ -36,12 +39,13 @@ internal class GaplessPlaylist {
 
 /**
  * A successor appended to mpv's playlist, with what was probed from its file beforehand. Its
- * [replayGain] is already in mpv as the entry's own level filter.
+ * [replayGain] and [eq] are already in mpv as the entry's own level filter.
  */
 internal class ProbedSuccessor(
     val prepared: PreparedPlayback,
     val durationMs: Long?,
     val replayGain: ReplayGain?,
+    val eq: EqCurve?,
 )
 
 /**
@@ -57,6 +61,7 @@ internal class GaplessBoundary(
     private val runtime: DesktopPlaybackRuntime,
     private val scope: CoroutineScope,
     private val loudness: LoudnessLookup,
+    private val equalizer: EqualizerLookup,
     /** Drops mpv's lookahead by restarting the outgoing file at the published position. */
     private val restartOwningFileLocked: () -> Unit,
 ) {
@@ -91,7 +96,7 @@ internal class GaplessBoundary(
     }
 
     /**
-     * Levelling was turned on or off. The successor already in mpv's playlist carries the old
+     * Levelling or EQ was turned on or off. The successor already in mpv's playlist carries the old
      * setting in its own filter, so it is appended again; a successor already decoding took the
      * change with the playing file's filter.
      */
@@ -131,6 +136,7 @@ internal class GaplessBoundary(
                     val analysed = if (candidate != null && compatible) loudness.loudnessOf(candidate.handle.url) else null
                     // Use the same album aggregate as the outgoing file, starting at the first sample.
                     val replayGain = VolumeLevelling.choose(tags, analysed)
+                    val eq = if (candidate != null && compatible) equalizer.equalizerOf(candidate.handle.url) else null
                     synchronized(transport.lock) {
                         if (preparationRevision != revision || prepared !== candidate || slot.active !== active) return@launch
                         slot.enqueueLocked apply@{
@@ -158,7 +164,9 @@ internal class GaplessBoundary(
                                     if (preparationRevision != revision || prepared !== candidate || slot.active !== active) return@apply
                                     playlist.nextDuration = duration
                                 }
-                                val filter = levellingFilter(synchronized(transport.lock) { transport.levellingEnabled }, replayGain)
+                                val filter = synchronized(transport.lock) {
+                                    levellingFilter(transport.levellingEnabled, replayGain, eq.takeIf { transport.equalizerEnabled })
+                                }
                                 // Named: mpv 0.38 put an index before the options, and older mpv rejects it positionally.
                                 val id = runtime.loadEntry(
                                     """{"name":"loadfile","url":${Json.encodeToString(mpvMediaArgument(candidate.handle.url))},""" +
@@ -166,7 +174,7 @@ internal class GaplessBoundary(
                                     active.socket,
                                 )
                                 synchronized(transport.lock) {
-                                    if (id != null) playlist.entries[id] = ProbedSuccessor(candidate, duration, replayGain)
+                                    if (id != null) playlist.entries[id] = ProbedSuccessor(candidate, duration, replayGain, eq)
                                     else if (prepared === candidate) prepared = null
                                 }
                             }
@@ -247,6 +255,7 @@ internal class GaplessBoundary(
                     playlist.crossingEntryId = playlist.decodingEntryId
                     playlist.nextDuration = binding.durationMs
                     playlist.nextReplayGain = binding.replayGain
+                    playlist.nextEq = binding.eq
                 }
                 "playback-restart" -> {
                     val next = playlist.crossing ?: return
@@ -330,6 +339,7 @@ internal class GaplessBoundary(
                 transport.handle = next.handle
                 transport.quality = next.quality
                 transport.replayGain = playlist.nextReplayGain
+                transport.eq = playlist.nextEq
                 ticker.anchor(0)
                 slot.epoch++
                 transport.publish(EngineState(status = if (playlist.crossingFailed) EngineStatus.FAILED else if (playlist.endedAfterCrossing) EngineStatus.ENDED else

@@ -50,6 +50,8 @@ data class AppSettings(
      * unused `normalizeVolume`, which stored settings still carry as false and is ignored.
      */
     val volumeLevelling: Boolean = true,
+    /** Each local file plays through its own EQ curve: the one analysis made for it, or the user's edit. */
+    val perTrackEqualizer: Boolean = true,
     /**
      * Absolute paths (desktop) or tree URIs (Android SAF) for local music roots.
      * Interpreted with [localMusicFoldersConfigured].
@@ -122,6 +124,7 @@ data class AppSettings(
         sourceSelection = sourceSelection,
         gapless = gapless,
         volumeLevelling = volumeLevelling,
+        perTrackEqualizer = perTrackEqualizer,
     )
 }
 

@@ -14,6 +14,7 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
 import com.universalmusic.player.domain.playback.holdCause
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.PlaybackEngine
 import com.universalmusic.player.domain.playback.PreparedPlayback
@@ -49,12 +50,18 @@ class AndroidPlaybackEngine internal constructor(
     private val spotify: SpotifyPlaybackController,
     /** Analysed loudness brought from the PC by Home sync. */
     private val loudness: LoudnessLookup = LoudnessLookup.None,
+    /** EQ curves of local files, analysed on the PC or edited here. */
+    private val equalizer: EqualizerLookup = EqualizerLookup.None,
     /** Production binds a MediaController; host tests hand in the player directly. */
     private val connectPlayer: suspend (Context) -> Player,
 
 ) : PlaybackEngine {
-    constructor(context: Context, spotify: SpotifyPlaybackController, loudness: LoudnessLookup = LoudnessLookup.None) :
-        this(context, spotify, loudness, ::connectMediaController)
+    constructor(
+        context: Context,
+        spotify: SpotifyPlaybackController,
+        loudness: LoudnessLookup = LoudnessLookup.None,
+        equalizer: EqualizerLookup = EqualizerLookup.None,
+    ) : this(context, spotify, loudness, equalizer, ::connectMediaController)
 
     private val appContext = context.applicationContext
     /** Default scope for Spotify I/O and service connect. ExoPlayer work uses Main.immediate. */
@@ -282,7 +289,7 @@ class AndroidPlaybackEngine internal constructor(
         successor.sync(
             player,
             activePlayGeneration,
-            decorate = { item, url -> item.withAnalysedGain(loudness, url) },
+            decorate = { item, url -> item.withItemLevel(loudness, equalizer, url) },
             track = AndroidMediaControls::queuedTrack,
         )
     }
@@ -353,6 +360,7 @@ class AndroidPlaybackEngine internal constructor(
                     AndroidMediaControls.forwardingPlayer?.let { forwarding ->
                         forwarding.onLevellingChanged = ::publishMedia3Levelling
                         forwarding.setLevelling(levellingEnabled)
+                        forwarding.setEqualizer(equalizerEnabled)
                     }
                     AndroidMediaControls.forwardingPlayer?.expectTransitionMedia(handle.url)
                     activeBackend = ActiveBackend.MEDIA3
@@ -369,7 +377,7 @@ class AndroidPlaybackEngine internal constructor(
                             url = handle.url,
                             track = track,
                             durationMs = track?.durationMs,
-                        ).withAnalysedGain(loudness, handle.url),
+                        ).withItemLevel(loudness, equalizer, handle.url),
                     )
                     player.prepare()
                     player.play()
@@ -664,6 +672,17 @@ class AndroidPlaybackEngine internal constructor(
     override fun configureLevelling(enabled: Boolean) {
         levellingEnabled = enabled
         launchMediaCommand { AndroidMediaControls.forwardingPlayer?.setLevelling(enabled) }
+    }
+
+    @Volatile private var equalizerEnabled = true
+
+    override fun configureEqualizer(enabled: Boolean) {
+        equalizerEnabled = enabled
+        launchMediaCommand { AndroidMediaControls.forwardingPlayer?.setEqualizer(enabled) }
+    }
+
+    override fun refreshEqualizer() {
+        launchMediaCommand { AndroidMediaControls.forwardingPlayer?.refreshEqualizer(equalizer::equalizerOf) }
     }
 
     /** Main thread, from the forwarding player, which applies the gain to ExoPlayer itself. */

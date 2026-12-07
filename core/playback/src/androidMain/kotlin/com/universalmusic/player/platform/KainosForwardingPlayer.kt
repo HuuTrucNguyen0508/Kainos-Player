@@ -134,6 +134,20 @@ class KainosForwardingPlayer internal constructor(
         applyLevelling()
     }
 
+    fun setEqualizer(enabled: Boolean) {
+        levellingGain.equalizerEnabled = enabled
+    }
+
+    /**
+     * The item at the output may have a new curve (an edit in Now Playing): [curveOf] gives it by
+     * the location that item was staged with. Applied from the sink's next buffer, until the sink
+     * switches to another item.
+     */
+    fun refreshEqualizer(curveOf: (String) -> com.universalmusic.player.domain.playback.EqCurve?) {
+        val key = levellingGain.playing?.eqKey ?: return
+        levellingGain.liveEq = LiveEq(key, curveOf(key))
+    }
+
     /** Called with each item's tracks, which carry the tags; empty while the next item loads. */
     internal fun onAudioTracks(tracks: Tracks) {
         tracksKnown = !tracks.isEmpty

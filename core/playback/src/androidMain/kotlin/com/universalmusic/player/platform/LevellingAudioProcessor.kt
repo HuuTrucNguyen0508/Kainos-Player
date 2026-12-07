@@ -16,6 +16,9 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import com.universalmusic.player.domain.playback.Biquad
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.PeakingEq
 import com.universalmusic.player.domain.playback.ReplayGain
 import com.universalmusic.player.domain.playback.VolumeLevelling
 import java.nio.ByteBuffer
@@ -30,23 +33,40 @@ import kotlin.math.roundToInt
 internal fun androidLevellingGainDb(replayGain: ReplayGain): Double =
     VolumeLevelling.appliedGainDb(replayGain, ceilingDb = if (replayGain.peak == null) 0.0 else Double.POSITIVE_INFINITY)
 
+/** What the sink applies to the item at the output: its gain, its EQ curve and the location that names it. */
+internal data class StagedLevel(val gain: ReplayGain?, val eq: EqCurve?, val eqKey: String?)
+
+/** An edited curve for the item named [eqKey], applied from the next buffer instead of its staged one. */
+internal data class LiveEq(val eqKey: String, val curve: EqCurve?)
+
 /**
- * Applies each item's ReplayGain to its PCM inside Exo's audio sink: its tags, or else the analysed
- * gain [ItemGainAudioRenderer] attached to the decoded format. The sink is configured with
- * every item's format, tags included, before that item's first sample, and it flushes its
- * processors only once the previous item has fully drained into the output. Taking the tags at
- * [stage] and switching at that flush puts the change on the boundary sample, where a player
- * volume change set on Exo's item transition lands an output latency late. Runs on Exo's playback
- * thread; [enabled] is written from Main.
+ * Applies each item's ReplayGain and EQ curve to its PCM inside Exo's audio sink: its tags, or
+ * else the analysed gain [ItemGainAudioRenderer] attached to the decoded format, then a cascade
+ * of one-octave peaking filters with the curve's preamp. The sink is configured with every item's
+ * format, tags included, before that item's first sample, and it flushes its processors only once
+ * the previous item has fully drained into the output. Taking the level at [stage] and switching
+ * at that flush puts the change on the boundary sample, where a player volume change set on Exo's
+ * item transition lands an output latency late. Filter state resets at every flush. Runs on Exo's
+ * playback thread; [enabled], [equalizerEnabled] and [liveEq] are written from Main.
  */
 @OptIn(UnstableApi::class)
 internal class LevellingAudioProcessor : BaseAudioProcessor() {
     @Volatile var enabled = true
-    @Volatile private var staged: ReplayGain? = null
-    private var playing: ReplayGain? = null
+    @Volatile var equalizerEnabled = true
+    @Volatile var liveEq: LiveEq? = null
+    @Volatile private var staged: StagedLevel? = null
+    @Volatile var playing: StagedLevel? = null
+        private set
+
+    private var filterCurve: EqCurve? = null
+    private var filtersReady = false
+    private var filters: Array<Biquad> = emptyArray()
+    /** Transposed direct form II state: two values per filter per channel. */
+    private var state = DoubleArray(0)
 
     fun stage(format: Format) {
-        staged = replayGainOf(format.metadata) ?: (format.customData as? ReplayGain)
+        val level = format.customData as? ItemLevel
+        staged = StagedLevel(replayGainOf(format.metadata) ?: level?.analysedGain, level?.eq, level?.eqKey)
     }
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
@@ -57,28 +77,78 @@ internal class LevellingAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         playing = staged
+        liveEq?.let { live -> if (live.eqKey != playing?.eqKey) liveEq = null }
+        filtersReady = false
+        state.fill(0.0)
     }
 
     override fun onReset() {
         staged = null
         playing = null
+        liveEq = null
+        filtersReady = false
+        state.fill(0.0)
+    }
+
+    /** The curve heard now: an edit of the playing item wins over the one it was staged with. */
+    private fun currentCurve(): EqCurve? {
+        if (!equalizerEnabled) return null
+        val level = playing ?: return null
+        val live = liveEq
+        return if (live != null && live.eqKey == level.eqKey) live.curve else level.eq
+    }
+
+    private fun prepareFilters(curve: EqCurve?) {
+        if (filtersReady && curve == filterCurve) return
+        val channels = inputAudioFormat.channelCount
+        val next = curve?.let { PeakingEq.cascade(it, inputAudioFormat.sampleRate.toDouble()).filter { f -> f != Biquad.Identity } }.orEmpty()
+        // A changed curve keeps the running state so an edit does not click; a first build starts clean.
+        if (filters.size != next.size || state.size != next.size * channels * 2) state = DoubleArray(next.size * channels * 2)
+        filters = next.toTypedArray()
+        filterCurve = curve
+        filtersReady = true
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val size = inputBuffer.remaining()
         if (size == 0) return
         val output = replaceOutputBuffer(size)
-        val gain = playing?.takeIf { enabled }?.let { 10.0.pow(androidLevellingGainDb(it) / 20).toFloat() }
+        val curve = currentCurve()
+        prepareFilters(curve)
+        val levelDb = (playing?.gain?.takeIf { enabled }?.let(::androidLevellingGainDb) ?: 0.0) + (curve?.preampDb ?: 0.0)
+        val gain = 10.0.pow(levelDb / 20)
+        val float = inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         when {
-            gain == null || gain == 1f -> output.put(inputBuffer)
-            inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT -> while (inputBuffer.hasRemaining()) {
-                output.putFloat(inputBuffer.float * gain)
-            }
-            else -> while (inputBuffer.hasRemaining()) {
+            filters.isEmpty() && gain == 1.0 -> output.put(inputBuffer)
+            filters.isEmpty() && float -> while (inputBuffer.hasRemaining()) output.putFloat(inputBuffer.float * gain.toFloat())
+            filters.isEmpty() -> while (inputBuffer.hasRemaining()) {
                 output.putShort((inputBuffer.short * gain).roundToInt().coerceIn(-32768, 32767).toShort())
+            }
+            else -> {
+                val channels = inputAudioFormat.channelCount
+                var channel = 0
+                while (inputBuffer.hasRemaining()) {
+                    val x = if (float) inputBuffer.float.toDouble() else inputBuffer.short / 32768.0
+                    val y = filter(x * gain, channel)
+                    if (float) output.putFloat(y.toFloat()) else output.putShort((y * 32768).roundToInt().coerceIn(-32768, 32767).toShort())
+                    channel = if (channel + 1 == channels) 0 else channel + 1
+                }
             }
         }
         output.flip()
+    }
+
+    private fun filter(input: Double, channel: Int): Double {
+        var x = input
+        var index = channel * filters.size * 2
+        for (f in filters) {
+            val y = f.b0 * x + state[index]
+            state[index] = f.b1 * x - f.a1 * y + state[index + 1]
+            state[index + 1] = f.b2 * x - f.a2 * y
+            x = y
+            index += 2
+        }
+        return x
     }
 }
 

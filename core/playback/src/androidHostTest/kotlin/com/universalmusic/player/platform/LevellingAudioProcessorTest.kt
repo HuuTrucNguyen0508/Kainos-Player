@@ -8,7 +8,16 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import com.universalmusic.player.domain.playback.EqBands
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.PeakingEq
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.sin
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LevellingAudioProcessorTest {
@@ -65,8 +74,8 @@ class LevellingAudioProcessorTest {
         assertArrayEquals(shortArrayOf(5012), process(10_000))
     }
     @Test fun delayedOutputFormatsCarryTheirOwnGainAcrossLookaheadSkipAndSeek() {
-        val first = untagged.buildUpon().setCustomData(com.universalmusic.player.domain.playback.ReplayGain(-13.0, 0.1)).build()
-        val next = untagged.buildUpon().setCustomData(com.universalmusic.player.domain.playback.ReplayGain(-7.0, 0.1)).build()
+        val first = untagged.buildUpon().setCustomData(ItemLevel(com.universalmusic.player.domain.playback.ReplayGain(-13.0, 0.1), null, null)).build()
+        val next = untagged.buildUpon().setCustomData(ItemLevel(com.universalmusic.player.domain.playback.ReplayGain(-7.0, 0.1), null, null)).build()
         // The decoder can read the next item before the previous format reaches the sink.
         startStream(first)
         assertArrayEquals(shortArrayOf(5012), process(10_000))
@@ -83,4 +92,77 @@ class LevellingAudioProcessorTest {
         assertArrayEquals(shortArrayOf(10_000), process(10_000))
     }
 
+    private val pcmFloat = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_FLOAT)
+
+    private fun curve(vararg bands: Pair<Int, Double>) =
+        EqCurve.rounded(List(EqBands.COUNT) { band -> bands.firstOrNull { it.first == band }?.second ?: 0.0 })
+
+    private fun eqItem(key: String, curve: EqCurve?) = untagged.buildUpon().setCustomData(ItemLevel(null, curve, key)).build()
+
+    private fun startFloat(format: Format) {
+        processor.stage(format)
+        processor.configure(pcmFloat)
+        processor.flush()
+    }
+
+    /** Peak of the right channel over the last half of [seconds] of a stereo 1 kHz sine at 0.25, fed as one buffer per 10 ms. */
+    private fun peakOf1kHz(seconds: Double = 0.5, phase: IntArray = intArrayOf(0)): Double {
+        var peak = 0.0
+        val frames = (seconds * 44_100).toInt()
+        for (chunk in 0 until frames / 441) {
+            val input = ByteBuffer.allocateDirect(441 * 8).order(ByteOrder.nativeOrder())
+            repeat(441) {
+                val value = (0.25 * sin(2 * PI * 1_000 * phase[0]++ / 44_100)).toFloat()
+                input.putFloat(value); input.putFloat(value)
+            }
+            input.flip()
+            processor.queueInput(input)
+            val output = processor.output.order(ByteOrder.nativeOrder()).asFloatBuffer()
+            if (chunk >= frames / 441 / 2) while (output.hasRemaining()) { output.get(); peak = maxOf(peak, abs(output.get().toDouble())) }
+        }
+        return peak
+    }
+
+    @Test fun aCurveShapesItsBandAndThePreampKeepsTheBoostedBandAtItsLevel() {
+        startFloat(eqItem("/m/cut.flac", curve(5 to -6.0)))
+        assertEquals(0.25 * 0.501187, peakOf1kHz(), 0.0005)
+        startFloat(eqItem("/m/boost.flac", curve(5 to 4.0)))
+        assertEquals(0.25, peakOf1kHz(), 0.0005)
+        val elsewhere = curve(2 to 4.0)
+        startFloat(eqItem("/m/low.flac", elsewhere))
+        val expected = 0.25 * 10.0.pow((elsewhere.preampDb + PeakingEq.cascade(elsewhere, 44_100.0).sumOf { it.magnitudeDb(1_000.0, 44_100.0) }) / 20)
+        assertEquals(expected, peakOf1kHz(), 0.0005)
+    }
+
+    @Test fun anEditReachesOnlyTheItemPlayingAndEndsWithIt() {
+        startFloat(eqItem("/m/a.flac", curve(5 to -6.0)))
+        val phase = intArrayOf(0)
+        assertEquals(0.125, peakOf1kHz(phase = phase), 0.0005)
+        processor.liveEq = LiveEq("/m/other.flac", EqCurve.Flat)
+        assertEquals(0.125, peakOf1kHz(phase = phase), 0.0005)
+        processor.liveEq = LiveEq("/m/a.flac", curve(5 to -3.0))
+        assertEquals(0.25 * 0.707946, peakOf1kHz(phase = phase), 0.0005)
+        processor.flush() // a seek keeps the edit
+        assertEquals(0.25 * 0.707946, peakOf1kHz(phase = phase), 0.0005)
+        startFloat(eqItem("/m/b.flac", null))
+        assertNull(processor.liveEq)
+        assertEquals(0.25, peakOf1kHz(phase = phase), 0.0005)
+    }
+
+    @Test fun turningTheEqualizerOffPlaysTheFileFlat() {
+        startFloat(eqItem("/m/a.flac", curve(5 to -6.0)))
+        processor.equalizerEnabled = false
+        assertEquals(0.25, peakOf1kHz(), 0.0005)
+    }
+
+    @Test fun theOutgoingItemKeepsItsCurveUntilTheSinkSwitchesStreams() {
+        startFloat(eqItem("/m/a.flac", curve(5 to -6.0)))
+        val phase = intArrayOf(0)
+        assertEquals(0.125, peakOf1kHz(phase = phase), 0.0005)
+        processor.stage(eqItem("/m/b.flac", null))
+        processor.configure(pcmFloat)
+        assertEquals("outgoing tail keeps its curve", 0.125, peakOf1kHz(phase = phase), 0.0005)
+        processor.flush()
+        assertEquals(0.25, peakOf1kHz(phase = phase), 0.0005)
+    }
 }
