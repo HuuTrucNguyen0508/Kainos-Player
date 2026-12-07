@@ -67,6 +67,32 @@ class EqualizerRepositoryTest {
         assertEquals(warm.encode(), repository.export("desktop", subjects).entries.single().custom)
     }
 
+    @Test fun aLocalEditWinsOverAnImportedEditFromAFastClock() = runTest {
+        val store = MemoryStore()
+        val repository = EqualizerRepository(store)
+        val location = "/m/a.flac"
+        val subjects = listOf(LoudnessSubject(location, 1, 2, fileName = "a.flac"))
+        val remote = EqSyncEntry(fileName = "a.flac", custom = warm.encode(), customEditedAtMs = 100)
+        repository.import(EqSyncDocument("phone", listOf(remote)), subjects)
+
+        repository.edit(location, mine, editedAtMs = 10)
+
+        assertEquals(TrackEq(custom = mine, customEditedAtMs = 101), store.saved[location]?.eq)
+    }
+
+    @Test fun savesThatArriveOutOfOrderKeepTheLastLocalEdit() = runTest {
+        val store = MemoryStore()
+        val repository = EqualizerRepository(store)
+        val location = "/m/a.flac"
+        val earlier = repository.nextEditSequence()
+        val later = repository.nextEditSequence()
+
+        repository.edit(location, null, editedAtMs = 10, sequence = later)
+        repository.edit(location, mine, editedAtMs = 10, sequence = earlier)
+
+        assertEquals(TrackEq(customEditedAtMs = 10), store.saved[location]?.eq)
+    }
+
     @Test fun peersConvergeWhenEditsHaveTheSameTimestamp() = runTest {
         val first = EqualizerRepository(MemoryStore())
         val second = EqualizerRepository(MemoryStore())

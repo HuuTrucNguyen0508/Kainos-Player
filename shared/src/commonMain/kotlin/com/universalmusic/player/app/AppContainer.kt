@@ -1142,10 +1142,11 @@ class AppContainer(
 
     /** Saves the user's curve for [location] (null resets to auto) and applies it if that file is playing. */
     fun saveEqualizer(location: String, curve: EqCurve?): Job {
+        val sequence = equalizer.nextEditSequence()
         val editedAtMs = currentTimeMillis()
         return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             equalizerLoaded.await()
-            runCatching { equalizer.edit(location, curve, editedAtMs) }.logged("Equalizer", "curve could not be saved")
+            runCatching { equalizer.edit(location, curve, editedAtMs, sequence) }.logged("Equalizer", "curve could not be saved")
             player.refreshEqualizer()
         }
     }

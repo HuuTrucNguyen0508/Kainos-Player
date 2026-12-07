@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -25,6 +26,8 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
     private val _rows = MutableStateFlow<Map<String, StoredEq>>(emptyMap())
     val rows: StateFlow<Map<String, StoredEq>> = _rows.asStateFlow()
     private val writes = Mutex()
+    private val editSequence = MutableStateFlow(0L)
+    private val savedSequences = mutableMapOf<String, Long>()
     private class Preview(val curve: EqCurve)
     private val previews = MutableStateFlow<Map<String, Preview>>(emptyMap())
 
@@ -66,15 +69,22 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
         previews.update { it + (key to preview) }
     }
 
-    /** Saves the user's curve for [location]; null resets it to auto. Stamped so the newest edit wins over Home sync. */
-    suspend fun edit(location: String, custom: EqCurve?, editedAtMs: Long) {
+    /** Reserve before launching a save, so waiting coroutines cannot reorder local edits. */
+    fun nextEditSequence(): Long = editSequence.updateAndGet { it + 1 }
+
+    /** Saves the user's curve for [location]; null resets it to auto. */
+    suspend fun edit(location: String, custom: EqCurve?, editedAtMs: Long, sequence: Long = nextEditSequence()) {
         val key = eqLocationKey(location)
         val preview = previews.value[key]?.takeIf { custom == null || it.curve == custom }
         try {
             writes.withLock {
-                // Saves launched close together may run out of order; the later edit wins.
-                if ((_rows.value[key]?.eq?.customEditedAtMs ?: Long.MIN_VALUE) > editedAtMs) return
-                writeRows(listOf(withCustom(_rows.value[key], key, custom, editedAtMs)))
+                if (sequence <= (savedSequences[key] ?: 0L)) return
+                val row = _rows.value[key]
+                val storedStamp = row?.eq?.customEditedAtMs
+                val stamp = if (storedStamp == null) editedAtMs
+                    else maxOf(editedAtMs, storedStamp.coerceAtMost(Long.MAX_VALUE - 1) + 1)
+                writeRows(listOf(withCustom(row, key, custom, stamp)))
+                savedSequences[key] = sequence
             }
         } finally {
             // A save can finish after the next drag has already started.
