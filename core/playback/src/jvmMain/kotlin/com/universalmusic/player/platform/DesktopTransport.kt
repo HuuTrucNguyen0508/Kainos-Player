@@ -13,6 +13,7 @@ import com.universalmusic.player.domain.playback.VolumeLevelling
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
 import java.util.Locale
 import kotlin.math.pow
 
@@ -91,3 +92,6 @@ internal fun levellingFilter(enabled: Boolean, gain: ReplayGain?, eq: EqCurve?, 
 }
 
 private val EQ_CENTRE_LABELS = EqBands.centresHz.map { hz -> if (hz % 1.0 == 0.0) hz.toLong().toString() else hz.toString() }
+
+/** Replaces the level filter of the file mpv is decoding now. */
+internal fun levellingCommand(filter: String): String = """["af","add",${Json.encodeToString(filter)}]"""

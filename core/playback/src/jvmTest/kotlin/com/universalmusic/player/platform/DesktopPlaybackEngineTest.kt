@@ -1,7 +1,12 @@
 package com.universalmusic.player.platform
 
+import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.PlaybackHandle
+import com.universalmusic.player.domain.model.QualityTier
 import com.universalmusic.player.domain.playback.EngineStatus
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.EqualizerLookup
+import com.universalmusic.player.domain.playback.PreparedPlayback
 import com.universalmusic.player.domain.playback.SpotifyObservedPlayback
 import com.universalmusic.player.domain.model.ProviderId
 import kotlinx.coroutines.CompletableDeferred
@@ -84,6 +89,71 @@ class DesktopPlaybackEngineTest {
             engine.pause()
             withTimeout(500) { while (runtime.sentIpc.none { it.contains("set_property") && it.contains("pause") && it.contains("true") }) delay(5) }
         } finally { release.countDown(); engine.stop(); runtime.destroyAll() }
+    }
+
+    @Test fun changingTheQueuedCurveKeepsASuccessorReadyAndReusesItsProbes() = runBlocking {
+        val runtime = FakeDesktopPlaybackRuntime().apply {
+            supportsEvents = true
+            sendIpcResult.set(true)
+            properties = { _, name ->
+                when {
+                    name != "playlist" -> null
+                    sentIpc.any { it.contains("playlist-move") } -> """[{"id":1,"playing":true},{"id":3},{"id":2}]"""
+                    else -> """[{"id":1,"playing":true},{"id":2}]"""
+                }
+            }
+        }
+        val curves = ConcurrentHashMap<String, EqCurve>()
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime, equalizer = EqualizerLookup(curves::get))
+        try {
+            engine.configureEqualizer(true)
+            engine.configureGapless(true)
+            engine.play(PlaybackHandle.Url("/a.flac"), AudioQuality(QualityTier.LOSSLESS, sampleRateHz = 44_100), 1)
+            engine.prepareNext(PreparedPlayback("b", PlaybackHandle.Url("/b.flac"), null, 1))
+            withTimeout(2_000) { while (runtime.sentIpc.count { it.contains("append-play") } < 1) delay(5) }
+            val initial = runtime.sentIpc.size
+
+            curves["/b.flac"] = EqCurve.Flat.withBand(5, -6.0)
+            engine.refreshEqualizer()
+            withTimeout(2_000) { while (runtime.sentIpc.count { it.contains("append-play") } < 2) delay(5) }
+
+            val refresh = runtime.sentIpc.drop(initial)
+            assertTrue(refresh.none { it.contains("playlist-clear") }, "The waiting successor must stay queued while the new filter is installed")
+            assertEquals(1, runtime.durationProbes.count { it == "/b.flac" })
+            assertEquals(1, runtime.replayGainProbes.count { it == "/b.flac" })
+            withTimeout(2_000) { while (runtime.sentIpc.none { it.contains("playlist-remove") }) delay(5) }
+            assertTrue(runtime.sentIpc.last { it.contains("playlist-remove") }.endsWith("""["playlist-remove",2]"""))
+        } finally { engine.stop(); runtime.destroyAll() }
+    }
+
+    @Test fun aSuccessorSelectedDuringAnEqUpdateKeepsPlaying() = runBlocking {
+        val runtime = FakeDesktopPlaybackRuntime().apply {
+            supportsEvents = true
+            sendIpcResult.set(true)
+            properties = { _, name ->
+                when {
+                    name != "playlist" -> null
+                    sentIpc.any { it.contains("playlist-move") } -> """[{"id":1},{"id":3},{"id":2,"current":true,"playing":true}]"""
+                    else -> """[{"id":1,"playing":true},{"id":2}]"""
+                }
+            }
+        }
+        val curves = ConcurrentHashMap<String, EqCurve>()
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime, equalizer = EqualizerLookup(curves::get))
+        try {
+            engine.configureEqualizer(true)
+            engine.configureGapless(true)
+            engine.play(PlaybackHandle.Url("/a.flac"), AudioQuality(QualityTier.LOSSLESS, sampleRateHz = 44_100), 1)
+            engine.prepareNext(PreparedPlayback("b", PlaybackHandle.Url("/b.flac"), null, 1))
+            withTimeout(2_000) { while (runtime.sentIpc.none { it.contains("append-play") }) delay(5) }
+
+            curves["/b.flac"] = EqCurve.Flat.withBand(5, -6.0)
+            engine.refreshEqualizer()
+
+            withTimeout(2_000) { while (runtime.sentIpc.none { it.contains("g=-6.0") && it.contains("""["af","add",""") }) delay(5) }
+            val removal = runtime.sentIpc.single { it.contains("playlist-remove") }
+            assertTrue(removal.endsWith("""["playlist-remove",1]"""), "Only the unused replacement should be removed")
+        } finally { engine.stop(); runtime.destroyAll() }
     }
 
     @Test

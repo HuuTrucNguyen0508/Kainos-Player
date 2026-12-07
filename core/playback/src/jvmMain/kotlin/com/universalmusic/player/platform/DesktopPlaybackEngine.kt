@@ -102,7 +102,7 @@ class DesktopPlaybackEngine internal constructor(
         slot.enqueueLocked {
             if (!slot.isActive(active)) return@enqueueLocked
             val path = if (active.gapless) runtime.readProperty("path", active.socket) else null
-            val filter = synchronized(transport.lock) {
+            val (decoding, filter) = synchronized(transport.lock) {
                 if (slot.active !== active) return@enqueueLocked
                 val reported = (transport.handle as? PlaybackHandle.Url)?.url?.takeIf(::isLocalMediaUrl)
                     ?: return@enqueueLocked
@@ -112,13 +112,13 @@ class DesktopPlaybackEngine internal constructor(
                 val curve = equalizer.equalizerOf(url)
                 val previous = if (decoding == null) transport.eq else decoding.eq
                 if (decoding == null) transport.eq = curve else decoding.eq = curve
-                if (force || transport.equalizerEnabled) gapless.refreshSuccessorLocked(active, decoding, force)
                 val gain = if (decoding == null) transport.replayGain else decoding.replayGain
-                if (force || (curve != previous && transport.equalizerEnabled)) {
+                decoding to if (force || (curve != previous && transport.equalizerEnabled)) {
                     levellingFilter(transport.levellingEnabled, gain, curve.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
                 } else null
             }
             if (filter != null) slot.sendIfActive(active, levellingCommand(filter))
+            gapless.refreshSuccessor(active, decoding, force)
         }
     }
 
@@ -602,9 +602,6 @@ class DesktopPlaybackEngine internal constructor(
 
     private companion object {
         const val SPOTIFY_OBSERVE_INTERVAL_MS = 4_000L
-
-        /** Replaces the level filter of the file mpv is decoding now. */
-        fun levellingCommand(filter: String): String = """["af","add",${Json.encodeToString(filter)}]"""
     }
 
     private fun shutdown() {
