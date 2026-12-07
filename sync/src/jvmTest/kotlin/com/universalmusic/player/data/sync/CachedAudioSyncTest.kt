@@ -341,7 +341,8 @@ class CachedAudioSyncTest {
 
         assertTrue(pc.incoming().isEmpty(), "a refusal must leave no staged bytes")
         assertContains(reply.exceptionOrNull()?.message.orEmpty(), "HTTP 409")
-        assertContains(reply.exceptionOrNull()?.message.orEmpty(), "Removed from offline copies")
+        assertContains(reply.exceptionOrNull()?.message.orEmpty(),
+            "Removed from offline copies on Desk PC; tap Download there to allow copies")
     }
 
     @Test
@@ -363,7 +364,7 @@ class CachedAudioSyncTest {
         val failure = assertFails { phone.execute(removing, pending) }
 
         assertContains(failure.message.orEmpty(), "HTTP 409")
-        assertContains(failure.message.orEmpty(), "Removed from offline copies")
+        assertContains(failure.message.orEmpty(), "Removed from offline copies on Desk PC")
         assertNull(pc.cache.get(track.canonicalId))
         assertTrue(pc.audioFiles().isEmpty())
         assertTrue(pc.incoming().isEmpty())
@@ -485,7 +486,7 @@ class CachedAudioSyncTest {
                     pairing = PairingHost({ pcKey.fingerprint }, { "pc" }, onPaired = {}),
                     onHearts = { it },
                     onPlaylists = { it },
-                    cachedAudio = if (hubServesCachedAudio) CachedAudioHost({ "pc" }, pc.library, pc.copies) else null,
+                    cachedAudio = if (hubServesCachedAudio) CachedAudioHost({ "pc" }, pc.library, pc.copies, { "Desk PC" }) else null,
                     vault = null,
                     heartedVaultFileNames = { null },
                 ),

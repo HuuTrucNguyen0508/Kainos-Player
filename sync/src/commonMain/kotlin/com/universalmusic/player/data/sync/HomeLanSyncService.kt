@@ -916,7 +916,7 @@ class HomeLanSyncService(
                         onEq = eq?.let { port ->
                             { remote -> port.import(remote); port.export(deviceId) }
                         },
-                        cachedAudio = cachedAudio?.let { CachedAudioHost({ deviceId }, library, it) },
+                        cachedAudio = cachedAudio?.let { CachedAudioHost({ deviceId }, library, it, deviceName) },
                         vault = vaultStore.takeIf { it.isConfigured() },
                         heartedVaultFileNames = {
                             if (settings().homeLanSyncVaultHeartsOnly) heartedLocalAudioFileNames(library) else null

@@ -41,7 +41,7 @@ class DownloadQueueResilienceTest {
         val token = service.copyGeneration("yt:a")
         val file = File(cache.audioDirectoryPath(), "copy.webm").apply { writeBytes(ByteArray(8)) }
         val entry = HeartedAudioCacheEntry("yt:a", "a", file.toURI().toString(), sizeBytes = 8)
-        assertEquals(HeartedAudioCacheService.CopyAdoption.STALE, service.adoptCopiedFile(entry, token))
+        assertEquals(HeartedAudioCacheService.CopyAdoption.REMOVED, service.adoptCopiedFile(entry, token))
         assertNull(cache.get("yt:a"))
         assertTrue(cache.isUserExcluded("yt:a"))
     }
