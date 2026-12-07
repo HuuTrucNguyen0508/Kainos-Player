@@ -46,11 +46,10 @@ class FfmpegSpectrumAnalyzerTest {
         val dir = Files.createTempDirectory("kainos-eq-long-").toFile()
         try {
             val long = render(dir, "mix.flac", "sine=frequency=1000:sample_rate=44100:duration=600")
-            val started = System.nanoTime()
+            // The excerpt bound itself is checked by commandsRunAtTheLowestPriorityAndBoundLongFiles;
+            // a wall-clock limit here failed on a loaded CI runner (ffmpeg runs at nice 19).
             val levels = assertNotNull(analyzer!!.bandLevels(LoudnessSubject(long.absolutePath, null, null, durationMs = 600_000)))
-            val elapsedMs = (System.nanoTime() - started) / 1_000_000
             assertEquals(5, levels.indexOf(levels.max()))
-            assertTrue(elapsedMs < 5_000, "a 10-minute file took $elapsedMs ms")
         } finally {
             dir.deleteRecursively()
         }
