@@ -201,6 +201,33 @@ class PlayerSessionContinuationTest {
     }
 
     @Test
+    fun replacingRadioWithAFiniteMixedQueueStopsAtItsLastTrack() = runTest {
+        val (engine, session) = rig()
+        val radio = RadioContinuation(ProviderId.SPOTIFY)
+        session.play(listOf(t("one"), t("two"), t("three")), continuation = radio)
+        runCurrent()
+        assertEquals(ProviderId.SPOTIFY, session.radio.value)
+
+        val mix = listOf(
+            track("Local song", "A", provider = ProviderId.LOCAL),
+            track("Spotify song", "B", provider = ProviderId.SPOTIFY),
+            track("YouTube song", "C", provider = ProviderId.YOUTUBE_MUSIC),
+        )
+        session.play(mix, startIndex = 0)
+        runCurrent()
+        repeat(mix.size) {
+            engine.emitEnded()
+            runCurrent()
+        }
+
+        assertEquals(mix.map { it.title }, session.titles())
+        assertEquals(mix.last().canonicalId, session.nowPlaying.value.track?.canonicalId)
+        assertFalse(session.nowPlaying.value.isPlaying)
+        assertEquals(null, session.radio.value)
+        assertEquals(0, radio.requests)
+    }
+
+    @Test
     fun clearUpcomingKeepsTheCurrentTrackPlayingAndUndoRestoresTheTail() = runTest {
         val (engine, session) = rig()
         session.play(listOf(t("one"), t("two"), t("three")))

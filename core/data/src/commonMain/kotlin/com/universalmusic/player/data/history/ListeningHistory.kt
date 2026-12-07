@@ -22,6 +22,9 @@ class ListeningHistory(
         store?.let { _history.value = it.read(clock()) }
     }
 
+    /** Every listen still kept, for Smart mixes; empty where history has no store. */
+    suspend fun listens(): ListenLog = mutex.withLock { store?.listens() ?: ListenLog.EMPTY }
+
     fun record(event: PlayEvent) {
         val store = store ?: return
         scope.launch {

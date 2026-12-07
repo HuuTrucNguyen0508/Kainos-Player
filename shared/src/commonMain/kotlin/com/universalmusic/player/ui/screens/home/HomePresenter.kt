@@ -9,6 +9,7 @@ import com.universalmusic.player.data.playlist.PersistedKainosPlaylist
 import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.domain.echo.EchoStatus
 import com.universalmusic.player.domain.matching.DuplicateGroups
+import com.universalmusic.player.domain.mix.SmartMix
 import com.universalmusic.player.domain.model.Playlist
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.Track
@@ -42,13 +43,21 @@ internal data class HomeUiState(
     val firstSound: SourceReadiness?,
     val favorites: FavoritesSummary,
     val shelves: List<HomeShelf>,
+    val mixes: List<SmartMix>,
+    /** Ids of today's mixes already saved as playlists. */
+    val savedMixIds: Set<String>,
     val libraryLines: List<LibraryLine>,
     val localTrackCount: Int,
     val discoverBusy: Boolean,
     val discoverError: String?,
     val pinError: String?,
     val actionMessage: String?,
+    /** The last Smart mix saved as a playlist, shown under the mixes. */
+    val mixNote: String?,
 )
+
+/** [mixes] is null until the first build ends. */
+private data class MixSlice(val mixes: List<SmartMix>?, val saved: Map<String, Long>)
 
 private data class HomeActionUi(
     val discoverBusy: Boolean = false,
@@ -56,6 +65,7 @@ private data class HomeActionUi(
     val pinBusyId: String? = null,
     val pinError: String? = null,
     val actionMessage: String? = null,
+    val mixNote: String? = null,
 )
 
 internal class HomePresenter(
@@ -93,6 +103,10 @@ internal class HomePresenter(
     private val recentlyAdded: StateFlow<List<AddedTrack>> = MutableStateFlow(emptyList()),
     private val clock: () -> Long = ::currentTimeMillis,
     private val duplicates: StateFlow<DuplicateGroups> = MutableStateFlow(DuplicateGroups.NONE),
+    private val smartMixes: StateFlow<List<SmartMix>?> = MutableStateFlow(emptyList()),
+    private val createPlaylist: (String, List<Track>) -> Unit = { _, _ -> },
+    /** Mix id to the day of the mix that was saved; held outside the presenter so it outlasts Home. */
+    private val savedMixes: MutableStateFlow<Map<String, Long>> = MutableStateFlow(emptyMap()),
     /** Kept out of [state]: the gateway's replies must not rebuild the landing page. */
     val echo: StateFlow<EchoStatus?> = MutableStateFlow(null),
 ) {
@@ -128,8 +142,9 @@ internal class HomePresenter(
         combine(stableNow, settings, actions, ready, sources) { now, appSettings, action, loaded, readiness ->
             PlaybackSlice(now, appSettings, action, loaded, readiness)
         },
-    ) { library, providers, catalog, playback ->
-        derive(library, providers, catalog, playback)
+        combine(smartMixes, savedMixes, ::MixSlice),
+    ) { library, providers, catalog, playback, mixes ->
+        derive(library, providers, catalog, playback, mixes)
     }.stateIn(scope, SharingStarted.Eagerly, snapshot())
 
     fun retryLocalLibrary() = retryLocal()
@@ -142,6 +157,19 @@ internal class HomePresenter(
 
     fun clearActionMessage() {
         actions.update { it.copy(actionMessage = null) }
+    }
+
+    /** A mix plays as an ordinary queue: no radio follows it when it ends. */
+    fun playMix(mix: SmartMix, onPlayTracks: (List<Track>, Int) -> Unit) {
+        actions.update { it.copy(mixNote = null) }
+        onPlayTracks(mix.tracks, 0)
+    }
+
+    fun saveMix(mix: SmartMix) {
+        val title = mixTitle(mix.identity)
+        createPlaylist(title, mix.tracks)
+        savedMixes.update { it + (mix.id to mix.day) }
+        actions.update { it.copy(mixNote = "Saved \"$title\" to your playlists.") }
     }
 
     fun movePin(id: String, delta: Int) {
@@ -293,6 +321,7 @@ internal class HomePresenter(
             ready.value,
             sources.value,
         ),
+        MixSlice(smartMixes.value, savedMixes.value),
     )
 
     private fun derive(
@@ -300,7 +329,11 @@ internal class HomePresenter(
         providers: ProviderSlice,
         catalog: CatalogSlice,
         playback: PlaybackSlice,
+        mixSlice: MixSlice,
     ): HomeUiState {
+        val mixes = mixSlice.mixes.orEmpty()
+        // Liked Songs alone can make mixes, so until the first build such a listener may not be new.
+        val mixesPending = mixSlice.mixes == null && catalog.spotify.isNotEmpty()
         val now = playback.now
         val action = playback.action
         val folders = configuredMusicFolders(
@@ -346,7 +379,8 @@ internal class HomePresenter(
                 folderTrackCounts = counts,
             ),
             loadedDiscover = discover,
-            empty = homeIsEmpty(
+            // Liked Songs alone can make mixes, and a listener with mixes is not new here.
+            empty = mixes.isEmpty() && homeIsEmpty(
                 recent,
                 providers.localTracks,
                 discover,
@@ -354,7 +388,7 @@ internal class HomePresenter(
                 library.favorites,
                 now.track,
             ),
-            ready = playback.ready,
+            ready = playback.ready && !mixesPending,
             sources = playback.sources,
             firstSound = playback.sources.firstOrNull { it.source == MusicSource.Local }
                 ?.takeIf { playback.ready && providers.localTracks.isNotEmpty() && recent.isEmpty() && now.track == null },
@@ -367,12 +401,16 @@ internal class HomePresenter(
                 nowMs = clock(),
                 duplicates = catalog.duplicates,
             ),
+            mixes = mixes,
+            // A mix keeps its id from day to day while its songs change, so a save counts for its day.
+            savedMixIds = mixes.filter { mixSlice.saved[it.id] == it.day }.mapTo(HashSet()) { it.id },
             libraryLines = libraryLines(playback.sources, favorites, library.kainos.size),
             localTrackCount = providers.localTracks.size,
             discoverBusy = action.discoverBusy,
             discoverError = action.discoverError,
             pinError = action.pinError,
             actionMessage = action.actionMessage,
+            mixNote = action.mixNote,
         )
     }
 
@@ -452,6 +490,9 @@ internal class HomePresenter(
             playHistory = container.listeningHistory.history,
             recentlyAdded = container.local.recentlyAdded,
             duplicates = container.duplicateGroups,
+            smartMixes = container.smartMixes,
+            createPlaylist = { title, tracks -> container.kainosPlaylists.create(title, tracks) },
+            savedMixes = container.savedSmartMixes,
             echo = container.echoStatus?.status ?: MutableStateFlow(null),
         )
     }
