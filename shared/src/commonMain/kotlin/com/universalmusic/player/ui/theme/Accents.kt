@@ -81,6 +81,8 @@ object Accents {
     val shuffle = AccentSlot.Purple
     val repeat = AccentSlot.Orange
     val sleep = AccentSlot.Yellow
+    /** Per-track EQ belongs to local files, so it shares their color. */
+    val equalizer = AccentSlot.Teal
     val cdQuality = AccentSlot.Teal
     val hiRes = AccentSlot.Yellow
     val lossy = AccentSlot.Blue

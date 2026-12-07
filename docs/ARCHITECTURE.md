@@ -67,6 +67,10 @@ The confinement rules do not change with these units. Session units run on the s
 | `LoudnessRepository`, `track_loudness` | `core:data` | Stored measurements by playback location, their freshness check, and import and export for Home sync |
 | `LocalLoudnessPass`, `FfmpegLoudnessAnalyzer` | `provider:local` | The serialized, cancellable ffmpeg `ebur128` pass over new and changed local and cached files (desktop only) |
 | `LoudnessSync` | `core:model`, `sync` | The `/kainos-sync/v3/loudness` exchange, matched by content key and then unique basename |
+| `EqCurve`, `AutoEq`, `PeakingEq`, `EqualizerLookup` | `core:model` | The 10-band per-track curve, the rule that turns a measured octave spectrum into a tailored curve, and the biquad design both platforms play |
+| `EqualizerRepository`, `track_eq` | `core:data` | Analysed curves and the owner's edits by playback location, newest-edit-wins merging, and import and export for Home sync |
+| `LocalEqPass`, `FfmpegSpectrumAnalyzer` | `provider:local` | The serialized, cancellable octave-spectrum pass over new and changed local library files (desktop only), run after the loudness pass |
+| `EqualizerSync` | `core:model`, `sync` | The `/kainos-sync/v3/eq` exchange: the PC's analysed curves and every stamped edit, matched like loudness |
 | `DuplicateTracks` | `core:model` | Which listed songs are the same recording from different sources, for Hide duplicates |
 | `TrackSort`, `AlbumTrackOrder` | `core:model` | Library sort orders and album track order |
 | `LastGoodDiscoverWeekly` | `provider:spotify` | The last Discover Weekly kept per account, so a failed refresh keeps the shelf |
@@ -76,7 +80,7 @@ The confinement rules do not change with these units. Session units run on the s
 
 ## Database migrations
 
-The schema is at version 10. SQLDelight numbers it as one more than the highest migration file, and `core/data/src/commonMain/sqldelight/com/universalmusic/player/data/db/` holds `1.sqm` to `9.sqm`; `N.sqm` upgrades version N to N+1. Verification fixtures for installed versions are in `core/data/src/commonMain/sqldelight/databases/` (`1.db`, `2.db`, `3.db`, `5.db` to `9.db`).
+The schema is at version 11. SQLDelight numbers it as one more than the highest migration file, and `core/data/src/commonMain/sqldelight/com/universalmusic/player/data/db/` holds `1.sqm` to `10.sqm`; `N.sqm` upgrades version N to N+1. Verification fixtures for installed versions are in `core/data/src/commonMain/sqldelight/databases/` (`1.db`, `2.db`, `3.db`, `5.db` to `10.db`).
 
 | Migration | Adds |
 | --- | --- |
@@ -89,6 +93,7 @@ The schema is at version 10. SQLDelight numbers it as one more than the highest 
 | `7.sqm` | Home pin order revision and the pin tombstone table |
 | `8.sqm` | `session_state.radio_provider`, so a restored queue keeps its radio |
 | `9.sqm` | Local file tags on `local_track` (album artist, track and disc number, year, genre, `tags_version`), the `track_loudness` table, the saved Spotify library (`spotify_library_state`, `spotify_liked_track`, `spotify_playlist`, `spotify_playlist_track`) and `home_sync_skip` |
+| `10.sqm` | The `track_eq` table of per-track equalizer curves and edits |
 
 The Android version code is the schema version times 100,000 plus the commit count (`build-logic`, `KainosVersion.kt`), so Android refuses to install a build with an older schema over a newer database. Desktop reports a database written by a newer build with a message that names it.
 

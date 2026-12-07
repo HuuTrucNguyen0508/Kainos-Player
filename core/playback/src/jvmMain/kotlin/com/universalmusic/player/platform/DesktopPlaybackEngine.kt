@@ -12,8 +12,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.universalmusic.player.domain.playback.UnsupportedPlaybackException
 import com.universalmusic.player.domain.playback.VolumeLevelling
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
-import com.universalmusic.player.domain.playback.ReplayGain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -37,11 +37,14 @@ class DesktopPlaybackEngine internal constructor(
     spotifyObserveIntervalMs: Long = SPOTIFY_OBSERVE_INTERVAL_MS,
     /** Analysed loudness of files without ReplayGain tags. */
     private val loudness: LoudnessLookup = LoudnessLookup.None,
+    /** Each local file's EQ curve. */
+    private val equalizer: EqualizerLookup = EqualizerLookup.None,
 ) : PlaybackEngine {
     internal constructor(
         spotifyStarter: suspend (String) -> Unit,
         runtime: DesktopPlaybackRuntime = SystemDesktopPlaybackRuntime,
         loudness: LoudnessLookup = LoudnessLookup.None,
+        equalizer: EqualizerLookup = EqualizerLookup.None,
     ) : this(
         SpotifyPlaybackController(
             play = spotifyStarter,
@@ -51,6 +54,7 @@ class DesktopPlaybackEngine internal constructor(
         ),
         runtime,
         loudness = loudness,
+        equalizer = equalizer,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -58,7 +62,7 @@ class DesktopPlaybackEngine internal constructor(
     private val slot = MpvSlot(runtime, transport.lock, scope)
     private val ticker = PositionTicker(transport, slot, runtime, scope) { spotifyPath.receiverOwnsPlaybackLocked() }
     private val spotifyPath: SpotifyConnectPath = SpotifyConnectPath(spotify, transport, ticker, scope, spotifyObserveIntervalMs)
-    private val gapless = GaplessBoundary(transport, slot, ticker, runtime, scope, loudness) {
+    private val gapless = GaplessBoundary(transport, slot, ticker, runtime, scope, loudness, equalizer) {
         val handle = transport.handle as? PlaybackHandle.Url ?: return@GaplessBoundary
         ticker.hold(transport.current.positionMs)
         seekRestartLocked(handle, transport.current)?.let(::launchRestart)
@@ -73,16 +77,48 @@ class DesktopPlaybackEngine internal constructor(
         synchronized(transport.lock) {
             if (transport.levellingEnabled == enabled) return
             transport.levellingEnabled = enabled
-            val active = slot.active
-            val url = (transport.handle as? PlaybackHandle.Url)?.url
-            if (active != null && url != null && isLocalMediaUrl(url)) {
-                val gain = transport.replayGain
-                slot.enqueueLocked { slot.sendIfActive(active, levellingCommand(enabled, gain)) }
-            }
-            gapless.refreshSuccessorLocked()
+            refreshLevelFiltersLocked(force = true)
             if (transport.current.levelling != null) {
                 transport.publish(transport.current.copy(levelling = transport.levellingLocked()))
             }
+        }
+    }
+
+    override fun configureEqualizer(enabled: Boolean) {
+        synchronized(transport.lock) {
+            if (transport.equalizerEnabled == enabled) return
+            transport.equalizerEnabled = enabled
+            refreshLevelFiltersLocked(force = true)
+        }
+    }
+
+    override fun refreshEqualizer() = synchronized(transport.lock) {
+        refreshLevelFiltersLocked(force = false)
+    }
+
+    /** Resolve the decoder's file inside the IPC queue. The reported track may still be audible in the output buffer. */
+    private fun refreshLevelFiltersLocked(force: Boolean) {
+        val active = slot.active ?: return
+        slot.enqueueLocked {
+            if (!slot.isActive(active)) return@enqueueLocked
+            val path = if (active.gapless) runtime.readProperty("path", active.socket) else null
+            val (decoding, filter) = synchronized(transport.lock) {
+                if (slot.active !== active) return@enqueueLocked
+                val reported = (transport.handle as? PlaybackHandle.Url)?.url?.takeIf(::isLocalMediaUrl)
+                    ?: return@enqueueLocked
+                val decoding = gapless.decodingSuccessorLocked(active, path)
+                val url = decoding?.prepared?.handle?.url ?: reported
+                if (path != null && path != mpvMediaArgument(url)) return@enqueueLocked
+                val curve = equalizer.equalizerOf(url)
+                val previous = if (decoding == null) transport.eq else decoding.eq
+                if (decoding == null) transport.eq = curve else decoding.eq = curve
+                val gain = if (decoding == null) transport.replayGain else decoding.replayGain
+                decoding to if (force || (curve != previous && transport.equalizerEnabled)) {
+                    levellingFilter(transport.levellingEnabled, gain, curve.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
+                } else null
+            }
+            if (filter != null) slot.sendIfActive(active, levellingCommand(filter))
+            gapless.refreshSuccessor(active, decoding, force)
         }
     }
 
@@ -132,6 +168,7 @@ class DesktopPlaybackEngine internal constructor(
             transport.handle = handle
             transport.quality = quality
             transport.replayGain = null
+            transport.eq = null
             transport.userPaused = false
             spotifyPath.resetPauseStateLocked()
             slot.epoch++
@@ -374,22 +411,26 @@ class DesktopPlaybackEngine internal constructor(
         // A local file's own duration beats the scanned one and its tags carry ReplayGain. A stream
         // has neither to offer: ffprobe on it is a network fetch that held mpv back up to 5 s.
         val local = isLocalMediaUrl(url)
-        val (durationMs, replayGain) = coroutineScope {
+        val (durationMs, replayGain, sampleRateHz) = coroutineScope {
+            val sampleRate = if (local) async(Dispatchers.IO) { runInterruptible { runtime.probeSampleRateHz(url) } } else null
             val replayGain = if (local) async(Dispatchers.IO) { runInterruptible { runtime.probeReplayGain(url) } } else null
             val durationMs = if (!local && suppliedDuration != null) suppliedDuration
                 else runInterruptible(Dispatchers.IO) { runtime.probeDurationMs(url) } ?: suppliedDuration
-            durationMs to replayGain?.await()
+            Triple(durationMs, replayGain?.await(), sampleRate?.await())
         }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         // Only local files get the filter, so levelling never claims gain on a stream.
         val levelled = local
         val analysed = if (levelled) loudness.loudnessOf(url) else null
-        val levelledAtLaunch = synchronized(transport.lock) { transport.levellingEnabled }
+        var filterAtLaunch = ""
         val active = synchronized(transport.lock) {
             if (token != transport.requestToken) return
             if (!restart || transport.replayGain == null) {
                 transport.replayGain = VolumeLevelling.choose(replayGain, analysed)
             }
+            transport.eq = if (levelled) equalizer.equalizerOf(url) else null
+            transport.sampleRateHz = sampleRateHz ?: transport.quality?.sampleRateHz?.takeIf { it > 0 }
+            filterAtLaunch = transport.levelFilterLocked()
             val seamless = gapless.canJoin(url)
             val warm = if (seamless && runtime === SystemDesktopPlaybackRuntime) DesktopPlaybackWarmup.take() else null
             val socket = warm?.second ?: runtime.createIpcPath()
@@ -404,7 +445,7 @@ class DesktopPlaybackEngine internal constructor(
                 add("--keep-open=no")
                 add("--volume=$volumePercent")
                 // A gapless process may be the prewarmed one, so it gets the filter over IPC before loadfile.
-                if (levelled && !seamless) add("--af-append=${levellingFilter(levelledAtLaunch, transport.replayGain)}")
+                if (levelled && !seamless) add("--af-append=$filterAtLaunch")
                 add("--input-ipc-server=$socket")
                 if (targetStatus == EngineStatus.PAUSED) add("--pause")
                 if (startSeconds > 0 && !seamless) add("--start=$startSeconds")
@@ -433,8 +474,7 @@ class DesktopPlaybackEngine internal constructor(
                     slot.sendIfActive(active, """["set_property","volume",$volumePercent]""")
                     // In the IPC FIFO, so a toggle made meanwhile lands after this, not before.
                     if (levelled) slot.awaitIpc {
-                        val (enabled, gain) = synchronized(transport.lock) { transport.levellingEnabled to transport.replayGain }
-                        slot.sendIfActive(active, levellingCommand(enabled, gain))
+                        slot.sendIfActive(active, levellingCommand(synchronized(transport.lock) { transport.levelFilterLocked() }))
                     }
                     if (targetStatus == EngineStatus.PAUSED) {
                         check(slot.sendIfActive(active, """["set_property","pause",true]"""))
@@ -490,9 +530,9 @@ class DesktopPlaybackEngine internal constructor(
                 }
             }
             if (levelled && !active.gapless) slot.awaitIpc {
-                // A toggle that raced the launch could not reach mpv before its socket existed.
-                val (enabled, gain) = synchronized(transport.lock) { transport.levellingEnabled to transport.replayGain }
-                if (enabled != levelledAtLaunch) slot.sendIfActive(active, levellingCommand(enabled, gain))
+                // A toggle or edit that raced the launch could not reach mpv before its socket existed.
+                val filter = synchronized(transport.lock) { transport.levelFilterLocked() }
+                if (filter != filterAtLaunch) slot.sendIfActive(active, levellingCommand(filter))
             }
             if (!needsIpc) return@withContext true
             slot.awaitIpc {
@@ -562,10 +602,6 @@ class DesktopPlaybackEngine internal constructor(
 
     private companion object {
         const val SPOTIFY_OBSERVE_INTERVAL_MS = 4_000L
-
-        /** Replaces the level filter of the file mpv is decoding now. */
-        fun levellingCommand(enabled: Boolean, gain: ReplayGain?): String =
-            """["af","add",${Json.encodeToString(levellingFilter(enabled, gain))}]"""
     }
 
     private fun shutdown() {

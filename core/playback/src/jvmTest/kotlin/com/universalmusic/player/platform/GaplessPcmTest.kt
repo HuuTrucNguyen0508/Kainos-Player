@@ -6,6 +6,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.test.*
 import org.junit.Assume.assumeTrue
 
@@ -48,7 +49,12 @@ class GaplessPcmTest {
                     engine.pause()
                     engine.seekTo(500)
                     withTimeout(5_000) {
-                        while (runtime.readProperty("time-pos", runtimeSocket)?.toDoubleOrNull() != 0.5) delay(10)
+                        // mpv can report the previous sample, rounded to six decimal places.
+                        while (true) {
+                            val position = runtime.readProperty("time-pos", runtimeSocket)?.toDoubleOrNull()
+                            if (position != null && abs(position - 0.5) < 1.5 / 44_100) break
+                            delay(10)
+                        }
                         while (runtime.readProperty("playlist-count", runtimeSocket) != "2") delay(10)
                     }
                     engine.resume()

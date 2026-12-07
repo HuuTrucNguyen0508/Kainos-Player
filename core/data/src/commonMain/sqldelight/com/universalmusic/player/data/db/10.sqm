@@ -1,0 +1,10 @@
+-- Per-track equalizer: analysed and edited curves of local files.
+CREATE TABLE track_eq (
+    location TEXT NOT NULL PRIMARY KEY,
+    content_length INTEGER,
+    file_modified_ms INTEGER,
+    auto_curve TEXT,
+    auto_origin TEXT,
+    custom_curve TEXT,
+    custom_edited_at_ms INTEGER
+);

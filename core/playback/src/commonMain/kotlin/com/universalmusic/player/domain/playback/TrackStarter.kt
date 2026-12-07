@@ -134,6 +134,7 @@ internal class TrackStarter(
                 }
                 engine.configureGapless(currentPreferences.value.gapless && playable.source.provider == ProviderId.LOCAL)
                 engine.configureLevelling(currentPreferences.value.volumeLevelling)
+                engine.configureEqualizer(currentPreferences.value.perTrackEqualizer)
                 engine.play(handle, playable.source.quality, playGeneration = generation)
             }
             if (generation == turn.generation) {

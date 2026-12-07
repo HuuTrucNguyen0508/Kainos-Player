@@ -60,7 +60,7 @@ internal class FfmpegLoudnessAnalyzer(private val ffmpeg: String, private val ni
     }
 }
 
-private fun onPath(tool: String): String? =
+internal fun onPath(tool: String): String? =
     System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
         .map { File(it, tool) }
         .firstOrNull { it.isFile && it.canExecute() }

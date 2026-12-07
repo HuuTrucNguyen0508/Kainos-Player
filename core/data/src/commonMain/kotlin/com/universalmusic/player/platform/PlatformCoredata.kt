@@ -37,6 +37,9 @@ expect fun createLocalLibraryScanCache(): LocalLibraryScanCache?
 /** Loudness measurements in the app database. */
 expect fun createLoudnessStore(): com.universalmusic.player.data.loudness.LoudnessStore?
 
+/** Per-track equalizer curves in the app database. */
+expect fun createEqStore(): com.universalmusic.player.data.equalizer.EqStore?
+
 /** The Spotify account's saved Liked Songs and playlists in the app database. */
 expect fun createSpotifyLibraryStore(): com.universalmusic.player.data.spotify.SpotifyLibraryStore
 

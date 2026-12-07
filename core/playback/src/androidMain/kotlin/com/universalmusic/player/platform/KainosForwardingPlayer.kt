@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.Levelling
 import com.universalmusic.player.domain.playback.ReplayGain
 import androidx.media3.exoplayer.ExoPlayer
@@ -132,6 +133,14 @@ class KainosForwardingPlayer internal constructor(
     fun setLevelling(enabled: Boolean) {
         levellingEnabled = enabled
         applyLevelling()
+    }
+
+    fun setEqualizer(enabled: Boolean) {
+        levellingGain.equalizerEnabled = enabled
+    }
+
+    fun setEqualizerLookup(equalizer: EqualizerLookup) {
+        levellingGain.equalizer = equalizer
     }
 
     /** Called with each item's tracks, which carry the tags; empty while the next item loads. */

@@ -2,13 +2,18 @@ package com.universalmusic.player.data.sync
 
 import com.universalmusic.player.data.library.HomePinKind
 import com.universalmusic.player.data.library.HomePinsSyncDocument
+import com.universalmusic.player.data.equalizer.EqOrigin
+import com.universalmusic.player.data.equalizer.EqualizerRepository
+import com.universalmusic.player.data.equalizer.StoredEq
 import com.universalmusic.player.data.loudness.LoudnessOrigin
 import com.universalmusic.player.data.loudness.LoudnessRepository
 import com.universalmusic.player.data.loudness.LoudnessSubject
 import com.universalmusic.player.data.loudness.StoredLoudness
 import com.universalmusic.player.data.loudness.albumLoudness
 import com.universalmusic.player.data.loudness.withAlbumAggregates
+import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.MeasuredLoudness
+import com.universalmusic.player.domain.playback.TrackEq
 import com.universalmusic.player.domain.playback.TrackLoudness
 import com.universalmusic.player.data.library.LibraryRepository
 import com.universalmusic.player.data.playlist.KainosPlaylistRepository
@@ -245,6 +250,83 @@ class HomeLanProtocolCompatibilityTest {
             // The phone measured nothing, so the PC keeps its own values and stores none of the phone's.
             assertEquals(LoudnessOrigin.MEASURED, pcLoudness.stored(pcFiles[0].location)?.origin)
             assertNull(pcLoudness.stored(pcFiles[3].location))
+        } finally {
+            hub?.stop()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun thePcsCurvesReachThePhoneAndTheNewestEditWinsBothWays() = runBlocking<Unit> {
+        val directory = Files.createTempDirectory("kainos-eq-sync-").toFile()
+        var hub: DesktopHomeLanSyncHub? = null
+        try {
+            val (pc, phone, port) = devices(directory)
+            val keyed = "lc1:" + "c".repeat(64)
+            val warm = EqCurve.rounded(listOf(2.0, 1.5, 0.5, 0.0, 0.0, -0.5, -1.0, -1.5, -2.0, -3.0))
+            val bright = EqCurve.rounded(listOf(-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.5))
+            val phoneEdit = EqCurve.rounded(listOf(0.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0))
+            val pcEdit = EqCurve.rounded(listOf(0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+            val pcFiles = listOf(
+                LoudnessSubject("/music/Keyed.flac", 10, 1, contentKey = keyed, fileName = "Keyed.flac"),
+                LoudnessSubject("/music/Named.mp3", 20, 2, fileName = "Named.mp3"),
+                LoudnessSubject("/music/Both.flac", 30, 3, fileName = "Both.flac"),
+            )
+            val pcEq = EqualizerRepository(null)
+            pcEq.record(listOf(
+                StoredEq(pcFiles[0].location, 10, 1, EqOrigin.MEASURED, TrackEq(warm)),
+                StoredEq(pcFiles[1].location, 20, 2, EqOrigin.MEASURED, TrackEq(bright)),
+                StoredEq(pcFiles[2].location, 30, 3, EqOrigin.MEASURED, TrackEq(warm, pcEdit, 100)),
+            ))
+            hub = hub(pc, phone, port, { it }, { it }, vault = null, bindHost = "127.0.0.1", onEq = { remote ->
+                pcEq.import(remote, pcFiles)
+                pcEq.export("pc", pcFiles)
+            })
+            hub.start()
+            val phoneFiles = listOf(
+                LoudnessSubject("content://tree/primary%3AMusic%2Frenamed.flac", 10, 9, contentKey = keyed, fileName = "renamed.flac"),
+                LoudnessSubject("content://tree/primary%3AMusic%2FNamed.mp3", 20, 9, fileName = "Named.mp3"),
+                LoudnessSubject("content://tree/primary%3AMusic%2FBoth.flac", 30, 9, fileName = "Both.flac"),
+            )
+            val phoneEq = EqualizerRepository(null)
+            // Edited on the phone after the PC's edit of the same file, and a fresh edit of another.
+            phoneEq.edit(phoneFiles[2].location, phoneEdit, editedAtMs = 200)
+            phoneEq.edit(phoneFiles[1].location, phoneEdit, editedAtMs = 150)
+            val reply = HttpHomeLanSyncClient(hubPeer(pc, port), LibraryRepository(), KainosPlaylistRepository(), client(pc, phone))
+                .use { it.syncEq(phoneEq.export("phone", phoneFiles)).getOrThrow() }
+            phoneEq.import(assertNotNull(reply), phoneFiles)
+            assertEquals(warm, phoneEq.equalizerOf(phoneFiles[0].location), "matched by content key")
+            assertEquals(TrackEq(bright, phoneEdit, 150), phoneEq.stored(phoneFiles[1].location)?.eq, "auto from the PC, edit kept")
+            assertEquals(EqOrigin.SYNCED, phoneEq.stored(phoneFiles[1].location)?.autoOrigin)
+            assertEquals(TrackEq(warm, phoneEdit, 200), phoneEq.stored(phoneFiles[2].location)?.eq, "the phone's newer edit")
+            // The PC took both phone edits and kept its own analyses.
+            assertEquals(TrackEq(bright, phoneEdit, 150), pcEq.stored(pcFiles[1].location)?.eq)
+            assertEquals(TrackEq(warm, phoneEdit, 200), pcEq.stored(pcFiles[2].location)?.eq)
+            assertEquals(EqOrigin.MEASURED, pcEq.stored(pcFiles[2].location)?.autoOrigin)
+            // A reset on the PC later reaches the phone as a reset, not as a missing value.
+            pcEq.edit(pcFiles[2].location, null, editedAtMs = 300)
+            val again = HttpHomeLanSyncClient(hubPeer(pc, port), LibraryRepository(), KainosPlaylistRepository(), client(pc, phone))
+                .use { it.syncEq(phoneEq.export("phone", phoneFiles)).getOrThrow() }
+            phoneEq.import(assertNotNull(again), phoneFiles)
+            assertEquals(TrackEq(warm, null, 300), phoneEq.stored(phoneFiles[2].location)?.eq)
+        } finally {
+            hub?.stop()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aHubFromBeforeEqSyncAnswers404AndTheClientSkipsIt() = runBlocking<Unit> {
+        val directory = Files.createTempDirectory("kainos-old-hub-eq-").toFile()
+        var hub: DesktopHomeLanSyncHub? = null
+        try {
+            val (pc, phone, port) = devices(directory)
+            hub = hub(pc, phone, port, { it }, { it }, vault = null, bindHost = "127.0.0.1", onLoudness = { it })
+            hub.start()
+            HttpHomeLanSyncClient(hubPeer(pc, port), LibraryRepository(), KainosPlaylistRepository(), client(pc, phone)).use { client ->
+                assertNull(client.syncEq(EqSyncDocument("phone")).getOrThrow())
+                assertNotNull(client.syncLoudness(LoudnessSyncDocument("phone")).getOrThrow(), "the hub still answers its other routes")
+            }
         } finally {
             hub?.stop()
             directory.deleteRecursively()
@@ -489,6 +571,7 @@ class HomeLanProtocolCompatibilityTest {
         bindHost: String,
         onHomePins: (suspend (HomePinsSyncDocument) -> HomePinsSyncDocument)? = null,
         onLoudness: (suspend (LoudnessSyncDocument) -> LoudnessSyncDocument)? = null,
+        onEq: (suspend (EqSyncDocument) -> EqSyncDocument)? = null,
     ) = DesktopHomeLanSyncHub(
         HomeLanHubConfig(
             deviceId = "pc",
@@ -499,6 +582,7 @@ class HomeLanProtocolCompatibilityTest {
             onPlaylists = onPlaylists,
             onHomePins = onHomePins,
             onLoudness = onLoudness,
+            onEq = onEq,
             vault = vault,
             heartedVaultFileNames = { null },
         ),

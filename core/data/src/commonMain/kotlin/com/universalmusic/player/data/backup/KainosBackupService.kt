@@ -1,11 +1,14 @@
 package com.universalmusic.player.data.backup
 
+import com.universalmusic.player.data.equalizer.EqualizerRepository
 import com.universalmusic.player.data.library.HomePinKind
 import com.universalmusic.player.data.library.LibraryRepository
 import com.universalmusic.player.data.library.portableForHomeSync
+import com.universalmusic.player.data.loudness.LoudnessSubject
 import com.universalmusic.player.data.playlist.KainosPlaylistRepository
 import com.universalmusic.player.data.playlist.isKainosPlaylistId
 import com.universalmusic.player.data.settings.AppSettings
+import com.universalmusic.player.data.sync.EqSyncDocument
 import com.universalmusic.player.platform.currentTimeMillis
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -38,6 +41,8 @@ class KainosBackupService(
     private val playlists: KainosPlaylistRepository,
     private val settings: () -> AppSettings,
     private val updateSettings: suspend ((AppSettings) -> AppSettings) -> Unit,
+    private val equalizer: EqualizerRepository,
+    private val equalizerSubjects: suspend () -> List<LoudnessSubject>,
     private val clock: () -> Long = ::currentTimeMillis,
 ) {
     suspend fun export(): KainosBackupFile {
@@ -54,6 +59,7 @@ class KainosBackupService(
             homePins = snapshot.homePins.portableForHomeSync()
                 .filter { it.kind != HomePinKind.KAINOS_PLAYLIST || it.targetId in liveIds },
             preferences = settings().backupPreferences(),
+            equalizerEdits = equalizer.export("", equalizerSubjects(), includeAuto = false).entries,
         )
     }
 
@@ -73,6 +79,9 @@ class KainosBackupService(
         val heartCounts = library.restoreBackupHearts(file.hearts, file.spotifyAccountId, apply)
         val preferencesChanged = settings().backupPreferenceChanges(file.preferences)
         if (apply && preferencesChanged > 0) updateSettings { it.withBackupPreferences(file.preferences) }
+        val edits = file.equalizerEdits.filter { it.customEditedAtMs != null }.map { it.copy(auto = null) }
+        val equalizerEditsMerged = if (edits.isEmpty()) 0
+            else equalizer.import(EqSyncDocument(entries = edits), equalizerSubjects(), apply)
         return BackupRestoreCounts(
             heartsAdded = heartCounts.heartsAdded,
             heartsAlready = heartCounts.heartsAlready,
@@ -84,6 +93,7 @@ class KainosBackupService(
             pinsAlready = pinCounts.pinsAlready,
             preferencesChanged = preferencesChanged,
             spotifySkipped = heartCounts.spotifySkipped + pinCounts.spotifySkipped,
+            equalizerEditsMerged = equalizerEditsMerged,
         )
     }
 }

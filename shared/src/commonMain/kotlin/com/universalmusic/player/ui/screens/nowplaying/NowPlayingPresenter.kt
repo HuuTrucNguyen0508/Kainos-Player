@@ -34,6 +34,8 @@ internal data class NowPlayingUiState(
     val shuffle: ShuffleDisplay,
     val sleepRemainingLabel: String?,
     val trackIdentity: String?,
+    /** The playing library file, which has a per-track equalizer; null otherwise. */
+    val equalizerLocation: String? = null,
 )
 
 internal class NowPlayingPresenter(
@@ -157,6 +159,7 @@ internal class NowPlayingPresenter(
             shuffle = shuffleDisplay(playbackQueue.shuffle),
             sleepRemainingLabel = sleepTimerRemainingLabel(timer),
             trackIdentity = now.queueItemId ?: track?.canonicalId,
+            equalizerLocation = equalizerLocation(now),
         )
     }
 

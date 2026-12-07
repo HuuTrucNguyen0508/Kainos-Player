@@ -81,16 +81,27 @@ class HttpHomeLanSyncClient(
     }
 
     override suspend fun syncLoudness(local: LoudnessSyncDocument): Result<LoudnessSyncDocument?> = runCatching {
-        val response = http.post("${baseUrl()}$HOME_LAN_SYNC_PATH_V3_LOUDNESS") {
+        postToOptionalRoute(HOME_LAN_SYNC_PATH_V3_LOUDNESS, json.encodeToString(local), "Loudness sync")
+            ?.let { json.decodeFromString<LoudnessSyncDocument>(it) }
+    }
+
+    override suspend fun syncEq(local: EqSyncDocument): Result<EqSyncDocument?> = runCatching {
+        postToOptionalRoute(HOME_LAN_SYNC_PATH_V3_EQ, json.encodeToString(local), "EQ sync")
+            ?.let { json.decodeFromString<EqSyncDocument>(it) }
+    }
+
+    /** The response body of a route hubs added later; null when this hub answers 404 for it. */
+    private suspend fun postToOptionalRoute(path: String, body: String, label: String): String? {
+        val response = http.post("${baseUrl()}$path") {
             expectSuccess = false
             contentType(ContentType.Application.Json)
-            setBody(json.encodeToString(local))
+            setBody(body)
         }
         if (response.status == HttpStatusCode.NotFound) {
             response.bodyAsBytes()
-            return@runCatching null
+            return null
         }
-        json.decodeFromString<LoudnessSyncDocument>(response.requireSuccess("Loudness sync").bodyAsText())
+        return response.requireSuccess(label).bodyAsText()
     }
 
     override suspend fun fetchRemoteVaultIndex(local: VaultIndexDocument): Result<VaultIndexDocument> =

@@ -53,6 +53,15 @@ internal fun SettingsPlaybackSection(presenter: SettingsPreferencesPresenter) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        val equalizerProgress by presenter.equalizerProgress.collectAsState()
+        SettingToggle("Per-track equalizer", settings.perTrackEqualizer) {
+            presenter.change { current -> current.copy(perTrackEqualizer = it) }
+        }
+        Text(
+            equalizerNote(platformLabel(), equalizerProgress.first, equalizerProgress.second),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         SettingToggle(
             "Start the source's radio from Search",
             settings.searchRadioEnabled,
@@ -90,6 +99,14 @@ internal fun SettingsLibrarySection(presenter: SettingsPreferencesPresenter) {
 internal const val PLAYBACK_BEHAVIOUR_NOTE =
     "Local files play gaplessly, one into the next. Spotify and YouTube tracks have a short gap. " +
         "Spotify uses its Loud volume normalization."
+
+internal fun equalizerNote(platform: String, analysed: Int, total: Int): String {
+    val source = if (platform == "Android") "Home sync brings the curves your desktop measured." else
+        "Each local file's tone is measured in the background and given its own curve."
+    val progress = if (total > 0) " EQ analysed: $analysed of $total local tracks." else ""
+    return "$source Adjust a track's curve from the equalizer button in Now Playing; " +
+        "your files are never changed.$progress"
+}
 
 internal fun levellingNote(platform: String): String {
     val analysis = if (platform == "Android") "Home sync brings loudness measurements from your desktop." else

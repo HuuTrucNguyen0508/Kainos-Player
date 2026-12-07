@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.test.*
 import org.junit.Assume.assumeTrue
 
@@ -27,8 +28,10 @@ class DesktopLevellingPcmTest {
     }
 
     /** A 441 Hz tone at 1/8 full scale. */
-    private fun tone(name: String, vararg tags: Pair<String, String>): File = File(root, name).also { file ->
-        val command = mutableListOf("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=441:sample_rate=44100:duration=$SECONDS")
+    private fun tone(name: String, vararg tags: Pair<String, String>): File = tone(name, 441, *tags)
+
+    private fun tone(name: String, frequency: Int, vararg tags: Pair<String, String>): File = File(root, name).also { file ->
+        val command = mutableListOf("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=$frequency:sample_rate=44100:duration=$SECONDS")
         tags.forEach { (key, value) -> command += listOf("-metadata", "$key=$value") }
         command += listOf("-c:a", "flac", file.absolutePath)
         assertEquals(0, ProcessBuilder(command).inheritIO().start().waitFor())
@@ -85,6 +88,9 @@ class DesktopLevellingPcmTest {
         levelling: Boolean,
         asUri: Boolean = false,
         loudness: LoudnessLookup = LoudnessLookup.None,
+        equalizer: EqualizerLookup = EqualizerLookup.None,
+        eq: Boolean = true,
+        framesPerFile: Int = FRAMES,
         whilePlaying: suspend (PlayerSession, (String) -> String?) -> Unit = { _, _ -> },
     ): Run = runBlocking {
         val output = File(root, "out-${System.nanoTime()}.raw")
@@ -95,17 +101,17 @@ class DesktopLevellingPcmTest {
             override fun startProcess(command: List<String>): Process {
                 spawns++
                 // A reopened output would truncate the file and fail the sample count.
-                return FlushingOnStop(output, 4L * FRAMES * files.size, ProcessBuilder(command.filter { it != "--really-quiet" } +
+                return FlushingOnStop(output, 4L * framesPerFile * files.size, ProcessBuilder(command.filter { it != "--really-quiet" } +
                     listOf("--no-config", "--ao=pcm", "--ao-pcm-waveheader=no", "--ao-pcm-file=${output.absolutePath}",
                         "--audio-format=float", "--audio-channels=mono", "--af-pre=@pace:lavfi=[arealtime]"))
                     .redirectOutput(File(root, "mpv-$spawns.log")).redirectErrorStream(true).start())
             }
         }
         val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
-        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime, loudness = loudness)
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime, loudness = loudness, equalizer = equalizer)
         val scope = CoroutineScope(SupervisorJob() + dispatcher)
         val session = PlayerSession(engine, DefaultSourceResolver(), scope, confineTo = dispatcher,
-            initialPreferences = PlaybackPreferences(volumeLevelling = levelling))
+            initialPreferences = PlaybackPreferences(volumeLevelling = levelling, perTrackEqualizer = eq))
         val seen = mutableListOf<Levelling?>()
         val watcher = scope.launch { session.nowPlaying.collect { if (seen.lastOrNull() != it.levelling) seen += it.levelling } }
         try {
@@ -228,6 +234,103 @@ class DesktopLevellingPcmTest {
         assertEquals(1, run.spawns)
         assertLevels(run.pcm, UNITY * 1.584893, UNITY * 1.584893, UNITY)
         assertEquals(listOf(4.0, 0.0), run.levelling.map { (it as Levelling.Applied).gainDb })
+    }
+
+    private fun curve(vararg bands: Pair<Int, Double>) =
+        EqCurve.rounded(List(EqBands.COUNT) { band -> bands.firstOrNull { it.first == band }?.second ?: 0.0 })
+
+    /** What our biquad design says the curve does to a 1 kHz tone, preamp included: the phone's math checked against ffmpeg. */
+    private fun at1k(curve: EqCurve) = UNITY * 10.0.pow((PeakingEq.preampDb(curve, 44_100.0) + PeakingEq.cascade(curve, 44_100.0).sumOf { it.magnitudeDb(1_000.0, 44_100.0) }) / 20)
+
+    /** Each 10 ms window after a 50 ms filter settle, from [fromFrame] to [toFrame]. */
+    private fun assertSteady(pcm: FloatArray, expected: Double, fromFrame: Int, toFrame: Int, label: String) {
+        for (start in (fromFrame + 2_205) until toFrame - 441 step 441) {
+            assertEquals(expected, peak(pcm, start, start + 441), 0.0006, "$label at frame $start")
+        }
+    }
+
+    private class MutableCurves(var curves: Map<String, EqCurve>) : EqualizerLookup {
+        override fun equalizerOf(location: String) = curves.entries.firstOrNull { location.endsWith(it.key) }?.value
+    }
+
+    @Test fun overlappingBoostsLeaveHeadroomInRealMpvPcm() {
+        val file = File(root, "full-scale.flac")
+        assertEquals(0, ProcessBuilder("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "aevalsrc=0.9*sin(2*PI*8055*t):s=44100:d=$SECONDS", "-c:a", "flac", file.absolutePath)
+            .inheritIO().start().waitFor())
+        val run = render(listOf(file), levelling = false,
+            equalizer = EqualizerLookup { EqCurve(List(EqBands.COUNT) { 4.0 }) })
+        assertEquals(0.9, peak(run.pcm, FRAMES / 2, FRAMES), 0.015, "Steady peak after EQ")
+    }
+
+    @Test fun aBandAtOrNearNyquistDoesNotAttenuateTheFileInMpv() {
+        for (rate in listOf(32_000, 35_200)) {
+            val file = File(root, "low-rate-$rate.flac")
+            assertEquals(0, ProcessBuilder("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=1000:sample_rate=$rate:duration=$SECONDS", "-c:a", "flac", file.absolutePath)
+                .inheritIO().start().waitFor())
+            val run = render(listOf(file), levelling = false, framesPerFile = rate * SECONDS,
+                equalizer = EqualizerLookup { EqCurve.Flat.withBand(9, 12.0) })
+            assertEquals(UNITY, peak(run.pcm, run.pcm.size / 2, run.pcm.size), 0.0006, "PCM peak at $rate Hz")
+        }
+    }
+
+    @Test fun eachFileGetsItsOwnCurveFromItsFirstGaplessSample() {
+        val boosted = tone("boosted.flac", 1_000)
+        val other = tone("other.flac", 1_000)
+        // +4 dB at 1 kHz, minus the 4 dB preamp: the boosted band comes back to unity. +4 dB at 125 Hz
+        // instead leaves 1 kHz under the preamp, 4 dB quieter (less a sliver of the 125 Hz skirt).
+        val atBand = curve(5 to 4.0)
+        val elsewhere = curve(2 to 4.0)
+        val run = render(listOf(boosted, other), levelling = false,
+            equalizer = MutableCurves(mapOf("boosted.flac" to atBand, "other.flac" to elsewhere)))
+        assertEquals(1, run.spawns, "The boundary must stay inside one mpv process")
+        assertEquals(FRAMES * 2, run.pcm.size, "No sample may be dropped or inserted at a boundary")
+        assertEquals(UNITY, at1k(atBand), 1e-9)
+        assertEquals(UNITY * 0.630957, at1k(elsewhere), 0.001)
+        assertSteady(run.pcm, at1k(atBand), 0, FRAMES, "boosted band")
+        assertSteady(run.pcm, at1k(elsewhere), FRAMES, 2 * FRAMES, "other band boosted")
+    }
+
+    @Test fun aCurveReceivedAfterPreparingTheSuccessorReachesItsGaplessOutput() {
+        val first = tone("first.flac", 1_000)
+        val second = tone("second.flac", 1_000)
+        val curves = MutableCurves(mapOf("first.flac" to curve(5 to -3.0)))
+        val run = render(listOf(first, second), levelling = false, equalizer = curves) { session, _ ->
+            // render has observed the successor in mpv's playlist with no curve.
+            curves.curves = curves.curves + ("second.flac" to curve(5 to -6.0))
+            session.refreshEqualizer()
+        }
+        assertEquals(1, run.spawns)
+        assertEquals(2 * FRAMES, run.pcm.size)
+        assertSteady(run.pcm, UNITY * 0.707946, 0, FRAMES, "outgoing keeps its curve")
+        assertSteady(run.pcm, UNITY * 0.501187, FRAMES, 2 * FRAMES, "successor gets the new curve")
+    }
+
+    @Test fun anEditAndATurnOffReachTheTrackPlayingWithoutReopeningTheOutput() {
+        val file = tone("edited.flac", 1_000)
+        val curves = MutableCurves(mapOf("edited.flac" to curve(5 to -6.0)))
+        var editedAt = 0
+        var offAt = 0
+        val run = render(listOf(file), levelling = false, equalizer = curves) { session, property ->
+            assertTrue(property("af").orEmpty().contains("equalizer=f=1000:t=o:w=1:g=-6.0:r=f64"), property("af"))
+            assertEquals(10, Regex("equalizer=").findAll(property("af").orEmpty()).count(), "ten bands, always")
+            withTimeout(5_000) { while ((property("time-pos")?.toDoubleOrNull() ?: 0.0) < 0.8) delay(10) }
+            curves.curves = mapOf("edited.flac" to curve(5 to -3.0))
+            session.refreshEqualizer()
+            withTimeout(5_000) { while (!property("af").orEmpty().contains("g=-3.0")) delay(10) }
+            editedAt = ((property("time-pos")?.toDoubleOrNull() ?: 0.0) * 44_100).toInt()
+            withTimeout(5_000) { while ((property("time-pos")?.toDoubleOrNull() ?: 0.0) < 1.8) delay(10) }
+            session.updatePreferences(PlaybackPreferences(volumeLevelling = false, perTrackEqualizer = false))
+            withTimeout(5_000) { while (property("af").orEmpty().contains("g=-3.0")) delay(10) }
+            offAt = ((property("time-pos")?.toDoubleOrNull() ?: 0.0) * 44_100).toInt()
+            assertEquals(10, Regex("equalizer=").findAll(property("af").orEmpty()).count(), "off keeps the same graph at 0 dB")
+        }
+        assertEquals(1, run.spawns)
+        assertEquals(FRAMES, run.pcm.size, "Replacing the filter mid-track must not reopen the output or skip audio")
+        assertSteady(run.pcm, UNITY * 0.501187, 0, 30_000, "-6 dB before the edit")
+        assertSteady(run.pcm, UNITY * 0.707946, editedAt + 22_050, 75_000, "-3 dB after the edit")
+        assertSteady(run.pcm, UNITY, offAt + 22_050, FRAMES, "own level once off")
     }
 
     @Test fun ffprobeReportsOnlyGainFfmpegApplies() {

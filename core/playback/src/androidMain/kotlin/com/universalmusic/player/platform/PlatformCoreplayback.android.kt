@@ -1,10 +1,11 @@
 package com.universalmusic.player.platform
 
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.PlaybackEngine
 
-actual fun createPlaybackEngine(spotify: SpotifyPlaybackController, loudness: LoudnessLookup): PlaybackEngine =
-    AndroidPlaybackEngine(androidContext, spotify, loudness)
+actual fun createPlaybackEngine(spotify: SpotifyPlaybackController, loudness: LoudnessLookup, equalizer: EqualizerLookup): PlaybackEngine =
+    AndroidPlaybackEngine(androidContext, spotify, loudness, equalizer)
 
 actual fun audioPlayerInstalled(): Boolean = true
 

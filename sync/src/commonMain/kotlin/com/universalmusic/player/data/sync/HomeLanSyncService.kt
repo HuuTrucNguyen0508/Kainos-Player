@@ -69,6 +69,8 @@ class HomeLanSyncService(
     private val cachedAudio: com.universalmusic.player.data.cache.CachedAudioCopies? = null,
     /** Loudness measurements; the PC's reach a phone, which cannot measure. Null leaves them out of sync. */
     private val loudness: LoudnessSyncPort? = null,
+    /** Per-track EQ curves and edits; the PC's analyses reach a phone, and edits go both ways. Null leaves them out of sync. */
+    private val eq: EqSyncPort? = null,
     private val refreshLocalLibrary: suspend () -> Unit,
     private val rematchLocalHearts: suspend () -> Int = { 0 },
     private val rematchPlaylistLocals: suspend () -> Int = { 0 },
@@ -542,6 +544,7 @@ class HomeLanSyncService(
                         }
                         // After the rescan, so files that just arrived get their measurements too.
                         val loudnessDetail = loudness?.let { port -> exchangeLoudness(client, port, deviceId) }
+                        val eqDetail = eq?.let { port -> exchangeEq(client, port, deviceId) }
 
                         // Unreadable skips offer everything again rather than failing the sync.
                         val kept = try {
@@ -573,6 +576,7 @@ class HomeLanSyncService(
                             append(remotePins?.let { "; pins (${it.pins.size} peer)" } ?: "; pins skipped (peer too old)")
                             cachedAudioDetail?.let { append("; $it") }
                             loudnessDetail?.let { append("; $it") }
+                            eqDetail?.let { append("; $it") }
                             append("; $vaultDetail")
                             if (rematched > 0) append(", rematched $rematched local hearts")
                             if (rematchedPl > 0) append(", rematched $rematchedPl playlist locals")
@@ -629,6 +633,16 @@ class HomeLanSyncService(
             onFailure = { err ->
                 if (err is kotlinx.coroutines.CancellationException) throw err
                 "loudness failed: ${err.message ?: err}"
+            },
+        )
+
+    /** A failed exchange leaves every curve as it was; the rest of the sync still stands. */
+    private suspend fun exchangeEq(client: HomeLanSyncClient, port: EqSyncPort, deviceId: String): String =
+        client.syncEq(port.export(deviceId)).fold(
+            onSuccess = { remote -> remote?.let { "EQ: ${port.import(it)} received" } ?: "EQ skipped (peer too old)" },
+            onFailure = { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                "EQ failed: ${err.message ?: err}"
             },
         )
 
@@ -897,6 +911,9 @@ class HomeLanSyncService(
                         onPlaylists = { remote -> playlists.mergeAndPersistSyncState(remote) },
                         onHomePins = { remote -> library.mergeAndPersistHomePins(remote, livePlaylistIds()) },
                         onLoudness = loudness?.let { port ->
+                            { remote -> port.import(remote); port.export(deviceId) }
+                        },
+                        onEq = eq?.let { port ->
                             { remote -> port.import(remote); port.export(deviceId) }
                         },
                         cachedAudio = cachedAudio?.let { CachedAudioHost({ deviceId }, library, it) },

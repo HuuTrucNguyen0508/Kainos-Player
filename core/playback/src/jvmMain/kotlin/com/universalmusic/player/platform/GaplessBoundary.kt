@@ -4,6 +4,8 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
 import com.universalmusic.player.domain.playback.PreparedPlayback
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.EqualizerLookup
 import com.universalmusic.player.domain.playback.LoudnessLookup
 import com.universalmusic.player.domain.playback.ReplayGain
 import com.universalmusic.player.domain.playback.VolumeLevelling
@@ -14,6 +16,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -36,12 +40,13 @@ internal class GaplessPlaylist {
 
 /**
  * A successor appended to mpv's playlist, with what was probed from its file beforehand. Its
- * [replayGain] is already in mpv as the entry's own level filter.
+ * [replayGain] and [eq] are already in mpv as the entry's own level filter.
  */
 internal class ProbedSuccessor(
     val prepared: PreparedPlayback,
     val durationMs: Long?,
     val replayGain: ReplayGain?,
+    var eq: EqCurve?,
 )
 
 /**
@@ -57,6 +62,7 @@ internal class GaplessBoundary(
     private val runtime: DesktopPlaybackRuntime,
     private val scope: CoroutineScope,
     private val loudness: LoudnessLookup,
+    private val equalizer: EqualizerLookup,
     /** Drops mpv's lookahead by restarting the outgoing file at the published position. */
     private val restartOwningFileLocked: () -> Unit,
 ) {
@@ -90,15 +96,75 @@ internal class GaplessBoundary(
         prepared?.takeIf { enabled && it.generation == transport.activeGeneration }?.let(::prepareNext)
     }
 
-    /**
-     * Levelling was turned on or off. The successor already in mpv's playlist carries the old
-     * setting in its own filter, so it is appended again; a successor already decoding took the
-     * change with the playing file's filter.
-     */
-    fun refreshSuccessorLocked() {
-        val active = slot.active ?: return
-        if (active.gapless && active.playlist.crossing == null) prepared?.let(::prepareNext)
+    fun decodingSuccessorLocked(active: ActiveProcess, path: String?): ProbedSuccessor? {
+        val entries = active.playlist.entries
+        val tracked = entries[active.playlist.decodingEntryId]
+        if (path == null || tracked?.prepared?.handle?.url?.let(::mpvMediaArgument) == path) return tracked
+        val reportedPath = (transport.handle as? PlaybackHandle.Url)?.url?.let(::mpvMediaArgument)
+        if (path == reportedPath) return null
+        // The socket can report a new path before its start-file event gets through the FIFO.
+        return entries.values.lastOrNull { mpvMediaArgument(it.prepared.handle.url) == path }
     }
+
+    /** Replaces a queued entry in the IPC FIFO, keeping at least one successor ready. */
+    fun refreshSuccessor(active: ActiveProcess, decoding: ProbedSuccessor?, force: Boolean) {
+        val playlist = active.playlist
+        val (id, updated, filter) = synchronized(transport.lock) {
+            val candidate = prepared ?: return
+            if (slot.active !== active || !active.gapless || playlist.crossing != null || decoding?.prepared === candidate) return
+            if (!force && !transport.equalizerEnabled) return
+            val (id, bound) = playlist.entries.entries.lastOrNull { it.value.prepared === candidate } ?: return
+            val curve = equalizer.equalizerOf(candidate.handle.url)
+            if (!force && bound.eq == curve) return
+            val updated = ProbedSuccessor(candidate, bound.durationMs, bound.replayGain, curve)
+            val filter = levellingFilter(transport.levellingEnabled, bound.replayGain,
+                curve.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
+            Triple(id, updated, filter)
+        }
+        val original = readPlaylist(active) ?: return
+        val index = original.indexOfFirst { it.entryId() == id }
+        if (index < 0) return
+        if (original[index].isSelected()) {
+            updateDecodingFilter(active, id, updated.eq, filter)
+            return
+        }
+        val replacement = appendSuccessor(active, updated.prepared, filter) ?: return
+        synchronized(transport.lock) { playlist.entries[replacement] = updated }
+        // Move the new entry ahead first. If mpv has started the old one, it remains selected
+        // through the move, and we update its live filter and remove the unused replacement.
+        runtime.sendIpc("""["playlist-move",${original.size},$index]""", active.socket)
+        val current = readPlaylist(active) ?: return
+        val oldSelected = current.any { it.entryId() == id && it.isSelected() }
+        val discard = if (oldSelected) replacement else id
+        val remove = current.indexOfFirst { it.entryId() == discard && !it.isSelected() }
+        if (remove >= 0 && runtime.sendIpc("""["playlist-remove",$remove]""", active.socket)) {
+            synchronized(transport.lock) { playlist.entries.remove(discard) }
+        }
+        if (oldSelected) updateDecodingFilter(active, id, updated.eq, filter)
+    }
+
+    private fun updateDecodingFilter(active: ActiveProcess, id: Long, curve: EqCurve?, filter: String) {
+        if (slot.sendIfActive(active, levellingCommand(filter))) synchronized(transport.lock) {
+            active.playlist.entries[id]?.eq = curve
+        }
+    }
+
+    private fun readPlaylist(active: ActiveProcess): JsonArray? = runCatching {
+        Json.parseToJsonElement(runtime.readProperty("playlist", active.socket) ?: return null) as JsonArray
+    }.getOrNull()
+
+    private fun JsonElement.entryId(): Long? = jsonObject["id"]?.jsonPrimitive?.content?.toLongOrNull()
+
+    private fun JsonElement.isSelected(): Boolean =
+        jsonObject["current"]?.jsonPrimitive?.content == "true" || jsonObject["playing"]?.jsonPrimitive?.content == "true"
+
+    private fun appendSuccessor(active: ActiveProcess, candidate: PreparedPlayback, filter: String): Long? =
+        // Named: mpv 0.38 put an index before the options, and older mpv rejects it positionally.
+        runtime.loadEntry(
+            """{"name":"loadfile","url":${Json.encodeToString(mpvMediaArgument(candidate.handle.url))},""" +
+                """"flags":"append-play","options":{"af-add":${Json.encodeToString(filter)}}}""",
+            active.socket,
+        )
 
     fun configure(enabled: Boolean) {
         synchronized(transport.lock) { this.enabled = enabled }
@@ -154,19 +220,15 @@ internal class GaplessBoundary(
                                 }
                             }
                             if (candidate != null) {
-                                synchronized(transport.lock) {
+                                val (eq, filter) = synchronized(transport.lock) {
                                     if (preparationRevision != revision || prepared !== candidate || slot.active !== active) return@apply
                                     playlist.nextDuration = duration
+                                    val curve = equalizer.equalizerOf(candidate.handle.url)
+                                    curve to levellingFilter(transport.levellingEnabled, replayGain, curve.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
                                 }
-                                val filter = levellingFilter(synchronized(transport.lock) { transport.levellingEnabled }, replayGain)
-                                // Named: mpv 0.38 put an index before the options, and older mpv rejects it positionally.
-                                val id = runtime.loadEntry(
-                                    """{"name":"loadfile","url":${Json.encodeToString(mpvMediaArgument(candidate.handle.url))},""" +
-                                        """"flags":"append-play","options":{"af-add":${Json.encodeToString(filter)}}}""",
-                                    active.socket,
-                                )
+                                val id = appendSuccessor(active, candidate, filter)
                                 synchronized(transport.lock) {
-                                    if (id != null) playlist.entries[id] = ProbedSuccessor(candidate, duration, replayGain)
+                                    if (id != null) playlist.entries[id] = ProbedSuccessor(candidate, duration, replayGain, eq)
                                     else if (prepared === candidate) prepared = null
                                 }
                             }
@@ -323,13 +385,14 @@ internal class GaplessBoundary(
             synchronized(transport.lock) {
                 if (slot.active !== active || playlist.crossing !== next || next.generation != transport.activeGeneration) return@synchronized
                 playlist.entryId = playlist.crossingEntryId
-                playlist.entries.remove(playlist.entryId)
+                val decoded = playlist.entries.remove(playlist.entryId)
                 playlist.crossing = null
                 playlist.crossingRunning = false
                 val previous = transport.activeGeneration++
                 transport.handle = next.handle
                 transport.quality = next.quality
                 transport.replayGain = playlist.nextReplayGain
+                transport.eq = decoded?.eq
                 ticker.anchor(0)
                 slot.epoch++
                 transport.publish(EngineState(status = if (playlist.crossingFailed) EngineStatus.FAILED else if (playlist.endedAfterCrossing) EngineStatus.ENDED else

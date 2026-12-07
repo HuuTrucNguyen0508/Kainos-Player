@@ -15,6 +15,10 @@ class PlayerSessionLevellingTest {
         override val state = MutableStateFlow(EngineState())
         var next: PreparedPlayback? = null
         var levelling = true
+        var equalizer = true
+        var refreshes = 0
+        override fun configureEqualizer(enabled: Boolean) { equalizer = enabled }
+        override fun refreshEqualizer() { refreshes++ }
         override fun configureLevelling(enabled: Boolean) {
             levelling = enabled
             if (state.value.levelling != null) state.value = state.value.copy(levelling = if (enabled) TAGGED else Levelling.Off)
@@ -76,6 +80,20 @@ class PlayerSessionLevellingTest {
         runCurrent()
         assertEquals("A", session.nowPlaying.value.track?.title)
         assertNull(session.nowPlaying.value.levelling)
+    }
+
+    @Test fun theEqualizerSettingAndAnEditReachTheEngine() = runTest {
+        val engine = Engine()
+        val session = PlayerSession(engine, DefaultSourceResolver(), backgroundScope,
+            initialPreferences = PlaybackPreferences(perTrackEqualizer = false))
+        session.play(listOf(local("A")))
+        runCurrent()
+        assertFalse(engine.equalizer)
+        session.updatePreferences(PlaybackPreferences(perTrackEqualizer = true))
+        session.refreshEqualizer()
+        runCurrent()
+        assertTrue(engine.equalizer)
+        assertEquals(1, engine.refreshes)
     }
 
     private companion object {

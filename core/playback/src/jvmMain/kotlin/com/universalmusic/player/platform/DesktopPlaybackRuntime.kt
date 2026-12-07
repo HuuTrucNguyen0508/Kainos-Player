@@ -33,6 +33,7 @@ internal interface DesktopPlaybackRuntime {
     fun openEvents(socket: Path): MpvEventStream? = null
     fun findOnPath(name: String): String?
     fun probeDurationMs(url: String): Long?
+    fun probeSampleRateHz(url: String): Int? = null
     /** ReplayGain that ffmpeg's `volume=replaygain=track` filter will apply to this local file, or null. */
     fun probeReplayGain(url: String): ReplayGain? = null
     fun createIpcPath(): Path
@@ -45,24 +46,39 @@ internal interface DesktopPlaybackRuntime {
 
 internal object SystemDesktopPlaybackRuntime : DesktopPlaybackRuntime {
     override val supportsEvents = true
-    override fun canPrepare(current: String, next: String): Boolean {
-        fun format(url: String): String? {
-            val path = mediaPathForProbe(url) ?: return null
-            if (!Files.isRegularFile(Path.of(path)) || !Files.isReadable(Path.of(path))) return null
-            val header = Files.newInputStream(Path.of(path)).use { it.readNBytes(42) }
-            if (header.size == 42 && header.copyOfRange(0, 4).decodeToString() == "fLaC") {
-                var packed = 0L
-                for (i in 18..25) packed = (packed shl 8) or (header[i].toLong() and 0xff)
-                return (packed ushr 36).toString() // sample rate, channels and bit depth, freshly read
-            }
-            val probe = findOnPath("ffprobe") ?: return null
-            return ProcessBuilder(probe, "-v", "error", "-select_streams", "a:0",
-                "-show_entries", "stream=sample_rate,channels,sample_fmt", "-of", "csv=p=0", path)
-                .readOutputWithin(5_000)?.trim()?.takeIf { it.isNotEmpty() }
+    override fun canPrepare(current: String, next: String): Boolean =
+        localAudioFormat(current)?.let { it == localAudioFormat(next) } ?: false
 
+    override fun probeSampleRateHz(url: String): Int? = localAudioFormat(url)?.sampleRateHz
+
+    private data class LocalAudioFormat(val sampleRateHz: Int, val channels: Int, val sampleFormat: String)
+
+    private fun localAudioFormat(url: String): LocalAudioFormat? = runCatching {
+        if (!isLocalMediaUrl(url)) return null
+        val path = mediaPathForProbe(url) ?: return null
+        if (!Files.isRegularFile(Path.of(path)) || !Files.isReadable(Path.of(path))) return null
+        val header = Files.newInputStream(Path.of(path)).use { it.readNBytes(42) }
+        if (header.size == 42 && header.copyOfRange(0, 4).decodeToString() == "fLaC") {
+            var packed = 0L
+            for (i in 18..25) packed = (packed shl 8) or (header[i].toLong() and 0xff)
+            val rate = (packed ushr 44).toInt().takeIf { it > 0 } ?: return null
+            val channels = ((packed ushr 41) and 7).toInt() + 1
+            val depth = ((packed ushr 36) and 31).toInt() + 1
+            return LocalAudioFormat(rate, channels, "$depth-bit FLAC")
         }
-        return runCatching { val first = format(current); first != null && first == format(next) }.getOrDefault(false)
-    }
+        val ffprobe = findOnPath("ffprobe") ?: return null
+        val format = ProcessBuilder(ffprobe, "-v", "error", "-select_streams", "a:0",
+            "-show_entries", "stream=sample_rate,channels,sample_fmt", "-of", "default=noprint_wrappers=1", path)
+            .readOutputWithin(5_000)?.lineSequence()?.mapNotNull { line ->
+                line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] }
+            }?.toMap() ?: return null
+        LocalAudioFormat(
+            format["sample_rate"]?.toIntOrNull()?.takeIf { it > 0 } ?: return null,
+            format["channels"]?.toIntOrNull() ?: return null,
+            format["sample_fmt"] ?: return null,
+        )
+    }.getOrNull()
+
     override fun openEvents(socket: Path): MpvEventStream {
         val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
         channel.connect(UnixDomainSocketAddress.of(socket))

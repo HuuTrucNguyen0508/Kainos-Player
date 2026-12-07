@@ -108,10 +108,11 @@ internal class SettingsBackupPresenter(
     }
 }
 
-internal fun exportSummary(file: KainosBackupFile): String = listOf(
+internal fun exportSummary(file: KainosBackupFile): String = listOfNotNull(
     countOf(file.hearts.size, "heart", "hearts"),
     countOf(file.playlists.size, "playlist", "playlists"),
     countOf(file.homePins.size, "Home pin", "Home pins"),
+    file.equalizerEdits.size.takeIf { it > 0 }?.let { countOf(it, "equalizer edit", "equalizer edits") },
 ).joinToString(", ")
 
 internal fun countOf(n: Int, one: String, many: String) = if (n == 1) "1 $one" else "$n $many"

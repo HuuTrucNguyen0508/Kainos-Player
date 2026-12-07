@@ -75,17 +75,11 @@ fun importLoudness(
     subjects: List<LoudnessSubject>,
     rows: (String) -> StoredLoudness?,
 ): List<StoredLoudness> {
-    val byKey = remote.entries.filter { it.contentKey != null }.groupBy { it.contentKey!! }
-    val remoteByName = remote.entries.groupBy { it.fileName }
-    val localNameCounts = subjects.mapNotNull { it.fileName }.groupingBy { it }.eachCount()
+    val match = PortableFileMatch(remote.entries, subjects, LoudnessSyncEntry::contentKey, LoudnessSyncEntry::fileName, LoudnessSyncEntry::basenameUnique)
     return subjects.mapNotNull { subject ->
         val existing = rows(subject.location)
         if (existing?.origin == LoudnessOrigin.MEASURED && existing.describes(subject)) return@mapNotNull null
-        val entry = subject.contentKey?.let { byKey[it]?.singleOrNull() }
-            ?: subject.fileName?.takeIf { localNameCounts[it] == 1 }?.let { remoteByName[it]?.singleOrNull()?.takeUnless { entry ->
-                !entry.basenameUnique || (subject.contentKey != null && entry.contentKey != null && subject.contentKey != entry.contentKey)
-            } }
-            ?: return@mapNotNull null
+        val entry = match.entryFor(subject) ?: return@mapNotNull null
         StoredLoudness(
             location = subject.location,
             contentLength = subject.contentLength,

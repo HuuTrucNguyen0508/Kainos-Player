@@ -12,9 +12,13 @@ import com.universalmusic.player.data.library.PersistedTrack
 import com.universalmusic.player.data.library.USER_LIBRARY_FORMAT_VERSION
 import com.universalmusic.player.data.library.UserLibrarySnapshot
 import com.universalmusic.player.data.local.LOCAL_TAGS_VERSION
+import com.universalmusic.player.data.equalizer.EqOrigin
+import com.universalmusic.player.data.equalizer.StoredEq
 import com.universalmusic.player.data.loudness.LoudnessOrigin
 import com.universalmusic.player.data.loudness.StoredLoudness
+import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.MeasuredLoudness
+import com.universalmusic.player.domain.playback.TrackEq
 import com.universalmusic.player.data.local.LocalTrack
 import com.universalmusic.player.data.local.StoredLocalTrack
 import com.universalmusic.player.data.local.toLocalTrackOrNull
@@ -354,6 +358,36 @@ class DatabaseRoundTripTest {
             assertEquals(setOf(measured, failed, synced), reopened.readAll().toSet())
             reopened.upsert(listOf(measured.copy(album = null)))
             assertEquals(measured.copy(album = null), reopened.readAll().single { it.location == measured.location })
+        } finally {
+            directory.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun migrationFromSchemaTenAddsAnEmptyEqTableThatSurvivesARestart() = runTest {
+        val directory = Files.createTempDirectory("kainos-v10-eq-migration")
+        try {
+            val path = directory.resolve("kainos.db")
+            javaClass.getResourceAsStream("/10.db")!!.use { Files.copy(it, path) }
+            JdbcSqliteDriver("jdbc:sqlite:$path").use { driver ->
+                val hearts = driver.count("favorite")
+                KainosDatabase.Schema.migrate(driver, 10, KainosDatabase.Schema.version)
+                driver.execute(null, "PRAGMA user_version = ${KainosDatabase.Schema.version}", 0)
+                assertEquals(0L, driver.count("track_eq"))
+                assertEquals(hearts, driver.count("favorite"))
+                assertEquals(listOf("ok"), driver.row("SELECT * FROM pragma_integrity_check"))
+            }
+            val warm = EqCurve.rounded(listOf(2.0, 1.5, 0.0, 0.0, -0.5, 0.0, 0.0, -1.0, -2.0, -3.5))
+            val mine = EqCurve.rounded(listOf(0.0, 6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -12.0))
+            val measured = StoredEq("/m/a.flac", 10, 20, EqOrigin.MEASURED, TrackEq(warm))
+            val unreadable = StoredEq("/m/broken.flac", 5, 6, EqOrigin.MEASURED, TrackEq())
+            val edited = StoredEq("content://tree/a.flac", 10, 99, EqOrigin.SYNCED, TrackEq(warm, mine, 1_700_000_000_000))
+            val reset = StoredEq("content://tree/b.flac", null, null, null, TrackEq(null, null, 42))
+            DbEqStore(KainosStorage(openDriver = { fileDriver(path) }, clock = { 0 })).upsert(listOf(measured, unreadable, edited, reset))
+            val reopened = DbEqStore(KainosStorage(openDriver = { fileDriver(path) }, clock = { 0 }))
+            assertEquals(setOf(measured, unreadable, edited, reset), reopened.readAll().toSet())
+            reopened.upsert(listOf(edited.copy(eq = TrackEq(warm, null, 1_700_000_000_001))))
+            assertEquals(TrackEq(warm, null, 1_700_000_000_001), reopened.readAll().single { it.location == edited.location }.eq)
         } finally {
             directory.toFile().deleteRecursively()
         }
@@ -963,7 +997,7 @@ private fun SqlDriver.seedPreHs5Data(heartOpColumns: String) {
 
 private fun SqlDriver.assertMigratedPreHs5Data() {
     val db = KainosDatabase(this)
-    assertEquals(10L, KainosDatabase.Schema.version)
+    assertEquals(11L, KainosDatabase.Schema.version)
     assertEquals(listOf("ok"), row("SELECT * FROM pragma_integrity_check"))
     assertEquals(0L, row("SELECT count(*) FROM pragma_foreign_key_check").single())
     assertEquals(

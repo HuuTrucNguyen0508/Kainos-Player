@@ -45,8 +45,8 @@ internal fun SettingsBackupSection(presenter: SettingsBackupPresenter) {
     Column(Modifier.widthIn(max = 720.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionRule("Backup file", accent = SettingsSection.Backup.accent)
         SetupNote(
-            "One file with your hearts, Kainos playlists, Home pins for playlists, and your appearance, playback and " +
-                "Library preferences. It never holds sign-ins, keys, pairing, folder locations or audio.",
+            "One file with your hearts, Kainos playlists, Home pins for playlists, equalizer edits and preferences. " +
+                "Sign-ins, keys, pairing, folder locations and audio stay on your device.",
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = presenter::exportBackup, enabled = !ui.busy) {
@@ -66,8 +66,8 @@ internal fun SettingsBackupSection(presenter: SettingsBackupPresenter) {
         }
         when (stage) {
             is BackupStage.Review -> BackupManifest(
-                title = "Restoring this file adds",
-                subtitle = "Backup made ${utcDate(stage.file.createdAtMs)}. Nothing on this device is removed.",
+                title = "Changes to restore",
+                subtitle = "Backup made ${utcDate(stage.file.createdAtMs)}. Equalizer edits apply to matching files in your Library.",
                 counts = stage.counts,
                 restored = false,
                 onConfirm = presenter::confirmRestore,
@@ -138,6 +138,9 @@ private fun BackupManifest(
             amount = counts.preferencesChanged, amountLabel = "changed",
             detail = null,
         )
+        if (counts.equalizerEditsMerged > 0) {
+            ManifestRow(AccentSlot.Gray, "Equalizer edits", counts.equalizerEditsMerged, "updated", detail = null)
+        }
         if (counts.spotifySkipped > 0) {
             SetupNote(
                 "${countOf(counts.spotifySkipped, "Spotify heart or pin", "Spotify hearts and pins")} " +

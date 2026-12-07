@@ -57,6 +57,8 @@ internal class SettingsPreferencesPresenter(
     private val pickVault: () -> Unit = {},
     private val clearVault: () -> Unit = {},
     private val hubAutostart: (Boolean) -> Unit = {},
+    /** Local tracks with an analysed EQ curve, and all local tracks. */
+    val equalizerProgress: StateFlow<Pair<Int, Int>> = MutableStateFlow(0 to 0),
 ) {
     fun change(transform: (AppSettings) -> AppSettings) {
         scope.launch { update(transform) }
@@ -70,7 +72,7 @@ internal class SettingsPreferencesPresenter(
         fun from(container: AppContainer, scope: CoroutineScope) =
             SettingsPreferencesPresenter(container.settings, container::updateSettings, scope,
                 { container.pickHomeLanVaultFolder() }, { container.setHomeLanVaultFolder(null) },
-                { container.setHomeLanHubAutostartEnabled(it) })
+                { container.setHomeLanHubAutostartEnabled(it) }, container.equalizerProgress)
     }
 }
 

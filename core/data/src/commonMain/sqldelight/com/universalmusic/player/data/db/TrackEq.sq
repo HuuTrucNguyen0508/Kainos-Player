@@ -1,0 +1,25 @@
+-- Per-track equalizer of local files. Keyed by playback location, like track_loudness.
+-- content_length and file_modified_ms describe the file when its auto curve was made, so an
+-- unchanged file is not analysed again. Curves are text in EqCurve's "v1:" form. auto_origin is
+-- null until analysis or a sync gave the file an auto curve; 'measured' with a null auto_curve is
+-- a file analysis could not read. custom_edited_at_ms stamps the user's last edit, including a
+-- reset to auto (custom_curve null), so the newest edit wins over Home sync.
+
+CREATE TABLE track_eq (
+    location TEXT NOT NULL PRIMARY KEY,
+    content_length INTEGER,
+    file_modified_ms INTEGER,
+    auto_curve TEXT,
+    auto_origin TEXT,
+    custom_curve TEXT,
+    custom_edited_at_ms INTEGER
+);
+
+selectAll:
+SELECT * FROM track_eq;
+
+upsert:
+INSERT OR REPLACE INTO track_eq (
+    location, content_length, file_modified_ms, auto_curve, auto_origin, custom_curve, custom_edited_at_ms
+)
+VALUES (?, ?, ?, ?, ?, ?, ?);
