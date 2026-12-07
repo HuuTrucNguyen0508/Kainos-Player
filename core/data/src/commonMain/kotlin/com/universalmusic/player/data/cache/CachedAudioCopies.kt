@@ -66,6 +66,9 @@ class CachedAudioCopies(
 
     suspend fun holds(ownerCanonicalId: String): Boolean = cache.get(ownerCanonicalId) != null
 
+    /** Owners the user removed from this device's offline copies; Download there allows them again. */
+    suspend fun declinedOwners(): Set<String> = cache.allUserExcluded()
+
     /** The cached file [token] for [owner], or null once the cache no longer points at it. */
     private suspend fun currentFile(owner: String, token: String): File? {
         if (!isCachedAudioFileToken(token)) return null

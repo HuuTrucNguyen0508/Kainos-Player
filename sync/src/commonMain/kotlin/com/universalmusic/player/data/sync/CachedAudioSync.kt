@@ -21,12 +21,14 @@ suspend fun cachedAudioDocument(deviceId: String, library: LibraryRepository, co
     val tracks = library.savedTracks.value.associateBy { it.canonicalId }
     val offers = copies.offers { id -> tracks[id]?.let { it.title to it.artistLine } }
         .filter { it.ownerCanonicalId in favorites && cachedAudioMayCross(it.ownerCanonicalId, account, account) }
-    return CachedAudioSyncDocument(deviceId, account, offers, copies.heldOwners().sorted())
+    val declined = copies.declinedOwners().filter { cachedAudioMayCross(it, account, account) }.sorted()
+    return CachedAudioSyncDocument(deviceId, account, offers, copies.heldOwners().sorted(), declined)
 }
 
 /**
  * Pending copies after an exchange: the peer's offers this device hearts and lacks, and this device's
- * offers the peer lacks, each only when a Spotify match may cross between the two accounts.
+ * offers the peer lacks, each only when a Spotify match may cross between the two accounts and the
+ * receiving side has not removed its copy.
  */
 fun planCachedAudioTransfers(
     local: CachedAudioSyncDocument,
@@ -35,10 +37,12 @@ fun planCachedAudioTransfers(
 ): List<PendingCachedAudioTransfer> {
     fun mayCross(offer: CachedAudioOffer) = isCachedAudioFileToken(offer.fileToken) && offer.sizeBytes > 0L &&
         cachedAudioMayCross(offer.ownerCanonicalId, local.spotifyAccountId, remote.spotifyAccountId)
-    val localHeld = local.heldOwners.toSet() + local.offers.map { it.ownerCanonicalId }
-    val remoteHeld = remote.heldOwners.toSet() + remote.offers.map { it.ownerCanonicalId }
-    val down = remote.offers.filter { mayCross(it) && it.ownerCanonicalId in localFavorites && it.ownerCanonicalId !in localHeld }
-    val up = local.offers.filter { mayCross(it) && it.ownerCanonicalId !in remoteHeld }
+    fun notToSend(side: CachedAudioSyncDocument) =
+        side.heldOwners.toSet() + side.offers.map { it.ownerCanonicalId } + side.declinedOwners
+    val notDown = notToSend(local)
+    val notUp = notToSend(remote)
+    val down = remote.offers.filter { mayCross(it) && it.ownerCanonicalId in localFavorites && it.ownerCanonicalId !in notDown }
+    val up = local.offers.filter { mayCross(it) && it.ownerCanonicalId !in notUp }
     return down.distinctBy { it.ownerCanonicalId }.map { PendingCachedAudioTransfer(it, VaultCopyDirection.TO_LOCAL) } +
         up.distinctBy { it.ownerCanonicalId }.map { PendingCachedAudioTransfer(it, VaultCopyDirection.TO_REMOTE) }
 }
@@ -133,9 +137,11 @@ class CachedAudioHost(
             peers[peer.deviceId] = PeerView(remote.spotifyAccountId, remote.offers.associateBy { it.ownerCanonicalId })
         }
         val local = cachedAudioDocument(hubDeviceId(), library, copies)
-        val reply = local.copy(offers = local.offers.filter {
-            cachedAudioMayCross(it.ownerCanonicalId, local.spotifyAccountId, remote.spotifyAccountId)
-        })
+        fun crosses(owner: String) = cachedAudioMayCross(owner, local.spotifyAccountId, remote.spotifyAccountId)
+        val reply = local.copy(
+            offers = local.offers.filter { crosses(it.ownerCanonicalId) },
+            declinedOwners = local.declinedOwners.filter(::crosses),
+        )
         return HubAnswer(200, json.encodeToString(reply))
     }
 

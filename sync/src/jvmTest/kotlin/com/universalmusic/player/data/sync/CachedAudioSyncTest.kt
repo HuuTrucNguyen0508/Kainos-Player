@@ -76,6 +76,16 @@ class CachedAudioSyncTest {
     }
 
     @Test
+    fun theHubNamesARemovedSpotifyMatchOnlyToAPeerOnTheSameAccount() = scenario(pcAccount = "acct", phoneAccount = "other") { pc, phone, client ->
+        pc.cache.setUserExcluded("spotify:mine", true)
+        pc.cache.setUserExcluded("yt:anyone", true)
+
+        val reply = assertNotNull(client.syncCachedAudio(phone.document()).getOrThrow())
+
+        assertEquals(listOf("yt:anyone"), reply.declinedOwners)
+    }
+
+    @Test
     fun aYouTubeHeartCachedOnTheHubDownloadsVerifiedAndPlaysFromThePhoneCache() = scenario { pc, phone, client ->
         val track = ytTrack("aaa")
         pc.heart(track); phone.heart(track)
