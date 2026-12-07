@@ -1,6 +1,7 @@
 package com.universalmusic.player.data.db
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.universalmusic.player.data.history.Listen
 import com.universalmusic.player.data.history.ListeningHistory
 import com.universalmusic.player.data.history.PlayEvent
 import com.universalmusic.player.domain.model.ArtistRef
@@ -88,5 +89,27 @@ class PlayHistoryStoreTest {
             withTimeout(5_000) { history.history.first { it.onRepeat.isNotEmpty() } }
         }
         assertEquals(listOf("local:a" to 2), published.onRepeat.map { it.track.canonicalId to it.plays })
+    }
+
+    @Test
+    fun listensReturnsEveryKeptEventOldestFirstWithEachTracksMetadata() = runTest {
+        val first = track("local:first")
+        val second = track("spotify:second")
+        play(second, daysAgo = 1, listenedMs = 5_000, completed = false)
+        play(first, daysAgo = 3)
+        play(first, daysAgo = 2, listenedMs = 40_000, completed = false)
+
+        val log = store.listens()
+
+        assertEquals(
+            listOf(
+                Listen("local:first", now - 3 * DAY, 200_000, true),
+                Listen("local:first", now - 2 * DAY, 40_000, false),
+                Listen("spotify:second", now - DAY, 5_000, false),
+            ),
+            log.listens,
+        )
+        assertEquals(listOf(true, true, false), log.listens.map { it.counted })
+        assertEquals(setOf("local:first", "spotify:second"), log.tracks.map { it.canonicalId }.toSet())
     }
 }

@@ -5,6 +5,12 @@ import kotlinx.coroutines.flow.Flow
 
 expect fun currentTimeMillis(): Long
 
+/** This device's offset from UTC at [epochMs], daylight saving included. */
+expect fun localUtcOffsetMs(epochMs: Long): Long
+
+/** The listener's calendar day at [epochMs], counted in days since 1970-01-01. */
+fun localEpochDay(epochMs: Long): Long = (epochMs + localUtcOffsetMs(epochMs)).floorDiv(86_400_000L)
+
 /** Best-effort network reachability for download queue / availability labels. */
 
 expect fun isNetworkAvailable(): Boolean

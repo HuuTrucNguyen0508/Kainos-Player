@@ -30,6 +30,23 @@ data class PlayEvent(
     val completed: Boolean,
 )
 
+/** One listen as Smart mixes read it; the track's metadata is in [ListenLog.tracks]. */
+data class Listen(
+    val canonicalId: String,
+    val startedAtMs: Long,
+    val listenedMs: Long,
+    val completed: Boolean,
+) {
+    val counted: Boolean get() = completed || listenedMs >= COUNTED_PLAY_MS
+}
+
+/** Every listen still in history, oldest first, and the newest metadata of each track they name. */
+data class ListenLog(val listens: List<Listen>, val tracks: List<Track>) {
+    companion object {
+        val EMPTY = ListenLog(emptyList(), emptyList())
+    }
+}
+
 data class PlayCount(val track: Track, val plays: Int, val lastPlayedAtMs: Long)
 
 data class PlayHistory(
@@ -49,4 +66,6 @@ interface PlayHistoryStore {
     suspend fun record(event: PlayEvent, keepSinceMs: Long)
 
     suspend fun read(nowMs: Long): PlayHistory
+
+    suspend fun listens(): ListenLog
 }
