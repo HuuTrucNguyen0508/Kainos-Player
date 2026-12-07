@@ -407,11 +407,12 @@ class DesktopPlaybackEngine internal constructor(
         // A local file's own duration beats the scanned one and its tags carry ReplayGain. A stream
         // has neither to offer: ffprobe on it is a network fetch that held mpv back up to 5 s.
         val local = isLocalMediaUrl(url)
-        val (durationMs, replayGain) = coroutineScope {
+        val (durationMs, replayGain, sampleRateHz) = coroutineScope {
+            val sampleRate = if (local) async(Dispatchers.IO) { runInterruptible { runtime.probeSampleRateHz(url) } } else null
             val replayGain = if (local) async(Dispatchers.IO) { runInterruptible { runtime.probeReplayGain(url) } } else null
             val durationMs = if (!local && suppliedDuration != null) suppliedDuration
                 else runInterruptible(Dispatchers.IO) { runtime.probeDurationMs(url) } ?: suppliedDuration
-            durationMs to replayGain?.await()
+            Triple(durationMs, replayGain?.await(), sampleRate?.await())
         }
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         // Only local files get the filter, so levelling never claims gain on a stream.
@@ -425,6 +426,7 @@ class DesktopPlaybackEngine internal constructor(
                 transport.replayGain = VolumeLevelling.choose(replayGain, analysed)
             }
             transport.eq = eq
+            transport.sampleRateHz = sampleRateHz ?: transport.quality?.sampleRateHz?.takeIf { it > 0 }
             filterAtLaunch = transport.levelFilterLocked()
             val seamless = gapless.canJoin(url)
             val warm = if (seamless && runtime === SystemDesktopPlaybackRuntime) DesktopPlaybackWarmup.take() else null

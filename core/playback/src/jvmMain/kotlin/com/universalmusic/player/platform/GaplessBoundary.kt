@@ -165,7 +165,7 @@ internal class GaplessBoundary(
                                     playlist.nextDuration = duration
                                 }
                                 val filter = synchronized(transport.lock) {
-                                    levellingFilter(transport.levellingEnabled, replayGain, eq.takeIf { transport.equalizerEnabled })
+                                    levellingFilter(transport.levellingEnabled, replayGain, eq.takeIf { transport.equalizerEnabled }, transport.sampleRateHz)
                                 }
                                 // Named: mpv 0.38 put an index before the options, and older mpv rejects it positionally.
                                 val id = runtime.loadEntry(

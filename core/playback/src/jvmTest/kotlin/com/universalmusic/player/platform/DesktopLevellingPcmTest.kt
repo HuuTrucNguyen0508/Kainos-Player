@@ -90,6 +90,7 @@ class DesktopLevellingPcmTest {
         loudness: LoudnessLookup = LoudnessLookup.None,
         equalizer: EqualizerLookup = EqualizerLookup.None,
         eq: Boolean = true,
+        framesPerFile: Int = FRAMES,
         whilePlaying: suspend (PlayerSession, (String) -> String?) -> Unit = { _, _ -> },
     ): Run = runBlocking {
         val output = File(root, "out-${System.nanoTime()}.raw")
@@ -100,7 +101,7 @@ class DesktopLevellingPcmTest {
             override fun startProcess(command: List<String>): Process {
                 spawns++
                 // A reopened output would truncate the file and fail the sample count.
-                return FlushingOnStop(output, 4L * FRAMES * files.size, ProcessBuilder(command.filter { it != "--really-quiet" } +
+                return FlushingOnStop(output, 4L * framesPerFile * files.size, ProcessBuilder(command.filter { it != "--really-quiet" } +
                     listOf("--no-config", "--ao=pcm", "--ao-pcm-waveheader=no", "--ao-pcm-file=${output.absolutePath}",
                         "--audio-format=float", "--audio-channels=mono", "--af-pre=@pace:lavfi=[arealtime]"))
                     .redirectOutput(File(root, "mpv-$spawns.log")).redirectErrorStream(true).start())
@@ -260,6 +261,18 @@ class DesktopLevellingPcmTest {
         val run = render(listOf(file), levelling = false,
             equalizer = EqualizerLookup { EqCurve(List(EqBands.COUNT) { 4.0 }) })
         assertEquals(0.9, peak(run.pcm, FRAMES / 2, FRAMES), 0.015, "Steady peak after EQ")
+    }
+
+    @Test fun aBandAtOrNearNyquistDoesNotAttenuateTheFileInMpv() {
+        for (rate in listOf(32_000, 35_200)) {
+            val file = File(root, "low-rate-$rate.flac")
+            assertEquals(0, ProcessBuilder("ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=1000:sample_rate=$rate:duration=$SECONDS", "-c:a", "flac", file.absolutePath)
+                .inheritIO().start().waitFor())
+            val run = render(listOf(file), levelling = false, framesPerFile = rate * SECONDS,
+                equalizer = EqualizerLookup { EqCurve.Flat.withBand(9, 12.0) })
+            assertEquals(UNITY, peak(run.pcm, run.pcm.size / 2, run.pcm.size), 0.0006, "PCM peak at $rate Hz")
+        }
     }
 
     @Test fun eachFileGetsItsOwnCurveFromItsFirstGaplessSample() {

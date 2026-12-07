@@ -159,6 +159,16 @@ class LevellingAudioProcessorTest {
         }
     }
 
+    @Test fun aBandAtOrNearNyquistLeavesPcmUnchanged() {
+        val samples = shortArrayOf(16_384, -8_192, 4_096, -16_384)
+        for (rate in listOf(32_000, 35_200)) {
+            processor.stage(eqItem("/m/low-rate.flac", EqCurve.Flat.withBand(9, 12.0)))
+            processor.configure(AudioProcessor.AudioFormat(rate, 2, C.ENCODING_PCM_16BIT))
+            processor.flush()
+            assertArrayEquals("PCM at $rate Hz", samples, process(*samples))
+        }
+    }
+
     @Test fun anEditReachesOnlyTheItemPlayingAndEndsWithIt() {
         startFloat(eqItem("/m/a.flac", curve(5 to -6.0)))
         val phase = intArrayOf(0)

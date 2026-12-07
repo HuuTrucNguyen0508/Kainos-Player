@@ -165,8 +165,11 @@ object PeakingEq {
     /** A band whose centre is this close to Nyquist is left out, as a peaking filter there is ill-formed. */
     private const val MAX_CENTRE_OF_SAMPLE_RATE = 0.45
 
+    fun supportsCentre(centreHz: Double, sampleRate: Double): Boolean =
+        centreHz < MAX_CENTRE_OF_SAMPLE_RATE * sampleRate
+
     fun design(centreHz: Double, gainDb: Double, sampleRate: Double): Biquad {
-        if (gainDb == 0.0 || centreHz >= MAX_CENTRE_OF_SAMPLE_RATE * sampleRate) return Biquad.Identity
+        if (gainDb == 0.0 || !supportsCentre(centreHz, sampleRate)) return Biquad.Identity
         val a = 10.0.pow(gainDb / 40)
         val w0 = 2 * PI * centreHz / sampleRate
         val alpha = sin(w0) * sinh(ln(2.0) / 2 * BANDWIDTH_OCTAVES * w0 / sin(w0))
