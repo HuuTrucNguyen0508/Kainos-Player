@@ -223,7 +223,6 @@ class AppContainer(
         deviceIdProvider = { _settings.value.homeLanSyncDeviceId ?: "local" },
         localTrackCatalog = { local.libraryTracks.value },
     )
-    val backup = KainosBackupService(library, kainosPlaylists, { _settings.value }, { transform -> updateSettings(transform) })
     val matcher = TrackMatcher()
     private val sampleUnavailable = MutableStateFlow(ProviderState.UNAVAILABLE)
     val local = LocalMusicProvider(
@@ -254,6 +253,13 @@ class AppContainer(
     private val equalizerLoaded = scope.async {
         runCatching { equalizer.load() }.logged("Equalizer", "stored curves could not be read")
     }
+    val backup = KainosBackupService(
+        library, kainosPlaylists, { _settings.value }, { transform -> updateSettings(transform) },
+        equalizer, equalizerSubjects = {
+            equalizerLoaded.await()
+            local.loudnessSubjects()
+        },
+    )
     private val eqPass = LocalEqPass(createLocalEqAnalyzer(), equalizer)
     private val eqSync = object : EqSyncPort {
         override fun export(deviceId: String) = equalizer.export(deviceId, local.loudnessSubjects())
@@ -800,6 +806,7 @@ class AppContainer(
     /** Restores [file], then maps its portable local hearts and playlist entries onto files in the library. */
     suspend fun restoreBackup(file: KainosBackupFile): BackupRestoreCounts {
         val counts = backup.restore(file)
+        if (counts.equalizerEditsMerged > 0) player.refreshEqualizer()
         rematchLocalHeartsByFileName()
         rematchPlaylistLocalsByFileName()
         return counts

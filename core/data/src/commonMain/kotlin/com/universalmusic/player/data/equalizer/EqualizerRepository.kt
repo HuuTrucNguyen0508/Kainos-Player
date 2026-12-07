@@ -105,12 +105,13 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
     fun analysedCount(subjects: List<LoudnessSubject>): Int = subjects.count { stored(it.location)?.autoOrigin != null }
 
     /** This device's analyses and every edit of [subjects], for a Home sync peer. */
-    fun export(deviceId: String, subjects: List<LoudnessSubject>): EqSyncDocument = exportEq(deviceId, ::stored, subjects)
+    fun export(deviceId: String, subjects: List<LoudnessSubject>, includeAuto: Boolean = true): EqSyncDocument =
+        exportEq(deviceId, ::stored, subjects, includeAuto)
 
-    /** Stores what [remote] sent about this device's [subjects]; returns how many rows changed. */
-    suspend fun import(remote: EqSyncDocument, subjects: List<LoudnessSubject>): Int = writes.withLock {
+    /** Counts the edits and analyses from [remote] newer than this device's, and writes them when [apply] is true. */
+    suspend fun import(remote: EqSyncDocument, subjects: List<LoudnessSubject>, apply: Boolean = true): Int = writes.withLock {
         val received = importEq(remote, subjects, ::stored)
-        writeRows(received.map { it.copy(location = eqLocationKey(it.location)) })
+        if (apply) writeRows(received.map { it.copy(location = eqLocationKey(it.location)) })
         received.size
     }
 }

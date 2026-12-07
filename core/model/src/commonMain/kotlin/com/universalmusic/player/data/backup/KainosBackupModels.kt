@@ -7,6 +7,7 @@ import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.data.settings.FolioTint
 import com.universalmusic.player.data.settings.SkinChoice
 import com.universalmusic.player.data.settings.ThemeMode
+import com.universalmusic.player.data.sync.EqSyncEntry
 import com.universalmusic.player.domain.model.SourceSelectionMode
 import com.universalmusic.player.domain.model.TrackSort
 import kotlinx.serialization.Serializable
@@ -29,6 +30,8 @@ const val KAINOS_BACKUP_VERSION = 1
  *   here comes back with a new revision.
  * - Pins: those whose kind and target are not pinned yet are appended after the current pins.
  * - Preferences: each value in the file replaces the current one.
+ * - Equalizer edits: match files already in the local library using Home sync identities. The newest
+ *   stamped edit wins, including resets to auto. Analysis is separate from the user's edits.
  * Restoring the same file again changes nothing.
  */
 @Serializable
@@ -43,6 +46,7 @@ data class KainosBackupFile(
     val playlists: List<PersistedKainosPlaylist> = emptyList(),
     val homePins: List<PersistedHomePin> = emptyList(),
     val preferences: BackupPreferences = BackupPreferences(),
+    val equalizerEdits: List<EqSyncEntry> = emptyList(),
 )
 
 /** Settings that are neither secret nor tied to this device. A null value leaves the setting alone. */
@@ -137,7 +141,9 @@ data class BackupRestoreCounts(
     val preferencesChanged: Int = 0,
     /** Spotify hearts and pins left out because this device is on another Spotify account or none. */
     val spotifySkipped: Int = 0,
+    val equalizerEditsMerged: Int = 0,
 ) {
     val changes: Int
-        get() = heartsAdded + playlistsAdded + playlistsUpdated + playlistsRestored + pinsAdded + preferencesChanged
+        get() = heartsAdded + playlistsAdded + playlistsUpdated + playlistsRestored + pinsAdded +
+            preferencesChanged + equalizerEditsMerged
 }

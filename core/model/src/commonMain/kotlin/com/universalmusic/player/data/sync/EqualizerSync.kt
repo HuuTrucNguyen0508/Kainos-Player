@@ -45,14 +45,19 @@ data class EqSyncEntry(
 )
 
 /** This device's own analyses and every known edit of the library files in [subjects]. */
-fun exportEq(deviceId: String, rows: (String) -> StoredEq?, subjects: List<LoudnessSubject>): EqSyncDocument {
+fun exportEq(
+    deviceId: String,
+    rows: (String) -> StoredEq?,
+    subjects: List<LoudnessSubject>,
+    includeAuto: Boolean = true,
+): EqSyncDocument {
     val nameCounts = subjects.mapNotNull { it.fileName }.groupingBy { it }.eachCount()
     return EqSyncDocument(
         deviceId = deviceId,
         entries = subjects.mapNotNull { subject ->
             val row = rows(subject.location) ?: return@mapNotNull null
             val fileName = subject.fileName ?: return@mapNotNull null
-            val auto = row.eq.auto?.takeIf { row.measuredFor(subject) }
+            val auto = row.eq.auto?.takeIf { includeAuto && row.measuredFor(subject) }
             val edited = row.eq.customEditedAtMs
             if (auto == null && edited == null) return@mapNotNull null
             EqSyncEntry(

@@ -1,9 +1,13 @@
 package com.universalmusic.player.data.backup
 
+import com.universalmusic.player.data.equalizer.EqOrigin
+import com.universalmusic.player.data.equalizer.EqualizerRepository
+import com.universalmusic.player.data.equalizer.StoredEq
 import com.universalmusic.player.data.library.HomePinKind
 import com.universalmusic.player.data.library.LibraryRepository
 import com.universalmusic.player.data.library.UserLibrarySnapshot
 import com.universalmusic.player.data.library.UserLibraryStore
+import com.universalmusic.player.data.loudness.LoudnessSubject
 import com.universalmusic.player.data.playlist.KainosPlaylistRepository
 import com.universalmusic.player.data.playlist.KainosPlaylistStore
 import com.universalmusic.player.data.playlist.KainosPlaylistsSnapshot
@@ -19,6 +23,8 @@ import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.PlaybackSource
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.TrackEq
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -66,6 +72,43 @@ class KainosBackupServiceTest {
         assertEquals("spotify-user", file.spotifyAccountId)
         assertEquals(ThemeMode.DARK, file.preferences.themeMode)
         assertEquals(FolioTint.NORD, file.preferences.tint)
+    }
+
+    @Test
+    fun customEqualizerEditsAreBackedUpWithPortableIdentityAndRevision() = runTest {
+        val curve = EqCurve.Flat.withBand(5, -6.0)
+        val resetPath = "/home/alice/Music/Gone.flac"
+        val sourceWithReset = device("pc", catalog = listOf(songA, missingSong))
+        sourceWithReset.equalizer.edit("/home/alice/Music/Song A.flac", curve, 100)
+        sourceWithReset.equalizer.edit(resetPath, null, 200)
+        val auto = EqCurve.Flat.withBand(2, 4.0)
+        sourceWithReset.equalizer.record(listOf(StoredEq("/home/alice/Music/Song A.flac", null, null, EqOrigin.MEASURED,
+            TrackEq(auto = auto))))
+
+        val json = encodeKainosBackup(sourceWithReset.service.export())
+        assertTrue(curve.encode() in json, "The backup must contain the saved curve")
+        assertFalse("/home/alice" in json)
+        val file = decodeKainosBackup(json)
+        val entries = file.equalizerEdits.associateBy { it.contentKey }
+        assertEquals(100L, entries[keyA]?.customEditedAtMs)
+        assertEquals(200L, entries[keyGone]?.customEditedAtMs)
+        assertTrue(file.equalizerEdits.all { it.auto == null })
+
+        val targetPath = "/storage/Music/Renamed.flac"
+        val target = device("phone", catalog = listOf(songA.copy(sources = listOf(localSource(targetPath))), missingSong))
+        target.equalizer.edit(resetPath, curve, 50)
+        val preview = target.service.preview(file)
+        assertEquals(2, preview.equalizerEditsMerged)
+        assertEquals(2, preview.changes)
+        assertEquals(curve, target.equalizer.equalizerOf(resetPath), "Preview leaves saved curves alone")
+        assertEquals(2, target.service.restore(file).equalizerEditsMerged)
+        assertEquals(TrackEq(custom = curve, customEditedAtMs = 100), target.equalizer.stored(targetPath)?.eq)
+        assertEquals(TrackEq(customEditedAtMs = 200), target.equalizer.stored(resetPath)?.eq)
+
+        val newer = EqCurve.Flat.withBand(3, -4.0)
+        target.equalizer.edit(targetPath, newer, 300)
+        assertEquals(0, target.service.restore(file).equalizerEditsMerged)
+        assertEquals(newer, target.equalizer.equalizerOf(targetPath))
     }
 
     @Test
@@ -267,7 +310,17 @@ private class Device(
         localTrackCatalog = { catalog }, onFavoriteChanged = { track, on -> if (on) hearted += track.canonicalId })
     val playlists = KainosPlaylistRepository(scope = scope, store = playlistStore, clock = { clock },
         deviceIdProvider = { deviceId }, localTrackCatalog = { catalog })
-    val service = KainosBackupService(library, playlists, { settings }, { transform -> settings = transform(settings) }, { clock })
+    val equalizer = EqualizerRepository(null)
+    val service = KainosBackupService(
+        library, playlists, { settings }, { transform -> settings = transform(settings) },
+        equalizer, equalizerSubjects = {
+            catalog.mapNotNull { track ->
+                val location = (track.sources.firstOrNull()?.handle as? PlaybackHandle.Url)?.url ?: return@mapNotNull null
+                LoudnessSubject(location, null, null, contentKey = track.localContentKey, fileName = location.substringAfterLast('/'))
+            }
+        },
+        clock = { clock },
+    )
 
     fun fill() {
         library.toggleFavorite(songA)
