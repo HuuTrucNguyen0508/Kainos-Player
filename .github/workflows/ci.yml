@@ -35,7 +35,7 @@ jobs:
         run: |
           chmod +x gradlew
           # The shallow checkout counts one commit. CI artifacts are never shipped.
-          ./gradlew jvmTest :core:playback:testAndroidHostTest :core:data:verifyCommonMainKainosDatabaseMigration :desktopApp:createDistributable :androidApp:assembleDebug :androidApp:assembleOptimized :androidApp:lintDebug -PkainosVersionCode=${{ github.run_number }} --stacktrace
+          ./gradlew jvmTest :core:playback:testAndroidHostTest :sync:testAndroidHostTest :core:data:verifyCommonMainKainosDatabaseMigration :desktopApp:createDistributable :androidApp:assembleDebug :androidApp:assembleOptimized :androidApp:lintDebug -PkainosVersionCode=${{ github.run_number }} --stacktrace
 
       - name: Launcher, release gate and trace score tests
         run: |

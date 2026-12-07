@@ -104,7 +104,7 @@ Run the checks with the commands under **Development and diagnostics** in the [R
 
 ```bash
 export JAVA_HOME="$HOME/.jdks/temurin-17"
-./gradlew jvmTest :core:playback:testAndroidHostTest :core:data:verifyCommonMainKainosDatabaseMigration :androidApp:assembleDebug :desktopApp:createDistributable --console=plain
+./gradlew jvmTest :core:playback:testAndroidHostTest :sync:testAndroidHostTest :core:data:verifyCommonMainKainosDatabaseMigration :androidApp:assembleDebug :desktopApp:createDistributable --console=plain
 ```
 
 Build serially. Do not take over the owner's display or playback for tests: use a private Xvfb (`scripts/perf/private_xvfb.py`) for UI proof. Install on the phone with `adb -t <transport> install -r` (re-list transports first; never uninstall).
