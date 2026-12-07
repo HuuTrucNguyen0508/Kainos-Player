@@ -21,8 +21,15 @@ suspend fun cachedAudioDocument(deviceId: String, library: LibraryRepository, co
     val tracks = library.savedTracks.value.associateBy { it.canonicalId }
     val offers = copies.offers { id -> tracks[id]?.let { it.title to it.artistLine } }
         .filter { it.ownerCanonicalId in favorites && cachedAudioMayCross(it.ownerCanonicalId, account, account) }
-    val declined = copies.declinedOwners().filter { cachedAudioMayCross(it, account, account) }.sorted()
+    // Only hearted owners: a removal outlives the account that hearted it, and must not reach the next one.
+    val declined = copies.declinedOwners().filter { it in favorites && cachedAudioMayCross(it, account, account) }.sorted()
     return CachedAudioSyncDocument(deviceId, account, offers, copies.heldOwners().sorted(), declined)
+}
+
+/** What of this document a peer on [peerAccount] may see: Spotify offers and removals only on the same account. */
+fun CachedAudioSyncDocument.forPeer(peerAccount: String?): CachedAudioSyncDocument {
+    fun crosses(owner: String) = cachedAudioMayCross(owner, spotifyAccountId, peerAccount)
+    return copy(offers = offers.filter { crosses(it.ownerCanonicalId) }, declinedOwners = declinedOwners.filter(::crosses))
 }
 
 /**
@@ -141,12 +148,7 @@ class CachedAudioHost(
             peers[peer.deviceId] = PeerView(remote.spotifyAccountId, remote.offers.associateBy { it.ownerCanonicalId })
         }
         val local = cachedAudioDocument(hubDeviceId(), library, copies)
-        fun crosses(owner: String) = cachedAudioMayCross(owner, local.spotifyAccountId, remote.spotifyAccountId)
-        val reply = local.copy(
-            offers = local.offers.filter { crosses(it.ownerCanonicalId) },
-            declinedOwners = local.declinedOwners.filter(::crosses),
-        )
-        return HubAnswer(200, json.encodeToString(reply))
+        return HubAnswer(200, json.encodeToString(local.forPeer(remote.spotifyAccountId)))
     }
 
     /** Size of the served file, or null (404) when this owner's file is not one the peer may read. */

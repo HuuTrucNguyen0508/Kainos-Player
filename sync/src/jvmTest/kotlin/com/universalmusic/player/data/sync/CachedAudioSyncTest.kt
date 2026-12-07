@@ -77,12 +77,38 @@ class CachedAudioSyncTest {
 
     @Test
     fun theHubNamesARemovedSpotifyMatchOnlyToAPeerOnTheSameAccount() = scenario(pcAccount = "acct", phoneAccount = "other") { pc, phone, client ->
+        pc.heart(spotifyTrack("mine")); pc.heart(ytTrack("anyone"))
         pc.cache.setUserExcluded("spotify:mine", true)
         pc.cache.setUserExcluded("yt:anyone", true)
 
         val reply = assertNotNull(client.syncCachedAudio(phone.document()).getOrThrow())
 
         assertEquals(listOf("yt:anyone"), reply.declinedOwners)
+    }
+
+    @Test
+    fun aRemovalLeftFromAnEarlierSpotifyAccountIsNotSentToTheNextOne() = scenario(pcAccount = "bob", phoneAccount = "bob") { pc, phone, client ->
+        // Removed while another account was signed in; that account's hearts are gone, its removal is not.
+        pc.cache.setUserExcluded("spotify:alice-track", true)
+        pc.heart(spotifyTrack("bob-track"))
+        pc.cache.setUserExcluded("spotify:bob-track", true)
+
+        val reply = assertNotNull(client.syncCachedAudio(phone.document()).getOrThrow())
+
+        assertEquals(listOf("spotify:bob-track"), reply.declinedOwners)
+    }
+
+    @Test
+    fun aDeviceSendsItsSpotifyOffersAndRemovalsOnlyToAPeerOnTheSameAccount() {
+        val offer = CachedAudioOffer(ownerCanonicalId = "spotify:s", fileToken = "f.m4a", sizeBytes = 1, youtubeVideoId = "v")
+        val document = CachedAudioSyncDocument("phone", "bob", listOf(offer, offer.copy(ownerCanonicalId = "yt:y")), emptyList(),
+            listOf("spotify:gone", "yt:gone"))
+        for (peer in listOf("alice", null)) {
+            val sent = document.forPeer(peer)
+            assertEquals(listOf("yt:y"), sent.offers.map { it.ownerCanonicalId }, "peer $peer")
+            assertEquals(listOf("yt:gone"), sent.declinedOwners, "peer $peer")
+        }
+        assertEquals(document, document.forPeer("bob"))
     }
 
     @Test

@@ -506,7 +506,7 @@ class HomeLanSyncService(
                         // Null when this side or the peer does not sync cached audio.
                         val plannedAudio = cachedAudio?.let { copies ->
                             val local = cachedAudioDocument(deviceId, library, copies)
-                            client.syncCachedAudio(local).getOrThrow()
+                            client.syncCachedAudio(local.forPeer(remoteHearts.spotifyAccountId)).getOrThrow()
                                 ?.let { remote -> planCachedAudioTransfers(local, remote, library.favoriteIds.value) }
                         }
                         val rematchedPortable = rematchLocalHearts()
