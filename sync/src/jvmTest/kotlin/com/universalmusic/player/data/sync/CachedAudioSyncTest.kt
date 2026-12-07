@@ -120,7 +120,7 @@ class CachedAudioSyncTest {
         val pending = phone.plan(client)
         assertEquals(listOf(VaultCopyDirection.TO_LOCAL), pending.map { it.direction })
         assertEquals("Download offline copy: Song aaa · Artist", pending.single().label)
-        assertEquals("Copied Song aaa", phone.execute(client, pending.single()))
+        assertEquals(CachedAudioTransferOutcome(true, "Copied Song aaa"), phone.execute(client, pending.single()))
 
         val entry = assertNotNull(phone.cache.get("yt:aaa"))
         val copied = File(java.net.URI(entry.localUri))
@@ -247,7 +247,8 @@ class CachedAudioSyncTest {
                 client.downloadCachedAudio(owner, token, offset, length).also { chunks++ }
         }
         val outcome = phone.execute(counting, pending)
-        assertContains(outcome, "Removed from offline copies")
+        assertFalse(outcome.copied)
+        assertContains(outcome.message, "Removed from offline copies")
         assertEquals(0, chunks, "a removed copy must not use the network")
         assertNull(phone.cache.get(track.canonicalId))
         assertTrue(phone.cache.isUserExcluded(track.canonicalId))
@@ -267,7 +268,8 @@ class CachedAudioSyncTest {
 
         val outcome = phone.execute(clearing, phone.plan(client).single())
 
-        assertContains(outcome, "Skipped Song kkk")
+        assertFalse(outcome.copied)
+        assertContains(outcome.message, "Skipped Song kkk")
         assertNull(phone.cache.get("yt:kkk"))
         assertTrue(phone.audioFiles().isEmpty())
         assertTrue(phone.incoming().isEmpty())
@@ -289,7 +291,8 @@ class CachedAudioSyncTest {
 
         val outcome = phone.execute(client, pending)
 
-        assertContains(outcome, "Skipped Song lll")
+        assertFalse(outcome.copied)
+        assertContains(outcome.message, "Skipped Song lll")
         withTimeout(5_000) { while (phone.cache.allEntries().isNotEmpty() || phone.audioFiles().isNotEmpty()) delay(10) }
         assertFalse(phone.library.savedTracks.value.single().sources.any {
             it.providerTrackId.startsWith(HEARTED_AUDIO_CACHE_PROVIDER_PREFIX)

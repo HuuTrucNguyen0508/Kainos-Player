@@ -35,7 +35,7 @@ internal fun SettingsAdvancedSection(presenter: SettingsAdvancedPresenter, syncP
         Text("Version: ${appVersionLabel()}", style = MaterialTheme.typography.bodyMedium)
         Text("Platform: ${platformLabel()}", style = MaterialTheme.typography.bodyMedium)
         Text(
-            "Metadata cache stores titles and artwork only. Hearted YouTube tracks (and Spotify hearts via a YouTube match) download audio for offline play. Spotify DRM audio is never stored. App favorites are not written back to Spotify Liked.",
+            "Metadata cache stores titles and artwork only. Hearted YouTube tracks (and Spotify hearts via a YouTube match) download audio for offline play. Clearing hearted audio keeps those songs off this device: they stop downloading, and Home sync stops copying them here, until you tap Download on a song in Settings → Downloads. App favorites are not written back to Spotify Liked.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

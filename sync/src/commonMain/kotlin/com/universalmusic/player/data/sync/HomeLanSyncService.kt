@@ -651,7 +651,7 @@ class HomeLanSyncService(
         client: HomeLanSyncClient,
         transfer: PendingCachedAudioTransfer,
         onProgress: suspend (detail: String, transferred: Long, total: Long) -> Unit,
-    ): String {
+    ): CachedAudioTransferOutcome {
         val owner = transfer.offer.ownerCanonicalId
         return executeCachedAudioTransfer(copies, client, transfer, { library.isFavorite(owner) }, onProgress)
     }
@@ -669,38 +669,40 @@ class HomeLanSyncService(
         val audioBatch = _status.value.pendingCachedAudio.filter { only == null || it.key in only }
         val batchSize = vaultBatch.size + audioBatch.size
         if (batchSize == 0) return Result.success("No pending transfers")
-        class Item(val name: String, val copy: suspend (HomeLanSyncClient, suspend (String, Long, Long) -> Unit) -> Unit,
+        // copy returns why a file was deliberately not copied, or null once it is there.
+        class Item(val name: String, val copy: suspend (HomeLanSyncClient, suspend (String, Long, Long) -> Unit) -> String?,
             val done: (HomeLanSyncStatus) -> HomeLanSyncStatus)
         runCatching {
             if (vaultBatch.isNotEmpty()) require(vaultStore.isConfigured()) { "Vault not configured" }
             val copies = cachedAudio
             if (audioBatch.isNotEmpty()) requireNotNull(copies) { "Cached audio sync is unavailable" }
             val items = vaultBatch.map { transfer ->
-                Item(transfer.relPath, { client, progress -> executeVaultTransfer(vaultStore, client, transfer, onProgress = progress) }) {
+                Item(transfer.relPath, { client, progress -> executeVaultTransfer(vaultStore, client, transfer, onProgress = progress); null }) {
                     it.copy(pendingTransfers = it.pendingTransfers.filterNot { t ->
                         t.relPath == transfer.relPath && t.direction == transfer.direction
                     })
                 }
             } + audioBatch.map { transfer ->
                 Item(transfer.offer.title.ifBlank { transfer.offer.ownerCanonicalId },
-                    { client, progress -> copyCachedAudio(copies!!, client, transfer, progress) }) {
+                    { client, progress -> copyCachedAudio(copies!!, client, transfer, progress).takeUnless { it.copied }?.message }) {
                     it.copy(pendingCachedAudio = it.pendingCachedAudio - transfer)
                 }
             }
             var transferred = 0
             var vaultTransferred = 0
             val failures = mutableListOf<String>()
+            val skipNotes = mutableListOf<String>()
             var consecutiveFailures = 0
             withVaultSyncForeground("Vault transfer") {
                 clientFactory(target).use { client ->
                     for ((index, item) in items.withIndex()) {
                         if (consecutiveFailures >= VAULT_BATCH_MAX_CONSECUTIVE_FAILURES) break
                         try {
-                            item.copy(client) { detail, done, total ->
+                            val skipNote = item.copy(client) { detail, done, total ->
                                 reportVaultProgress("${index + 1}/$batchSize · $detail", done, total)
                             }
-                            transferred++
-                            if (index < vaultBatch.size) vaultTransferred++
+                            if (skipNote != null) skipNotes += skipNote else transferred++
+                            if (skipNote == null && index < vaultBatch.size) vaultTransferred++
                             consecutiveFailures = 0
                             _status.update(item.done)
                         } catch (cancelled: CancellationException) {
@@ -718,9 +720,11 @@ class HomeLanSyncService(
             }
             val summary = buildString {
                 append("Transferred $transferred of $batchSize")
+                if (skipNotes.isNotEmpty()) append(", ${skipNotes.size} skipped")
                 if (failures.isNotEmpty()) append(", ${failures.size} failed")
-                val notTried = batchSize - transferred - failures.size
+                val notTried = batchSize - transferred - skipNotes.size - failures.size
                 if (notTried > 0) append(", $notTried not tried")
+                skipNotes.firstOrNull()?.let { append(". $it") }
             }
             _status.update {
                 it.copy(

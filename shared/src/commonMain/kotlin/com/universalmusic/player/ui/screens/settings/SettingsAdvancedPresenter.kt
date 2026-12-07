@@ -56,7 +56,8 @@ internal class SettingsAdvancedPresenter(
             },
             clearAudio = {
                 val stats = container.clearHeartedAudioCache()
-                "Cleared hearted audio cache (${stats.entryCount} files, ${stats.bytesUsed / (1024 * 1024)} MiB)."
+                "Cleared hearted audio cache (${stats.entryCount} files, ${stats.bytesUsed / (1024 * 1024)} MiB). " +
+                    "These songs stay off this device until you tap Download on them."
             }, scope = scope,
         )
     }
