@@ -58,10 +58,22 @@ class KainosStorage(
         return withContext(Dispatchers.IO) { db.transactionWithResult { block(db) } }
     }
 
-    /** Runs [block] in one transaction: readers never see a half-written snapshot. */
+    /**
+     * Runs [block] in one transaction: readers never see a half-written snapshot.
+     *
+     * Takes the write lock before [block] (BEGIN IMMEDIATE; the JDBC driver only issues a deferred
+     * BEGIN): SQLite never waits on a read-to-write upgrade, so a block that reads first would fail
+     * at once with SQLITE_BUSY when another connection (GUI vs --hub-only) writes in between.
+     * Reads stay deferred: under WAL they never block.
+     */
     suspend fun <T> write(block: (KainosDatabase) -> T): T {
         val db = database()
-        return withContext(Dispatchers.IO) { db.transactionWithResult { block(db) } }
+        return withContext(Dispatchers.IO) {
+            db.transactionWithResult {
+                db.storageMetaQueries.takeWriteLock()
+                block(db)
+            }
+        }
     }
 
     private suspend fun database(): KainosDatabase = mutex.withLock {

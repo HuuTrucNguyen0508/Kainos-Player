@@ -69,18 +69,18 @@ fun homeLanConfigDir(dataDir: Path = DesktopIsolation.current.dataDir): Path = c
 private val kainosStorage by lazy {
     KainosStorage(
         openDriver = {
-            JdbcSqliteDriver(
-                "jdbc:sqlite:" + (configDir() / "kainos.db"),
-                Properties().apply {
-                    put("foreign_keys", "true")
-                    put("journal_mode", "WAL")
-                },
-                KainosDatabase.Schema,
-            )
+            JdbcSqliteDriver("jdbc:sqlite:" + (configDir() / "kainos.db"), kainosSqliteProperties(), KainosDatabase.Schema)
         },
         legacy = JvmLegacyJsonSource(configDir()),
         clock = ::currentTimeMillis,
     )
+}
+
+internal fun kainosSqliteProperties() = Properties().apply {
+    put("foreign_keys", "true")
+    put("journal_mode", "WAL")
+    // The GUI and a --hub-only process share this file; KainosStorage.write waits on this.
+    put("busy_timeout", "5000")
 }
 
 actual fun createHttpClient(): HttpClient = HttpClient(CIO) {

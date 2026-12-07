@@ -389,7 +389,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
             envelope = json.loads(body.decode("utf-8"))
             if not cfg.skip_alexa_signature_verify:
                 verify_timestamp((envelope.get("request") or {}).get("timestamp"))
-            verify_application_id(envelope, cfg.alexa_skill_id)
+            # create_app allows an empty skill ID only in loopback dev mode.
+            if cfg.alexa_skill_id or not cfg.skip_alexa_signature_verify:
+                verify_application_id(envelope, cfg.alexa_skill_id)
         except AlexaVerificationError as exc:
             logger.warning(
                 "alexa_reject request_id=%s category=%s",

@@ -219,7 +219,7 @@ class DesktopHomeLanSyncHub(
                         call.pairedPeer() ?: return@post
                         touchActivity()
                         val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
-                        val remote = json.decodeFromString<HeartsSyncDocument>(body)
+                        val remote = call.decodeOrRespondBadRequest<HeartsSyncDocument>(body) ?: return@post
                         val localAfter = config.onHearts(remote).forPeerSpotifyAccount(remote.spotifyAccountId)
                         call.respondText(
                             json.encodeToString(if (path == HOME_LAN_SYNC_PATH_HEARTS) localAfter.forV1Sync() else localAfter),
@@ -232,7 +232,7 @@ class DesktopHomeLanSyncHub(
                         call.pairedPeer() ?: return@post
                         touchActivity()
                         val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
-                        val remote = json.decodeFromString<PlaylistsSyncDocument>(body)
+                        val remote = call.decodeOrRespondBadRequest<PlaylistsSyncDocument>(body) ?: return@post
                         val localAfter = config.onPlaylists(remote)
                         call.respondText(
                             json.encodeToString(if (path == HOME_LAN_SYNC_PATH_PLAYLISTS) localAfter.forV1Sync() else localAfter),
@@ -245,7 +245,7 @@ class DesktopHomeLanSyncHub(
                         call.pairedPeer() ?: return@post
                         touchActivity()
                         val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
-                        val remote = json.decodeFromString<HomePinsSyncDocument>(body)
+                        val remote = call.decodeOrRespondBadRequest<HomePinsSyncDocument>(body) ?: return@post
                         val localAfter = onHomePins(remote).forPeerSpotifyAccount(remote.spotifyAccountId)
                         call.respondText(json.encodeToString(localAfter), ContentType.Application.Json)
                     }
@@ -255,7 +255,7 @@ class DesktopHomeLanSyncHub(
                         call.pairedPeer() ?: return@post
                         touchActivity()
                         val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
-                        val remote = json.decodeFromString<LoudnessSyncDocument>(body)
+                        val remote = call.decodeOrRespondBadRequest<LoudnessSyncDocument>(body) ?: return@post
                         call.respondText(json.encodeToString(onLoudness(remote)), ContentType.Application.Json)
                     }
                 }
@@ -320,7 +320,7 @@ class DesktopHomeLanSyncHub(
                             return@post
                         }
                         val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
-                        val remote = json.decodeFromString<VaultIndexDocument>(body)
+                        val remote = call.decodeOrRespondBadRequest<VaultIndexDocument>(body) ?: return@post
                         vaultMutex.withLock {
                             val mergedTombs = mergeTombstones(store.loadTombstones(), remote.tombstones)
                             store.saveTombstones(mergedTombs)
@@ -483,6 +483,15 @@ class DesktopHomeLanSyncHub(
     private suspend fun ApplicationCall.respondAnswer(answer: HubAnswer, type: ContentType) =
         if (answer.status == HttpStatusCode.NoContent.value) respond(HttpStatusCode.NoContent)
         else respondText(answer.body, type, HttpStatusCode.fromValue(answer.status))
+
+    /** SerializationException is an IllegalArgumentException, so this covers malformed JSON and bad fields. */
+    private suspend inline fun <reified T> ApplicationCall.decodeOrRespondBadRequest(body: String): T? =
+        try {
+            json.decodeFromString<T>(body)
+        } catch (_: IllegalArgumentException) {
+            respondText("Malformed sync document", status = HttpStatusCode.BadRequest)
+            null
+        }
 
     private suspend inline fun <reified T> ApplicationCall.receivePairing(): T? {
         val declared = request.header(HttpHeaders.ContentLength)?.toLongOrNull()

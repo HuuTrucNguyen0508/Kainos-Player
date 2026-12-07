@@ -11,6 +11,8 @@ data class VaultFileEntry(
     /** Hex-encoded content hash when known; empty if not yet computed. */
     val contentHash: String = "",
     val contentKey: String? = null,
+    /** vh1: size + first 64 KiB, where tags live. lc1 covers only the tail, so a same-size retag keeps it. */
+    val headKey: String? = null,
 )
 
 @Serializable
@@ -119,7 +121,8 @@ fun mergeTombstones(local: List<VaultTombstone>, remote: List<VaultTombstone>): 
 }
 
 /**
- * Full content hashes take precedence; otherwise compare known lc1 keys.
+ * Full content hashes take precedence; otherwise compare known lc1 keys, plus vh1 head keys
+ * when both sides send them (older peers omit vh1 and keep the lc1 + size rule).
  *
  * Otherwise compare size only. Android SAF / DocumentsContract often truncates
  * [VaultFileEntry.mtimeMs] to whole seconds while desktop keeps milliseconds, so
@@ -130,6 +133,7 @@ fun sameContent(a: VaultFileEntry, b: VaultFileEntry): Boolean {
     if (a.contentHash.isNotBlank() && b.contentHash.isNotBlank()) {
         return a.contentHash == b.contentHash
     }
+    if (!a.headKey.isNullOrBlank() && !b.headKey.isNullOrBlank() && a.headKey != b.headKey) return false
     if (!a.contentKey.isNullOrBlank() && !b.contentKey.isNullOrBlank()) {
         return a.contentKey == b.contentKey && a.sizeBytes == b.sizeBytes
     }
@@ -144,4 +148,4 @@ fun String.normalizeVaultRelPath(): String =
         .filter { it.isNotEmpty() && it != "." && it != ".." }
         .joinToString("/")
 
-fun VaultIndexDocument.forV1Sync(): VaultIndexDocument = copy(entries = entries.map { it.copy(contentKey = null) })
+fun VaultIndexDocument.forV1Sync(): VaultIndexDocument = copy(entries = entries.map { it.copy(contentKey = null, headKey = null) })
