@@ -385,28 +385,84 @@ internal fun validateHeartedAudioLength(copied: Long, expected: Long?) {
     }
 }
 
-/** Shared HTTP copy validation used by the Android downloader. Call off the UI thread. */
-fun copyHeartedAudio(
-    connection: java.net.URLConnection,
+/** The server refused a piece of a hearted audio download. Worded like yt-dlp so failures sort the same way. */
+class HeartedAudioHttpException(val status: Int) :
+    java.io.IOException("HTTP Error $status while downloading the audio stream")
+
+/**
+ * yt-dlp's piece size for YouTube. Googlevideo trickles one whole-file request at about playback
+ * speed (32 KB/s measured 2026-12-02) but serves each 10 MiB `Range` at full line speed.
+ */
+const val HEARTED_AUDIO_RANGE_BYTES = 10L * 1024 * 1024
+
+private val contentRange = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
+
+/** One HTTP answer to a byte-range request, whatever client fetched it. Closing it releases the connection. */
+class HeartedAudioPiece(
+    val status: Int,
+    val contentRange: String?,
+    val contentLength: Long?,
+    val body: java.io.InputStream,
+    private val release: () -> Unit = { body.close() },
+) : java.io.Closeable {
+    override fun close() = release()
+}
+
+/**
+ * Copies a stream in [chunkBytes] pieces, each from [openRange] (first and last byte, inclusive),
+ * and checks the length against the server's total. A server that ignores `Range` and answers
+ * 200 sends the whole file in one go. Used by the Android downloader; call off the UI thread.
+ */
+fun copyHeartedAudioInRanges(
+    openRange: (first: Long, last: Long) -> HeartedAudioPiece,
     output: java.io.OutputStream,
     checkActive: () -> Unit,
     onProgress: ((Long, Long?) -> Unit)?,
+    chunkBytes: Long = HEARTED_AUDIO_RANGE_BYTES,
 ): Long {
-    connection.connectTimeout = 30_000
-    connection.readTimeout = 30_000
-    val expected = connection.contentLengthLong.takeIf { it >= 0 }
     var copied = 0L
-    connection.getInputStream().use { input ->
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-        while (true) {
-            checkActive()
-            val read = input.read(buffer)
-            if (read < 0) break
-            output.write(buffer, 0, read)
-            copied += read
-            onProgress?.invoke(copied, expected)
+    var total: Long? = null
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (total == null || copied < total) {
+        checkActive()
+        openRange(copied, copied + chunkBytes - 1).use { piece ->
+            val whole = when (piece.status) {
+                206 -> {
+                    val range = contentRange.matchEntire(piece.contentRange.orEmpty())
+                    require(range != null && range.groupValues[1].toLong() == copied) {
+                        "Audio server answered byte $copied with ${piece.contentRange}"
+                    }
+                    total = range.groupValues[3].toLongOrNull() ?: total
+                    false
+                }
+                200 -> {
+                    require(copied == 0L) { "Audio server dropped the byte range at $copied" }
+                    total = piece.contentLength?.takeIf { it >= 0 }
+                    true
+                }
+                else -> throw HeartedAudioHttpException(piece.status)
+            }
+            val before = copied
+            while (true) {
+                checkActive()
+                val read = piece.body.read(buffer)
+                if (read < 0) break
+                output.write(buffer, 0, read)
+                copied += read
+                onProgress?.invoke(copied, total)
+            }
+            if (whole) {
+                validateHeartedAudioLength(copied, total)
+                return copied
+            }
+            require(copied > before) { "Audio server sent an empty range at $copied" }
+            // No total in Content-Range ("*"): a short piece is the last one.
+            if (total == null && copied - before < chunkBytes) {
+                validateHeartedAudioLength(copied, null)
+                return copied
+            }
         }
     }
-    validateHeartedAudioLength(copied, expected)
+    validateHeartedAudioLength(copied, total)
     return copied
 }

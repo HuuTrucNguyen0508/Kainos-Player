@@ -15,6 +15,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.LoadEventInfo
@@ -53,7 +54,9 @@ class AndroidPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val levelling = LevellingAudioProcessor()
-        val exo = ExoPlayer.Builder(this, LevellingRenderersFactory(this, levelling)).build().apply {
+        val exo = ExoPlayer.Builder(this, LevellingRenderersFactory(this, levelling))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(streamDataSourceFactory(this)))
+            .build().apply {
             setWakeMode(C.WAKE_MODE_NETWORK)
             setAudioAttributes(audioAttributes, true)
             setHandleAudioBecomingNoisy(true)

@@ -21,6 +21,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
@@ -262,4 +263,52 @@ class HeartedAudioCacheTest {
             root.toFile().deleteRecursively()
         }
     }
+
+    @Test
+    fun noMatchFailuresFromTheOldMatcherAreSearchedAgainOnce() {
+        val root = createTempDirectory("kainos-hearted-legacy-no-match")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val cache = DefaultHeartedAudioCache(FileHeartedAudioCacheDisk(root))
+            val searches = mutableListOf<String>()
+            val service = HeartedAudioCacheService(scope, cache, NeverDownloads, youtubeSearch = { query ->
+                synchronized(searches) { searches += query }
+                emptyList()
+            })
+            fun spotify(id: String, title: String) = Track(
+                canonicalId = "spotify:$id",
+                title = title,
+                artists = listOf(ArtistRef("a", "Artist")),
+                sources = listOf(PlaybackSource(ProviderId.SPOTIFY, id, isPlayable = true,
+                    handle = PlaybackHandle.ProviderPlayback(ProviderId.SPOTIFY, id))),
+            )
+            runBlocking {
+                cache.recordFailure(HeartedCacheFailure("spotify:old", "No suitable YouTube match found.", 1, null, "PERMANENT"))
+                service.enqueueMissing(listOf(spotify("old", "Old")))
+                val deadline = System.currentTimeMillis() + 5_000
+                while (cache.failure("spotify:old")?.message == "No suitable YouTube match found." && System.currentTimeMillis() < deadline) delay(20)
+                while (synchronized(searches) { searches.isEmpty() } && System.currentTimeMillis() < deadline) delay(20)
+                assertEquals(listOf("Old Artist"), synchronized(searches) { searches.toList() })
+                while (cache.failure("spotify:old") == null && System.currentTimeMillis() < deadline) delay(20)
+                // The new failure carries the new text, so the next launch does not search again.
+                service.enqueueMissing(listOf(spotify("old", "Old")))
+                delay(200)
+                assertEquals(1, synchronized(searches) { searches.size })
+            }
+        } finally {
+            scope.cancel()
+            root.toFile().deleteRecursively()
+        }
+    }
+}
+
+/** Available, but no test using it reaches a download: the search finds nothing. */
+private object NeverDownloads : YouTubeAudioDownloader {
+    override fun isAvailable(): Boolean = true
+    override suspend fun downloadAudio(
+        videoId: String,
+        destinationDirectory: String,
+        fileBaseName: String,
+        onProgress: ((bytesCopied: Long, totalBytes: Long?) -> Unit)?,
+    ): YouTubeDownloadResult = error("unexpected download of $videoId")
 }

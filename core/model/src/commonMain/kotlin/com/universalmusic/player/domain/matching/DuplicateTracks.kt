@@ -140,6 +140,25 @@ object DuplicateTracks {
         }
     }
 
+    /**
+     * True when [upload], a YouTube video from any channel, is titled "Artist - Song" with [seed]'s
+     * primary artist and song and runs within [DURATION_TOLERANCE_MS] of it. Lyric and label
+     * channels re-upload records under that name, which [sameRecording] misses because the channel
+     * is not the artist. Both durations must be known: the title is the only credit.
+     */
+    fun creditedUpload(seed: Track, upload: Track): Boolean {
+        if (origin(upload) != Origin.YOUTUBE) return false
+        val seedOrigin = origin(seed)?.takeIf { it != Origin.YOUTUBE } ?: return false
+        val seedMs = seed.durationMs ?: return false
+        val uploadMs = upload.durationMs ?: return false
+        if (seedMs <= 0 || uploadMs <= 0 || abs(seedMs - uploadMs) > DURATION_TOLERANCE_MS) return false
+        val artist = primaryArtist(seed) ?: return false
+        val parts = upload.title.split(dashSuffix, limit = 2)
+        if (parts.size < 2 || artistKey(parts[0]) != artist) return false
+        val song = titleKey(parts[1], artist, seedOrigin) ?: return false
+        return song == titleKey(seed.title, artist, seedOrigin)
+    }
+
     private fun durationsAgree(a: Long?, b: Long?): Boolean {
         if (a == null || b == null || a <= 0 || b <= 0) return true
         return abs(a - b) <= DURATION_TOLERANCE_MS

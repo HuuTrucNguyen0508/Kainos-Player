@@ -3,9 +3,12 @@ package com.universalmusic.player.platform
 import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.QualityTier
 import java.io.File
-import java.net.URI
-import java.net.HttpURLConnection
-import com.universalmusic.player.data.cache.copyHeartedAudio
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import com.universalmusic.player.data.cache.HeartedAudioHttpException
+import com.universalmusic.player.data.cache.HeartedAudioPiece
+import com.universalmusic.player.data.cache.copyHeartedAudioInRanges
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -19,6 +22,16 @@ import kotlinx.coroutines.withContext
  */
 class AndroidYouTubeAudioDownloader(
     private val resolver: YouTubeStreamResolver,
+    /**
+     * OkHttp races IPv6 against IPv4 (fast fallback). Android's HttpURLConnection tries IPv6 first
+     * and waits out the whole connect timeout: on the owner's network googlevideo never answers
+     * over IPv6, which cost 30 s per song (measured 2026-12-02).
+     */
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .fastFallback(true)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build(),
 ) : YouTubeAudioDownloader {
     override fun isAvailable(): Boolean = resolver.isAvailable()
 
@@ -54,16 +67,17 @@ class AndroidYouTubeAudioDownloader(
         val ext = guessExtension(resolved.url, resolved.quality)
         val target = File(dir, "$base.$ext")
         val tmp = File(dir, "$base.$ext.part")
-        val connection = URI(resolved.url).toURL().openConnection().apply {
-            connectTimeout = 30_000
-            readTimeout = 30_000
-        }
         var published = false
         try {
             val context = currentCoroutineContext()
             runInterruptible(Dispatchers.IO) {
                 tmp.outputStream().use { output ->
-                    copyHeartedAudio(connection, output, { context.ensureActive() }, onProgress)
+                    copyHeartedAudioInRanges(
+                        openRange = { first, last -> openPiece(resolved.url, first, last) },
+                        output = output,
+                        checkActive = { context.ensureActive() },
+                        onProgress = onProgress,
+                    )
                 }
             }
             context.ensureActive()
@@ -71,15 +85,12 @@ class AndroidYouTubeAudioDownloader(
             published = true
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (failure: HeartedAudioHttpException) {
+            // "HTTP Error 403" sorts as an outdated extractor, 429 and 5xx as transient.
+            return@withContext failed(classifyYouTubeFailure(failure.message.orEmpty()), failure.message.orEmpty())
         } catch (failure: Exception) {
-            val status = (connection as? HttpURLConnection)?.let { runCatching { it.responseCode }.getOrNull() }
-            return@withContext if (status == 403) {
-                failed(YouTubeFailureKind.OUTDATED_EXTRACTOR, "HTTP Error 403: Forbidden while downloading the audio stream.")
-            } else {
-                failure.toFailed()
-            }
+            return@withContext failure.toFailed()
         } finally {
-            (connection as? HttpURLConnection)?.disconnect()
             tmp.delete()
             if (!published) target.delete()
         }
@@ -91,6 +102,18 @@ class AndroidYouTubeAudioDownloader(
                 quality = resolved.quality ?: AudioQuality(tier = QualityTier.STANDARD, codec = ext),
                 sizeBytes = size,
             ),
+        )
+    }
+
+    private fun openPiece(url: String, first: Long, last: Long): HeartedAudioPiece {
+        val request = Request.Builder().url(url).header("Range", "bytes=$first-$last").build()
+        val response = http.newCall(request).execute()
+        return HeartedAudioPiece(
+            status = response.code,
+            contentRange = response.header("Content-Range"),
+            contentLength = response.body.contentLength().takeIf { it >= 0 },
+            body = response.body.byteStream(),
+            release = response::close,
         )
     }
 
