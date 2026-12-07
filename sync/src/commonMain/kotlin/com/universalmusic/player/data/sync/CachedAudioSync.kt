@@ -57,7 +57,8 @@ fun planCachedAudioTransfers(
 /**
  * Copies one confirmed cached file. A download stages its bytes and publishes only when the whole file
  * matches the hub's SHA-256; an upload sends this device's hash so the hub checks the same. Any failure
- * discards the staged bytes, so Transfer again starts clean. Returns a short outcome for the status line.
+ * discards the staged bytes, so Transfer again starts clean. Returns whether the file is now on the
+ * receiving side, with a short message for the status line.
  */
 suspend fun executeCachedAudioTransfer(
     copies: CachedAudioCopies,
@@ -65,15 +66,17 @@ suspend fun executeCachedAudioTransfer(
     transfer: PendingCachedAudioTransfer,
     stillWanted: () -> Boolean,
     onProgress: suspend (detail: String, transferred: Long, total: Long) -> Unit,
-): String {
+): CachedAudioTransferOutcome {
+    fun done(message: String) = CachedAudioTransferOutcome(true, message)
+    fun skipped(message: String) = CachedAudioTransferOutcome(false, message)
     val offer = transfer.offer
     val owner = offer.ownerCanonicalId
     val size = offer.sizeBytes
     val name = offer.title.ifBlank { owner }
     when (transfer.direction) {
         VaultCopyDirection.TO_LOCAL -> {
-            val removedHere = "Skipped $name. Removed from offline copies on this device; tap Download to allow copies"
-            if (copies.holds(owner)) return "$name was already cached"
+            val removedHere = skipped("Skipped $name. Removed from offline copies on this device; tap Download to allow copies")
+            if (copies.holds(owner)) return done("$name was already cached")
             if (copies.declines(owner)) return removedHere
             copies.beginIncoming(offer)
             try {
@@ -89,10 +92,10 @@ suspend fun executeCachedAudioTransfer(
                     onProgress("Downloading $name", offset, size)
                 }
                 return when (outcome) {
-                    CachedAudioWrite.PUBLISHED -> "Copied $name"
-                    CachedAudioWrite.ALREADY_CACHED -> "$name was already cached"
+                    CachedAudioWrite.PUBLISHED -> done("Copied $name")
+                    CachedAudioWrite.ALREADY_CACHED -> done("$name was already cached")
                     CachedAudioWrite.REMOVED -> removedHere
-                    CachedAudioWrite.NOT_WANTED -> "Skipped $name: it was unhearted or the offline cache changed during the copy"
+                    CachedAudioWrite.NOT_WANTED -> skipped("Skipped $name: it was unhearted or the offline cache changed during the copy")
                     CachedAudioWrite.STAGED -> error("Copy of $name did not complete")
                 }
             } catch (err: Throwable) {
@@ -109,14 +112,17 @@ suspend fun executeCachedAudioTransfer(
                 val chunk = copies.read(owner, offer.fileToken, offset, length)
                     ?: error("$name is no longer cached here; sync again")
                 val reply = client.uploadCachedAudio(owner, offer.fileToken, offset, size, hash, chunk).getOrThrow()
-                if (reply == CACHED_AUDIO_ALREADY_CACHED) return "$name was already cached on the hub"
+                if (reply == CACHED_AUDIO_ALREADY_CACHED) return done("$name was already cached on the hub")
                 offset += length
                 onProgress("Uploading $name", offset, size)
             }
-            return "Copied $name"
+            return done("Copied $name")
         }
     }
 }
+
+/** [copied] is false when the copy was skipped on purpose (removed or unhearted here); [message] says why. */
+data class CachedAudioTransferOutcome(val copied: Boolean, val message: String)
 
 /**
  * The hub's side of the cached-audio routes. It serves and accepts only hearted owners, Spotify matches
