@@ -1,6 +1,7 @@
 package com.universalmusic.player.ui.screens
 
 import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -85,6 +86,8 @@ fun NowPlayingScreen(
     // Identity stays fixed across metadata/artwork refresh for the same queue entry.
     val trackIdentity = ui.trackIdentity
     var showSleepTimerDialog by remember { mutableStateOf(false) }
+    var showEqualizer by remember { mutableStateOf(false) }
+    val settings by presenter.settings.collectAsState()
     var showMatchCorrectionDialog by remember { mutableStateOf(false) }
     var showAudioDetails by remember(trackIdentity) { mutableStateOf(false) }
     var showErrorDiagnostics by remember(ui.now.error) { mutableStateOf(false) }
@@ -208,6 +211,9 @@ fun NowPlayingScreen(
                     onToggleShuffle = presenter::toggleShuffle,
                     onOpenQueue = onOpenQueue,
                     onOpenSleepTimer = { showSleepTimerDialog = true },
+                    equalizerAvailable = ui.equalizerLocation != null,
+                    equalizerOn = settings.perTrackEqualizer,
+                    onOpenEqualizer = { showEqualizer = true },
                     primaryModifier = primary,
                     secondaryModifier = secondary,
                 )
@@ -491,6 +497,20 @@ fun NowPlayingScreen(
                     presenter.cancelSleepTimer()
                     showSleepTimerDialog = false
                 },
+            )
+        }
+
+        val equalizerLocation = ui.equalizerLocation
+        if (showEqualizer && equalizerLocation != null) {
+            EqualizerDialog(
+                location = equalizerLocation,
+                title = track?.title.orEmpty(),
+                enabled = settings.perTrackEqualizer,
+                observe = { container.trackEqualizer(equalizerLocation) },
+                preview = container::previewEqualizer,
+                save = container::saveEqualizer,
+                onEnabledChange = { on -> scope.launch { container.updateSettings { it.copy(perTrackEqualizer = on) } } },
+                onDismiss = { showEqualizer = false },
             )
         }
 

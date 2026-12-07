@@ -64,6 +64,8 @@ class EqualizerRepository(private val store: EqStore?) : EqCatalog {
     suspend fun edit(location: String, custom: EqCurve?, editedAtMs: Long) {
         val key = eqLocationKey(location)
         writes.withLock {
+            // Saves launched close together may run out of order; the later edit wins.
+            if ((_rows.value[key]?.eq?.customEditedAtMs ?: Long.MIN_VALUE) > editedAtMs) return
             val row = withCustom(_rows.value[key], key, custom, editedAtMs)
             store?.upsert(listOf(row))
             _rows.update { current -> current + (key to row) }

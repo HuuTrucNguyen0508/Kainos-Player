@@ -1,12 +1,18 @@
 package com.universalmusic.player.app
 
 import com.universalmusic.player.data.cache.HeartedAudioCacheEntry
+import com.universalmusic.player.data.equalizer.EqualizerRepository
+import com.universalmusic.player.data.local.LocalEqPass
 import com.universalmusic.player.data.local.LocalLoudnessPass
+import com.universalmusic.player.data.local.createLocalEqAnalyzer
 import com.universalmusic.player.data.local.createLocalLoudnessAnalyzer
 import com.universalmusic.player.data.loudness.LoudnessRepository
 import com.universalmusic.player.data.loudness.LoudnessSubject
+import com.universalmusic.player.data.sync.EqSyncDocument
+import com.universalmusic.player.data.sync.EqSyncPort
 import com.universalmusic.player.data.sync.LoudnessSyncDocument
 import com.universalmusic.player.data.sync.LoudnessSyncPort
+import com.universalmusic.player.platform.createEqStore
 import com.universalmusic.player.platform.createLoudnessStore
 import com.universalmusic.player.platform.createSpotifyLibraryStore
 import com.universalmusic.player.platform.createHomeSyncSkipStore
@@ -99,6 +105,8 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.inAlbumOrder
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.playback.DefaultSourceResolver
+import com.universalmusic.player.domain.playback.EqCurve
+import com.universalmusic.player.domain.playback.TrackEq
 import com.universalmusic.player.domain.playback.PlayerSession
 import com.universalmusic.player.domain.playback.FlushResult
 import com.universalmusic.player.domain.playback.HandoffPeer
@@ -240,6 +248,19 @@ class AppContainer(
             return loudness.import(remote, local.loudnessSubjects())
         }
     }
+    /** Per-track EQ curves of local files: analysed on the desktop, edited in Now Playing, synced to the phone. */
+    private val equalizer = EqualizerRepository(createEqStore())
+    private val equalizerLoaded = scope.async {
+        runCatching { equalizer.load() }.logged("Equalizer", "stored curves could not be read")
+    }
+    private val eqPass = LocalEqPass(createLocalEqAnalyzer(), equalizer)
+    private val eqSync = object : EqSyncPort {
+        override fun export(deviceId: String) = equalizer.export(deviceId, local.loudnessSubjects())
+        override suspend fun import(remote: EqSyncDocument): Int {
+            equalizerLoaded.await()
+            return equalizer.import(remote, local.loudnessSubjects()).also { if (it > 0) player.refreshEqualizer() }
+        }
+    }
     private val _localLibraryMessage = MutableStateFlow<String?>(null)
     val localLibraryMessage: StateFlow<String?> = _localLibraryMessage.asStateFlow()
     private var localLibraryRefreshJob: Job? = null
@@ -323,6 +344,12 @@ class AppContainer(
                         exchange(remote)
                     }
                 },
+                onEq = config.onEq?.let { exchange ->
+                    { remote ->
+                        equalizerLoaded.await()
+                        exchange(remote)
+                    }
+                },
                 cachedAudio = config.cachedAudio,
                 vault = config.vault,
                 heartedVaultFileNames = config.heartedVaultFileNames,
@@ -341,6 +368,7 @@ class AppContainer(
         vaultStore = homeLanVault,
         cachedAudio = cachedAudioCopies,
         loudness = loudnessSync,
+        eq = eqSync,
         refreshLocalLibrary = { refreshLocalLibraryAndAwait() },
         rematchLocalHearts = { rematchLocalHeartsByFileName() },
         rematchPlaylistLocals = { rematchPlaylistLocalsByFileName() },
@@ -420,7 +448,7 @@ class AppContainer(
             resumeAt = spotify::resumeConnectPlayback,
             queueNext = spotifyWebPlayback::queueNextTrack,
             pauseForTransition = spotify::pauseConnectPlaybackForTransition,
-        ), loudness = loudness),
+        ), loudness = loudness, equalizer = equalizer),
         resolver = resolver,
         scope = scope,
         enrichSource = { track, source ->
@@ -1068,14 +1096,15 @@ class AppContainer(
         runCatching { local.enrichContentKeys() }.logged("Local", "content key pass failed")
         runCatching { local.enrichTags() }.logged("Local", "tag pass failed")
         runCatching { local.enrichEmbeddedArtwork() }.logged("Local", "embedded artwork pass failed")
-        startLoudnessPass()
+        startAnalysisPasses()
     }
 
     /**
      * Measures new and changed library files in the background (desktop; a phone gets the PC's
-     * values over Home sync). Its own job, so a scan never waits for it; a newer scan restarts it.
+     * values over Home sync): loudness, then each local file's EQ curve, one after the other so only
+     * one ffmpeg runs. Its own job, so a scan never waits for it; a newer scan restarts it.
      */
-    private fun startLoudnessPass() {
+    private fun startAnalysisPasses() {
         loudnessJob?.cancel()
         loudnessJob = scope.launch(Dispatchers.Default) {
             loudnessLoaded.await()
@@ -1085,6 +1114,33 @@ class AppContainer(
                 }
                 loudnessPass.run(local.loudnessSubjects() + cached)
             }.logged("Loudness", "loudness pass failed")
+            equalizerLoaded.await()
+            runCatching { eqPass.run(local.loudnessSubjects()) }.logged("Equalizer", "EQ pass failed")
+        }
+    }
+
+    /** How many local library files EQ analysis has reached (analysed here or received from the PC), of how many. */
+    val equalizerProgress: StateFlow<Pair<Int, Int>> = combine(equalizer.rows, local.libraryTracks) { _, tracks ->
+        val subjects = local.loudnessSubjects()
+        equalizer.analysedCount(subjects) to subjects.size
+    }.stateIn(scope, SharingStarted.Eagerly, 0 to 0)
+
+    /** The EQ of the local file at [location], as it changes. */
+    fun trackEqualizer(location: String): Flow<TrackEq?> = equalizer.observe(location)
+
+    /** Hears [curve] on the playing file now without saving it, as while a slider is dragged. */
+    fun previewEqualizer(location: String, curve: EqCurve) {
+        equalizer.preview(location, curve)
+        player.refreshEqualizer()
+    }
+
+    /** Saves the user's curve for [location] (null resets to auto) and applies it if that file is playing. */
+    fun saveEqualizer(location: String, curve: EqCurve?) {
+        val editedAtMs = currentTimeMillis()
+        scope.launch {
+            equalizerLoaded.await()
+            runCatching { equalizer.edit(location, curve, editedAtMs) }.logged("Equalizer", "curve could not be saved")
+            player.refreshEqualizer()
         }
     }
 

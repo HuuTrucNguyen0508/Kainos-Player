@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -83,9 +84,13 @@ internal fun NowPlayingTransport(
     onToggleShuffle: () -> Unit,
     onOpenQueue: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    /** A library file is playing, so it has a per-track equalizer to open. */
+    equalizerAvailable: Boolean = false,
+    equalizerOn: Boolean = false,
+    onOpenEqualizer: () -> Unit = {},
     /** Previous / play / next; a wide band gives the group its natural width instead of the whole row. */
     primaryModifier: Modifier = Modifier.fillMaxWidth(),
-    /** Heart, repeat, shuffle, queue and sleep. */
+    /** Heart, repeat, shuffle, queue, sleep and, for a local file, its equalizer. */
     secondaryModifier: Modifier = Modifier.fillMaxWidth(),
 ) {
     Row(
@@ -183,6 +188,17 @@ internal fun NowPlayingTransport(
                 },
                 enabled = track != null || sleepActive,
             )
+        }
+        if (equalizerAvailable) {
+            ActionTooltip(if (equalizerOn) "Equalizer for this track" else "Equalizer (off)") {
+                AccentToggle(
+                    checked = equalizerOn,
+                    onClick = onOpenEqualizer,
+                    slot = Accents.equalizer,
+                    icon = Icons.Default.GraphicEq,
+                    contentDescription = "Open this track's equalizer",
+                )
+            }
         }
     }
 
