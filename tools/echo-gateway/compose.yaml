@@ -24,7 +24,8 @@ services:
     depends_on:
       state-init:
         condition: service_completed_successfully
-    # Loopback only. Tailscale Funnel on the host proxies to 8787.
+    # Loopback only. Funnel reaches 8787 from the host (desktop) or from the
+    # compose.funnel.yaml sidecar (server).
     # 8788 is the now-playing API for apps on this machine: never Funnel it.
     ports:
       - "127.0.0.1:8787:8787"

@@ -43,7 +43,6 @@ Description=Mirror the Echo playlist to $HOST hourly
 [Timer]
 OnStartupSec=5min
 OnUnitActiveSec=1h
-Persistent=true
 
 [Install]
 WantedBy=timers.target
