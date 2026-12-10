@@ -3,7 +3,7 @@
     "apis": {
       "custom": {
         "endpoint": {
-          "uri": "https://theadenkingof.taila3d69a.ts.net/alexa",
+          "uri": "https://kainos-echo.taila3d69a.ts.net/alexa",
           "sslCertificateType": "Trusted"
         },
         "interfaces": [

@@ -8,3 +8,5 @@ state
 *.aac
 README.md
 tests
+tailscale-state
+funnel

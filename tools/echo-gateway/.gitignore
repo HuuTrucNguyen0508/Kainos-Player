@@ -12,3 +12,4 @@ state/
 
 node_modules/
 alexa-skill/node_modules/
+tailscale-state/
