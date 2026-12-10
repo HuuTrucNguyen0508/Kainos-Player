@@ -171,6 +171,15 @@ loopback only.
 
 Copy `STATE_DIR` before the first start on the server, and start only after the
 music copy finishes: sessions drop tracks that are missing when they load.
+`state-init` hands the copied files to uid 10001; files the gateway cannot read
+are logged as `corrupt_file` and it starts empty.
+
+Since 2026-12-10 the owner's gateway runs on `trucserver` as node `kainos-echo`
+(`https://kainos-echo.taila3d69a.ts.net/alexa`). The desktop unit
+`kainos-echo-gateway.service` is disabled and its container stopped, not
+removed. To roll back: point the skill endpoint at the desktop again
+(`~/.local/share/kainos-echo-gateway/manifest-before-trucserver-2026-12-10.json`),
+stop the tunnel, start the desktop unit and `scripts/funnel-up.sh`.
 
 ## Quick start (local only)
 

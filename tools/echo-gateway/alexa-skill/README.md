@@ -18,4 +18,4 @@ Phrase de test :
 
 > Alexa, ouvre personnel
 
-Endpoint : `https://theadenkingof.taila3d69a.ts.net/alexa`
+Endpoint : `https://kainos-echo.taila3d69a.ts.net/alexa`
