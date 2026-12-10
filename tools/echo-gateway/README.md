@@ -145,6 +145,33 @@ holds `.env`. On the owner's machine that is the main checkout's
 `tools/echo-gateway` (verified 2026-11-11 in the installed unit's
 `WorkingDirectory`); the old `echo-live` worktree is no longer used.
 
+## Always-on server
+
+The gateway can run on an always-on Linux box instead of the desktop, so the
+Echo keeps working while the PC is off. `compose.funnel.yaml` adds a Tailscale
+container that joins the tailnet as its own node (`kainos-echo`) and Funnels
+only its port 443 to `echo-gateway:8787`. The host's own `:443`, and anything it
+serves tailnet-only, stays private. Port 8788 is still bound to the server's
+loopback only.
+
+1. On the server: Docker with Compose, an ssh login for the desktop.
+2. On the server, `~/kainos-echo-gateway/.env`: same `PUBLIC_STREAM_TOKEN` and
+   `ALEXA_SKILL_ID` as the desktop, `PUBLIC_BASE_URL=https://kainos-echo.<tailnet>.ts.net`,
+   the server's `ECHO_MUSIC_DIR` and `ECHO_STATE_DIR`, and
+   `ECHO_TS_STATE_DIR` for the Tailscale node state.
+3. From the desktop: `./scripts/sync-music.sh <host>` (first copy), then
+   `./scripts/deploy-server.sh <host>`. Run the deploy again after any gateway change.
+4. First start only: open the login URL from
+   `docker compose -f compose.yaml -f compose.funnel.yaml logs funnel` on the server.
+5. Point the Alexa skill endpoint at `https://kainos-echo.<tailnet>.ts.net/alexa`.
+6. On the desktop, stop the local gateway and its Funnel, then
+   `./scripts/install-server-sync.sh <host> --tunnel`: an hourly music mirror
+   (at most 25 removals per run) and an ssh tunnel that brings the server's
+   now-playing API to `127.0.0.1:8788`, so the Kainos "On Echo" card keeps working.
+
+Copy `STATE_DIR` before the first start on the server, and start only after the
+music copy finishes: sessions drop tracks that are missing when they load.
+
 ## Quick start (local only)
 
 ```bash
