@@ -1,5 +1,7 @@
 package com.universalmusic.player.ui.screens
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.universalmusic.player.ui.LocalPlayerSheet
 import com.universalmusic.player.ui.components.QuietSeekRail
 import com.universalmusic.player.ui.components.SkinSlider
@@ -32,6 +34,7 @@ internal fun NowPlayingProgress(
     nowPlaying: StateFlow<NowPlayingState>,
     onSeek: (Long) -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
     val visible = LocalPlayerSheet.current?.state?.visible != false
     val now = if (visible) nowPlaying.collectAsState().value else nowPlaying.value
     val trackIdentity = now.queueItemId ?: now.track?.canonicalId
@@ -64,6 +67,7 @@ internal fun NowPlayingProgress(
                 scrubPosition?.let { fraction ->
                     val target = (fraction * knownDurationMs).toLong()
                     scrubPosition = null
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onSeek(target)
                 }
             },
