@@ -384,6 +384,25 @@ class QueueGesturesTest {
         assertEquals(listOf("move 2 3"), commands)
     }
 
+    @Test fun releasedRemovalDoesNotSpringBackWhileWaitingForTheSession() =
+        runDesktopComposeUiTest(width = 400, height = 850) {
+            show(remove = {})
+            val start = handle(2).fetchSemanticsNode().boundsInRoot.center.x
+            mainClock.autoAdvance = false
+            onNodeWithText("Song 002").performTouchInput {
+                down(center)
+                moveBy(Offset(-220f, 0f))
+                advanceEventTime(180)
+                up()
+            }
+            mainClock.advanceTimeBy(128)
+            assertTrue(handle(2).fetchSemanticsNode().boundsInRoot.center.x <= start - 210f)
+            // A rejected edit must eventually reveal the song again.
+            mainClock.advanceTimeBy(1200)
+            assertEquals(start, handle(2).fetchSemanticsNode().boundsInRoot.center.x, 1f)
+            assertEquals(listOf("remove entry-2"), commands)
+        }
+
     @Test fun delayedSessionRemovalKeepsUndoUntilANewerEdit() =
         runDesktopComposeUiTest(width = 400, height = 850) {
             show(remove = {})

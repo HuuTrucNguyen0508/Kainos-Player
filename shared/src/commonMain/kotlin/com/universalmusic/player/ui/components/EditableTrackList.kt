@@ -42,6 +42,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -60,6 +61,7 @@ import com.universalmusic.player.ui.settleGesture
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import kotlin.math.abs
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -117,6 +119,7 @@ internal class EditableTrackList(
     private fun handle(id: String) = Modifier.pointerInput(this@EditableTrackList, id) {
         awaitEachGesture {
             val down = awaitFirstDown()
+            if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
             pressedHandle = down.id to id
             down.consume()
             // The list may already be waiting for another finger to lift.
@@ -294,9 +297,14 @@ internal fun SwipeToRemove(
     var shift by remember { mutableFloatStateOf(0f) }
     val revealing by remember { derivedStateOf { shift != 0f } }
     var settling by remember { mutableStateOf<Job?>(null) }
+    var dismissing by remember { mutableStateOf(false) }
     val swipe = Modifier.pointerInput(ids, onRemove != null, left, right, sign) {
         awaitEachGesture {
             val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            if (dismissing) {
+                down.consume()
+                return@awaitEachGesture
+            }
             val point = origin + down.position
             if (remove == null || down.type == PointerType.Mouse || controls.contains(point) ||
                 point.x < left || point.x >= right
@@ -328,9 +336,24 @@ internal fun SwipeToRemove(
                 }
             } finally {
                 if (locked) {
-                    if (released && abs(shift) > size.width / 2f) remove?.invoke()
+                    val speed = velocity.calculateVelocity().x
+                    val exit = size.width.toFloat() * sign
+                    val commit = released && abs(shift) > size.width / 2f
+                    if (commit) {
+                        dismissing = true
+                        remove?.invoke()
+                    }
                     settling = scope.launch {
-                        tokens.settleGesture(shift, 0f, velocity.calculateVelocity().x, bounce = false) { shift = it }
+                        if (commit) {
+                            // A posted edit can arrive after release. Keep moving out until the
+                            // keyed row disappears. If the edit was rejected, restore the row.
+                            tokens.settleGesture(shift, exit, speed.takeIf { it * sign > 0f } ?: 0f, bounce = false) {
+                                shift = it.coerceIn(-abs(exit), abs(exit))
+                            }
+                            delay(250)
+                            dismissing = false
+                        }
+                        tokens.settleGesture(shift, 0f, if (commit) 0f else speed, bounce = false) { shift = it }
                     }
                 }
             }
