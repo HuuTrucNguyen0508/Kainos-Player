@@ -362,7 +362,7 @@ fun MiniPlayerBar(
     onToggle: () -> Unit,
     onNext: () -> Unit,
     canSkipNext: Boolean = true,
-    progress: Float = 0f,
+    progress: () -> Float = { 0f },
     buffering: Boolean = false,
     modifier: Modifier = Modifier,
     durationMs: Long? = null,
@@ -418,16 +418,21 @@ fun MiniPlayerBar(
             if (buffering) {
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).height(2.dp))
             } else {
-                SeekTrack(
-                    fraction = progress,
-                    durationMs = durationMs,
-                    isPlaying = isPlaying,
-                    kind = SeekKind.Compact,
-                    modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp),
-                )
+                MiniPlayerProgress(progress, durationMs, isPlaying)
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgress(progress: () -> Float, durationMs: Long?, isPlaying: Boolean) {
+    SeekTrack(
+        fraction = progress(),
+        durationMs = durationMs,
+        isPlaying = isPlaying,
+        kind = SeekKind.Compact,
+        modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 4.dp),
+    )
 }
 
 @Composable

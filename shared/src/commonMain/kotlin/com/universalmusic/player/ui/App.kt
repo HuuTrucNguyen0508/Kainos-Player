@@ -64,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +104,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
 import com.universalmusic.player.ui.navigation.AppDestination
 import com.universalmusic.player.ui.screens.HomeScreen
+import com.universalmusic.player.ui.screens.knownDurationMs
+import com.universalmusic.player.ui.screens.playbackProgress
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.NowPlayingScreen
@@ -884,20 +887,19 @@ private const val HandoffNoticeExitMs = 200
 private val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 @Composable
+internal fun miniPlayerChrome(playback: State<NowPlayingState>): State<NowPlayingState> =
+    remember(playback) { derivedStateOf { playback.value.copy(positionMs = 0) } }
+
+@Composable
 private fun DesktopMiniPlayer(
     container: AppContainer,
     track: Track,
     canSkipNext: Boolean,
     onOpen: () -> Unit,
 ) {
-    val now by container.player.nowPlaying.collectAsState()
-    val durationMs = now.durationMs?.takeIf { it > 0 }
-        ?: track.durationMs?.takeIf { it > 0 }
-    val miniProgress = if (durationMs != null) {
-        (now.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val playback = container.player.nowPlaying.collectAsState()
+    val now by miniPlayerChrome(playback)
+    val durationMs = knownDurationMs(now.durationMs, track.durationMs)
     MiniPlayerBar(
         title = track.title,
         artist = track.artistLine,
@@ -905,7 +907,7 @@ private fun DesktopMiniPlayer(
         isPlaying = now.isPlaying,
         providerLabel = now.resolved?.source?.provider?.displayName,
         canSkipNext = canSkipNext,
-        progress = miniProgress,
+        progress = { playbackProgress(playback.value.positionMs, durationMs) },
         buffering = now.buffering,
         durationMs = durationMs,
         onOpen = onOpen,

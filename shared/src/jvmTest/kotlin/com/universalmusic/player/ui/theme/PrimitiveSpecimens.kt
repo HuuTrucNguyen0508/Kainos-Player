@@ -145,7 +145,7 @@ internal fun RowSpecimens() = Page("Tiles, ledgers, rows") {
     TrackRow(sampleTrack("c", "Comet Lines", "Yusuf Adeyemi Quartet", ProviderId.LOCAL), {}, availability = info(TrackAvailability.FAILED, "Failed, retry"))
     TrackRow(sampleTrack("d", "Tideline", "Cassiopeia Reyes", ProviderId.SPOTIFY), {}, compact = true, availability = info(TrackAvailability.WAITING_FOR_NETWORK, "Waiting for Wi-Fi"))
     Box(Modifier.width(420.dp)) {
-        MiniPlayerBar("Saltwater Cathedral", "Mira Okonkwo", null, isPlaying = true, providerLabel = "Local", onOpen = {}, onToggle = {}, onNext = {}, progress = .385f, durationMs = 348_000L)
+        MiniPlayerBar("Saltwater Cathedral", "Mira Okonkwo", null, isPlaying = true, providerLabel = "Local", onOpen = {}, onToggle = {}, onNext = {}, progress = { .385f }, durationMs = 348_000L)
     }
     Slip(Modifier.width(420.dp)) { Text("A slip holds one thing", Modifier.padding(16.dp)) }
 }
