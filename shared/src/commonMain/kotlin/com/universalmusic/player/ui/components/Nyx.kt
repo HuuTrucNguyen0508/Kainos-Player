@@ -1,7 +1,6 @@
 package com.universalmusic.player.ui.components
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -52,7 +51,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.universalmusic.player.platform.platformLabel
 import com.universalmusic.player.ui.theme.LocalNyxSpacing
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.NyxLightTokens
@@ -60,7 +58,7 @@ import com.universalmusic.player.ui.theme.Skin
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** Desktop sky art has one source pixel per cell. Android uses the grid alone. */
+/** Sky art has one source pixel per cell. */
 @Composable
 internal expect fun rememberNyxSkyBitmap(windowSize: IntSize, cellPx: Int): ImageBitmap?
 
@@ -86,19 +84,7 @@ private fun rememberNyxGridBrush(cellPx: Int): ShaderBrush =
     }
 
 @Composable
-internal fun NyxGridGround(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val gridBrush = rememberNyxGridBrush()
-    Box(modifier.background(NyxLightTokens.washFullBase).background(gridBrush)) {
-        CompositionLocalProvider(LocalNyxGridBrush provides gridBrush, content = content)
-    }
-}
-
-@Composable
 fun NyxGround(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    if (platformLabel() == "Android") {
-        NyxGridGround(modifier, content)
-        return
-    }
     val cellPx = LocalNyxSpacing.current.cellPx.roundToInt()
     val gridBrush = rememberNyxGridBrush(cellPx)
     var windowSize by remember { mutableStateOf(IntSize.Zero) }
@@ -109,17 +95,18 @@ fun NyxGround(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             Modifier.matchParentSize().clipToBounds().drawWithCache {
                 val cells = IntSize(ceil(size.width / cellPx).toInt(), ceil(size.height / cellPx).toInt())
                 val sky = bitmap?.takeIf { cells.width > 0 && cells.height > 0 }?.coverNyxCells(cells)
+                val dusk = Brush.verticalGradient(listOf(NyxLightTokens.washFullBase, NyxLightTokens.gridLine))
                 onDrawBehind {
                     if (sky == null) {
-                        drawRect(NyxLightTokens.gridLine)
+                        drawRect(dusk)
                     } else {
                         drawImage(
                             image = sky,
                             dstSize = IntSize(cells.width * cellPx, cells.height * cellPx),
                             filterQuality = FilterQuality.None,
                         )
-                        drawRect(gridBrush)
                     }
+                    drawRect(gridBrush)
                 }
             },
         ) {}
