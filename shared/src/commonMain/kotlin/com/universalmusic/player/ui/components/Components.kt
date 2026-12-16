@@ -546,7 +546,12 @@ internal fun MiniPlayerBar(
                 }
             }
             if (buffering) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).height(2.dp))
+                Box(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 4.dp).height(CompactSeekHeight),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                }
             } else {
                 MiniPlayerProgress(progress, durationMs, isPlaying)
             }

@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -46,14 +44,15 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.platform.platformLabel
@@ -75,33 +74,24 @@ internal fun LibraryCollapsingHeader(
     onChromeHeightPx: (Int) -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val density = LocalDensity.current
-    val heightOffset = scrollBehavior.state.heightOffset
-    val chromeModifier = if (chromeHeightPx == 0) {
-        Modifier.fillMaxWidth()
-    } else {
-        Modifier
-            .fillMaxWidth()
-            .height(with(density) { (chromeHeightPx + heightOffset).coerceAtLeast(0f).toDp() })
-            .clipToBounds()
-    }
-    Column(chromeModifier) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .wrapContentHeight(unbounded = true, align = Alignment.Top)
-                .onSizeChanged { size ->
-                    if (size.height > 0 && size.height != chromeHeightPx) {
-                        onChromeHeightPx(size.height)
-                        scrollBehavior.state.heightOffsetLimit = -size.height.toFloat()
-                    }
+    Column(
+        Modifier.fillMaxWidth().clipToBounds()
+            .layout { measurable, constraints ->
+                // Keep the header measured at full height. Only its visible window follows the drag.
+                val full = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                val offset = if (chromeHeightPx == 0) 0 else scrollBehavior.state.heightOffset.roundToInt()
+                layout(full.width, constraints.constrainHeight(full.height + offset)) {
+                    full.placeRelativeWithLayer(0, offset)
                 }
-                .offset {
-                    IntOffset(0, if (chromeHeightPx == 0) 0 else heightOffset.roundToInt())
-                },
-            content = content,
-        )
-    }
+            }
+            .onSizeChanged { size ->
+                if (size.height > 0 && size.height != chromeHeightPx) {
+                    onChromeHeightPx(size.height)
+                    scrollBehavior.state.heightOffsetLimit = -size.height.toFloat()
+                }
+            },
+        content = content,
+    )
 }
 
 /** Nyx's open-sky Library header band: grid-cut title over the unblurred nebula and a dark stats island. */

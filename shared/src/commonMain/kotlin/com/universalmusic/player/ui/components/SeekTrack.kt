@@ -52,6 +52,7 @@ import kotlin.math.sin
 /** What the track measures: playback time draws ticks and waves, a level (volume) stays plain. */
 enum class SeekKind { Progress, Compact, Level }
 
+internal val CompactSeekHeight = 12.dp
 private const val WavePeriodMs = 2_000f
 
 /**
@@ -94,7 +95,7 @@ fun SeekTrack(
     val known = durationMs != null || kind == SeekKind.Level
     val f = fraction.coerceIn(0f, 1f)
     val height = when (kind) {
-        SeekKind.Compact -> 12.dp
+        SeekKind.Compact -> CompactSeekHeight
         SeekKind.Level -> 24.dp
         SeekKind.Progress -> when (tokens.seek) {
             SeekStyle.RULED -> 36.dp
@@ -192,7 +193,7 @@ fun SeekTrack(
                 val active = scheme.primary.copy(alpha = alpha)
                 val handleW = (if (kind == SeekKind.Compact) 3 else 4).dp.toPx()
                 val handleH = when (kind) {
-                    SeekKind.Compact -> 12.dp.toPx(); SeekKind.Level -> 24.dp.toPx(); SeekKind.Progress -> 36.dp.toPx()
+                    SeekKind.Compact -> CompactSeekHeight.toPx(); SeekKind.Level -> 24.dp.toPx(); SeekKind.Progress -> 36.dp.toPx()
                 } * if (scrubbing) 1f else .9f
                 val gap = 4.dp.toPx()
                 val x = f * size.width

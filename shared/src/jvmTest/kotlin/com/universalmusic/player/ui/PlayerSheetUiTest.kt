@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
@@ -77,6 +78,7 @@ import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.domain.playback.PlayerSession
 import com.universalmusic.player.ui.components.MiniPlayerBar
 import com.universalmusic.player.ui.navigation.AppDestination
+import com.universalmusic.player.ui.screens.LibraryCollapsingHeader
 import com.universalmusic.player.ui.screens.LibraryHeaderOffset
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
@@ -130,6 +132,26 @@ class PlayerSheetUiTest {
         assertTrue(closed)
         assertEquals(0f, drift, .001f, "Remeasure changed the spring trajectory")
         assertEquals(0f, sheet.fraction)
+    }
+
+    @Test fun bufferingDoesNotMoveTheMiniCoverOrResizeTheBar() = runComposeUiTest {
+        val buffering = mutableStateOf(false)
+        var cover = Rect.Zero
+        setContent {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                MiniPlayerBar("Song", "Artist", null, false, null, {}, {}, {},
+                    buffering = buffering.value, modifier = Modifier.testTag("mini"),
+                    onCoverBounds = { cover = it })
+            }
+        }
+        val mini = onNodeWithTag("mini")
+        val bounds = mini.fetchSemanticsNode().boundsInRoot
+        val initial = runOnIdle { cover }
+        for (loading in listOf(true, false)) {
+            runOnIdle { buffering.value = loading }
+            assertEquals(bounds, mini.fetchSemanticsNode().boundsInRoot)
+            runOnIdle { assertEquals(initial, cover) }
+        }
     }
 
     @Test fun disabledSwipeResistsAndLeavesCoverAtRest() = runComposeUiTest {
@@ -508,24 +530,53 @@ class PlayerSheetUiTest {
     }
 
     @OptIn(ExperimentalComposeRuntimeApi::class, InternalComposeApi::class)
+    @Composable
+    private fun observeCompositions(onEnter: () -> Unit) {
+        val composition = currentComposer.composition
+        DisposableEffect(composition) {
+            val handle = composition.setObserver(object : CompositionObserver {
+                override fun onBeginComposition(composition: ObservableComposition) {}
+                override fun onScopeEnter(scope: RecomposeScope) { onEnter() }
+                override fun onReadInScope(scope: RecomposeScope, value: Any) {}
+                override fun onScopeExit(scope: RecomposeScope) {}
+                override fun onEndComposition(composition: ObservableComposition) {}
+                override fun onScopeInvalidated(scope: RecomposeScope, value: Any?) {}
+                override fun onScopeDisposed(scope: RecomposeScope) {}
+            })
+            onDispose { handle?.dispose() }
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test fun libraryHeaderMovesTheListWithoutRecomposition() = runComposeUiTest {
+        var compositions = 0
+        lateinit var header: TopAppBarState
+        setContent {
+            observeCompositions { compositions++ }
+            val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+            header = behavior.state
+            Column {
+                LibraryCollapsingHeader(behavior, 100, {}) { Box(Modifier.size(100.dp)) }
+                Box(Modifier.size(20.dp).testTag("first"))
+            }
+        }
+        val first = onNodeWithTag("first")
+        fun top() = first.fetchSemanticsNode().boundsInRoot.top
+        assertEquals(100f, top())
+        val initial = compositions
+        for (offset in listOf(-25f, -65f, -100f, 0f)) {
+            runOnIdle { header.heightOffset = offset }
+            assertEquals(100f + offset, top())
+        }
+        assertEquals(initial, compositions)
+    }
+
     @Test fun albumLightMovesWithoutRecomposingDuringDrag() = runComposeUiTest {
         val light = mutableStateOf(Color.Red)
         var compositions = 0
         lateinit var sheet: PlayerSheetState
         setContent {
-            val composition = currentComposer.composition
-            DisposableEffect(composition) {
-                val handle = composition.setObserver(object : CompositionObserver {
-                    override fun onBeginComposition(composition: ObservableComposition) {}
-                    override fun onScopeEnter(scope: RecomposeScope) { compositions++ }
-                    override fun onReadInScope(scope: RecomposeScope, value: Any) {}
-                    override fun onScopeExit(scope: RecomposeScope) {}
-                    override fun onEndComposition(composition: ObservableComposition) {}
-                    override fun onScopeInvalidated(scope: RecomposeScope, value: Any?) {}
-                    override fun onScopeDisposed(scope: RecomposeScope) {}
-                })
-                onDispose { handle?.dispose() }
-            }
+            observeCompositions { compositions++ }
             sheet = rememberPlayerSheet(500.dp, 500.dp, remember { mutableStateOf(false) })
             val layout = remember(sheet) { PlayerSheetLayout(sheet) }
             CompositionLocalProvider(LocalPlayerSheet provides layout) {
