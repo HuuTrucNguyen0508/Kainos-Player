@@ -29,9 +29,11 @@ import com.universalmusic.player.ui.theme.skinTokens
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 
 @OptIn(ExperimentalTestApi::class)
 class NowPlayingProgressUiTest {
@@ -41,11 +43,12 @@ class NowPlayingProgressUiTest {
         resolved = ResolvedPlayback(song, song.sources.single(), emptyList(), "Local"),
     ))
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun seekHoldsThroughStaleTicksThenFollowsPlayback() = runComposeUiTest {
-        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val scheduler = TestCoroutineScheduler()
+        val scope = CoroutineScope(UnconfinedTestDispatcher(scheduler))
         val engine = DelayedSeekEngine()
-        var time = 0L
-        val session = PlayerSession(engine, DefaultSourceResolver(), scope, clock = { time })
+        val session = PlayerSession(engine, DefaultSourceResolver(), scope)
         try {
             session.play(song)
             engine.tick(10_000)
@@ -66,7 +69,9 @@ class NowPlayingProgressUiTest {
             onNodeWithText("2:04").assertExists()
 
             seek()
-            time += 1_500
+            scheduler.advanceTimeBy(1_500)
+            scheduler.runCurrent()
+            onNodeWithText("2:04").assertExists()
             engine.tick(125_000)
             onNodeWithText("2:05").assertExists()
 

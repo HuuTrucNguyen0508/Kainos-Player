@@ -24,6 +24,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -140,9 +141,15 @@ class PlayerSession(
     /** Session thread only. Advances before any recorded change returns, even while its write is pending. */
     val localRevision: SessionRevision get() = SessionRevision(ledger.revision)
 
-    private data class PendingSeek(val targetMs: Long, val startedAtMs: Long, val whilePaused: Boolean)
+    private class PendingSeek(val targetMs: Long, val fromMs: Long) {
+        var timeout: Job? = null
+    }
 
     private var pendingSeek: PendingSeek? = null
+        set(value) {
+            field?.timeout?.cancel()
+            field = value
+        }
     private var pausePending = false
 
     /**
@@ -201,11 +208,11 @@ class PlayerSession(
         }
         val playing = engineState.status == EngineStatus.PLAYING && !pausePending
         pendingSeek?.let { seek ->
-            // Both native engines can echo the exact target before the seek command runs.
-            // Wait for a moving sample near it, or let the engine correct a missed seek.
+            if (playing) startSeekTimeout(seek)
+            // Engines may echo the target before seeking, then report the old position.
             val offset = engineState.positionMs - seek.targetMs
-            val landed = offset != 0L && offset in -500L..1_500L
-            if ((playing || !seek.whilePaused) && (landed || clock() - seek.startedAtMs >= 1_500)) {
+            val nearOrigin = engineState.positionMs - seek.fromMs in -500L..500L
+            if (seek.timeout != null && !nearOrigin && offset != 0L && offset in -500L..1_500L) {
                 pendingSeek = null
             }
         }
@@ -669,6 +676,7 @@ class PlayerSession(
                 reapplyVolumeOnResume = false
                 engine.setVolume(engineVolume())
             }
+            pendingSeek?.let(::startSeekTimeout)
             engine.resume()
             ledger.record(ListeningChange.LOCAL_INTENT)
         } else if (engineStatus == EngineStatus.IDLE || engineStatus == EngineStatus.ENDED || engineStatus == EngineStatus.FAILED) {
@@ -684,6 +692,7 @@ class PlayerSession(
 
     internal fun seekNow(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0L)
+        val before = _nowPlaying.value
         startupTarget?.positionMs = target
         engine.seekTo(positionMs)
         if (queue.queue.value.items.isEmpty()) return
@@ -691,9 +700,25 @@ class PlayerSession(
             EngineStatus.IDLE, EngineStatus.ENDED, EngineStatus.FAILED -> pendingResumePositionMs = target.takeIf { it > 0L }
             EngineStatus.PLAYING, EngineStatus.BUFFERING, EngineStatus.PAUSED -> Unit
         }
-        pendingSeek = PendingSeek(target, clock(), whilePaused = !_nowPlaying.value.isPlaying)
+        val seek = PendingSeek(target, before.positionMs)
+        pendingSeek = seek
+        if (before.isPlaying) startSeekTimeout(seek)
         _nowPlaying.update { it.copy(positionMs = target) }
         ledger.record(ListeningChange.LOCAL_INTENT)
+    }
+
+    // A paused or stalled engine can stop emitting altogether. Expire independently of ticks.
+    private fun startSeekTimeout(seek: PendingSeek) {
+        if (seek.timeout != null) return
+        val generation = turn.generation
+        seek.timeout = scope.launch(sessionContext) {
+            delay(1_500)
+            if (pendingSeek !== seek || generation != turn.generation) return@launch
+            pendingSeek = null
+            val state = engine.state.value
+            if (state.playGeneration != generation || startupTarget != null) return@launch
+            _nowPlaying.update { it.copy(positionMs = state.positionMs) }
+        }
     }
 
     /** Linear gain 0–1 applied to the active engine (and remembered for the next track). */

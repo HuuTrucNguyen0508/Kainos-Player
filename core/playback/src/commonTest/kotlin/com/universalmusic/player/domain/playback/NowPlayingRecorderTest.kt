@@ -831,6 +831,73 @@ class NowPlayingRecorderTest {
         assertTrue(rig.engine.seeks.isEmpty(), "the superseded resume must not seek the new track")
     }
 
+    private suspend fun TestScope.playWithDelayedSeeks(): Rig {
+        val rig = rig()
+        rig.session.initializePersistence()
+        rig.session.play(yt("a"))
+        runCurrent()
+        rig.engine.report(positionMs = 60_000)
+        runCurrent()
+        rig.engine.acknowledgeTransport = false
+        return rig
+    }
+
+    @Test
+    fun unconfirmedSeekExpiresWithoutAnotherEngineTick() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.seekTo(120_000)
+        advanceTimeBy(1_499)
+        assertEquals(120_000, rig.session.nowPlaying.value.positionMs)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(60_000, rig.session.nowPlaying.value.positionMs)
+    }
+
+    @Test
+    fun pauseAfterSeekCorrectsTheCheckpointEvenWhenTheTickerStops() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.seekTo(120_000)
+        rig.session.pauseTransport()
+        rig.engine.report(EngineStatus.PAUSED, positionMs = 60_100)
+        runCurrent()
+        advanceTimeBy(1_500)
+        settle(rig)
+        assertEquals(60_100, rig.session.nowPlaying.value.positionMs)
+        assertEquals(60_100, rig.store.readRestore().snapshot.positionMs)
+    }
+
+    @Test
+    fun aPausedSeekGetsItsFullTimeoutOnResume() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.pauseTransport()
+        rig.engine.report(EngineStatus.PAUSED)
+        runCurrent()
+        rig.session.seekTo(120_000)
+        advanceTimeBy(5_000)
+        rig.session.playTransport()
+        rig.engine.report(EngineStatus.PLAYING, positionMs = 60_100)
+        runCurrent()
+        advanceTimeBy(1_499)
+        assertEquals(120_000, rig.session.nowPlaying.value.positionMs)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(60_100, rig.session.nowPlaying.value.positionMs)
+    }
+
+    @Test
+    fun smallBackwardSeekIgnoresTheOldPositionAfterAnOptimisticEcho() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.seekTo(59_600)
+        rig.engine.report(positionMs = 59_600)
+        runCurrent()
+        rig.engine.report(positionMs = 60_000)
+        runCurrent()
+        assertEquals(59_600, rig.session.nowPlaying.value.positionMs)
+        rig.engine.report(positionMs = 60_700)
+        runCurrent()
+        assertEquals(60_700, rig.session.nowPlaying.value.positionMs)
+    }
+
     @Test
     fun immediatePauseThenSeekSurvivesDelayedSamplesAndRestoresTheResumePosition() = runTest {
         val rig = rig()
