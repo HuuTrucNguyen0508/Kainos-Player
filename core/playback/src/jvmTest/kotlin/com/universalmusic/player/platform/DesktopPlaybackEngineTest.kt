@@ -414,12 +414,23 @@ class DesktopPlaybackEngineTest {
             assertEquals(0, engine.state.value.positionMs)
             assertEquals(60_000, engine.state.value.durationMs)
             assertEquals(1, runtime.commands.size)
-            engine.pause()
-            engine.seekTo(12_000)
-            withTimeout(2_000) { while (engine.state.value.status != EngineStatus.PAUSED) delay(10) }
-            engine.resume()
-            engine.setVolume(0.4f)
-            withTimeout(2_000) { while (runtime.sentIpc.none { it.contains("volume\",40") }) delay(10) }
+            // The fake has no playlist snapshot, so this seek reloads the file.
+            val replacementProbe = runtime.blockProbe("/second.flac")
+            try {
+                engine.pause()
+                engine.seekTo(12_000)
+                assertTrue(replacementProbe.entered.await(2, TimeUnit.SECONDS))
+                assertEquals(EngineStatus.BUFFERING, engine.state.value.status)
+                engine.resume()
+                engine.setVolume(0.4f)
+            } finally {
+                replacementProbe.release.countDown()
+            }
+            withTimeout(2_000) {
+                while (engine.state.value.status != EngineStatus.PLAYING ||
+                    runtime.sentIpc.none { it.contains("volume\",40") }
+                ) delay(10)
+            }
             runtime.destroyAll()
             withTimeout(2_000) { while (engine.state.value.status != EngineStatus.FAILED) delay(10) }
             assertTrue(requireNotNull(engine.state.value.retryAtPositionMs) >= 12_000)
