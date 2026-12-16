@@ -74,29 +74,43 @@ internal expect fun nyxCellPx(density: Density): Float
 /** Desktop Nyx is drawn 1.2x the design (6 px cells, type to match); Android keeps the design size. */
 internal expect val nyxTypeScale: Float
 
-fun skinTokens(skin: Skin, cell: Dp = 5.dp): SkinTokens {
-    if (skin == Skin.FROST) return frostTokens()
+internal fun usesPhoneTypography(width: Dp, platform: String = platformLabel()): Boolean =
+    platform == "Android" && width < 1200.dp
+
+private fun typography(skin: Skin, display: FontFamily, body: FontFamily, phone: Boolean): Typography {
+    val folio = skin == Skin.FOLIO
+    val frost = skin == Skin.FROST
+    val heading = if (folio) FontWeight.Normal else FontWeight.Medium
+    val titleFamily = if (frost) body else display
+    val figure = if (frost) FontWeight.ExtraLight else heading
+    fun size(compact: Int, wide: Int) = if (folio || phone) compact else wide
+    fun style(size: Int, family: FontFamily = body, weight: FontWeight = FontWeight.Normal, line: Float = 1.3f) =
+        TextStyle(fontFamily = family, fontSize = size.sp, lineHeight = (size * line).sp, fontWeight = weight)
+
+    return Typography(
+        displayLarge = style(57, display, figure, if (frost) 1.1f else 1.3f),
+        displayMedium = style(45, display, figure, if (frost) 1.1f else 1.3f),
+        displaySmall = style(if (folio) 36 else 42, display, figure, if (frost) 1.15f else 1.3f),
+        headlineLarge = style(size(32, 42), display, figure, if (frost) 1.15f else 1.3f),
+        headlineMedium = style(size(28, 37), titleFamily, heading),
+        headlineSmall = style(size(24, 32), titleFamily, heading),
+        titleLarge = style(size(22, 29), titleFamily, heading),
+        titleMedium = style(size(18, 21), titleFamily, heading),
+        titleSmall = style(size(16, 18), titleFamily, heading),
+        bodyLarge = style(size(16, 21)), bodyMedium = style(size(14, 18)), bodySmall = style(size(12, 16)),
+        labelLarge = style(size(14, 18), weight = FontWeight.Medium),
+        labelMedium = style(size(12, 16), weight = FontWeight.Medium),
+        labelSmall = style(size(11, 14)),
+    )
+}
+
+fun skinTokens(skin: Skin, cell: Dp = 5.dp, phone: Boolean = false): SkinTokens {
+    if (skin == Skin.FROST) return frostTokens(phone)
     if (skin == Skin.NYX) return nyxTokens(cell)
     val folio = skin == Skin.FOLIO
     val display = if (folio) folioDisplayFontFamily() else caelestiaFontFamily()
     val body = if (folio) folioBodyFontFamily() else display
-    fun style(size: Int, family: FontFamily = body, medium: Boolean = false) = TextStyle(
-        fontFamily = family, fontSize = size.sp, lineHeight = (size * 1.3f).sp,
-        fontWeight = if (medium) FontWeight.Medium else FontWeight.Normal,
-    )
-    val typography = if (folio) Typography(
-        displayLarge = style(57, display), displayMedium = style(45, display), displaySmall = style(36, display),
-        headlineLarge = style(32, display), headlineMedium = style(28, display), headlineSmall = style(24, display),
-        titleLarge = style(22, display), titleMedium = style(18, display), titleSmall = style(16, display),
-        bodyLarge = style(16), bodyMedium = style(14), bodySmall = style(12),
-        labelLarge = style(14, medium = true), labelMedium = style(12, medium = true), labelSmall = style(11),
-    ) else Typography(
-        displayLarge = style(57, display, true), displayMedium = style(45, display, true), displaySmall = style(42, display, true),
-        headlineLarge = style(42, display, true), headlineMedium = style(37, display, true), headlineSmall = style(32, display, true),
-        titleLarge = style(29, display, true), titleMedium = style(21, display, true), titleSmall = style(18, display, true),
-        bodyLarge = style(21), bodyMedium = style(18), bodySmall = style(16),
-        labelLarge = style(18, medium = true), labelMedium = style(16, medium = true), labelSmall = style(14),
-    )
+    val typography = typography(skin, display, body, phone)
     val rounding = if (folio) Rounding(2.dp, 4.dp, 8.dp, 12.dp, 16.dp, 20.dp, 24.dp, 32.dp)
         else Rounding(4.dp, 8.dp, 12.dp, 16.dp, 20.dp, 28.dp, 32.dp, 48.dp)
     val standard = CubicBezierEasing(.2f, 0f, 0f, 1f)
@@ -121,24 +135,9 @@ fun skinTokens(skin: Skin, cell: Dp = 5.dp): SkinTokens {
  * Frost follows the shell's Frost tokens: Fira Sans at Caelestia's sizes, ExtraLight figures, slab
  * radius 22 down to detail 6, quick standard motion, a thin seek line and the wallpaper as ground.
  */
-private fun frostTokens(): SkinTokens {
-    val body = frostFontFamily()
+private fun frostTokens(phone: Boolean): SkinTokens {
     val thin = frostThinFontFamily()
-    fun style(size: Float, family: FontFamily = body, weight: FontWeight = FontWeight.Normal, line: Float = 1.3f) = TextStyle(
-        fontFamily = family, fontSize = size.sp, lineHeight = (size * line).sp, fontWeight = weight,
-    )
-    // Sizes match the Caelestia skin; only the faces and weights differ.
-    val typography = Typography(
-        displayLarge = style(57f, thin, FontWeight.ExtraLight, 1.1f), displayMedium = style(45f, thin, FontWeight.ExtraLight, 1.1f),
-        displaySmall = style(42f, thin, FontWeight.ExtraLight, 1.15f),
-        headlineLarge = style(42f, thin, FontWeight.ExtraLight, 1.15f), headlineMedium = style(37f, weight = FontWeight.Medium),
-        headlineSmall = style(32f, weight = FontWeight.Medium),
-        titleLarge = style(29f, weight = FontWeight.Medium), titleMedium = style(21f, weight = FontWeight.Medium),
-        titleSmall = style(18f, weight = FontWeight.Medium),
-        bodyLarge = style(21f), bodyMedium = style(18f), bodySmall = style(16f),
-        labelLarge = style(18f, weight = FontWeight.Medium), labelMedium = style(16f, weight = FontWeight.Medium),
-        labelSmall = style(14f),
-    )
+    val typography = typography(Skin.FROST, thin, frostFontFamily(), phone)
     // The shell's one scale: 22 slabs, 18 cards, 14 rows and fields, 12 and under for small details.
     val rounding = Rounding(6.dp, 10.dp, 14.dp, 18.dp, 18.dp, 22.dp, 22.dp, 22.dp)
     val standard = CubicBezierEasing(.2f, 0f, 0f, 1f)

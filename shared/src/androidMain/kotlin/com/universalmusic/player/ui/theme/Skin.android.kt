@@ -10,11 +10,23 @@ import androidx.compose.ui.unit.Density
 import com.universalmusic.player.shared.R
 import kotlin.math.roundToInt
 
-internal actual fun caelestiaFontFamily(): FontFamily = FontFamily.SansSerif
-internal actual fun folioDisplayFontFamily(): FontFamily = FontFamily.Serif
-internal actual fun folioBodyFontFamily(): FontFamily = FontFamily.SansSerif
-internal actual fun frostFontFamily(): FontFamily = FontFamily.SansSerif
-internal actual fun frostThinFontFamily(): FontFamily = FontFamily.SansSerif
+@OptIn(ExperimentalTextApi::class)
+private val googleSans = FontFamily(
+    Font(R.font.google_sans_flex, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(R.font.google_sans_flex, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+)
+private val notoSerif = FontFamily(Font(R.font.noto_serif))
+private val firaSans = FontFamily(
+    Font(R.font.fira_sans_extra_light, FontWeight.ExtraLight),
+    Font(R.font.fira_sans_regular, FontWeight.Normal),
+    Font(R.font.fira_sans_medium, FontWeight.Medium),
+)
+
+internal actual fun caelestiaFontFamily(): FontFamily = googleSans
+internal actual fun folioDisplayFontFamily(): FontFamily = notoSerif
+internal actual fun folioBodyFontFamily(): FontFamily = googleSans
+internal actual fun frostFontFamily(): FontFamily = firaSans
+internal actual fun frostThinFontFamily(): FontFamily = firaSans
 
 @OptIn(ExperimentalTextApi::class)
 private val androidNyxFamily = FontFamily(

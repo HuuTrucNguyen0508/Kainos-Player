@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.data.settings.FolioTint
 import com.universalmusic.player.data.settings.SkinChoice
@@ -69,7 +70,9 @@ fun KainosTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val resolved = resolveTheme(settings, isSystemInDarkTheme(), scheme, desktopEnv = desktop.skin)
     val density = LocalDensity.current
     val spacing = remember(density) { nyxSpacing(density) }
-    val tokens = remember(resolved.skin, spacing.cell) { skinTokens(resolved.skin, spacing.cell) }
+    val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val phone = usesPhoneTypography(width)
+    val tokens = remember(resolved.skin, spacing.cell, phone) { skinTokens(resolved.skin, spacing.cell, phone) }
     CompositionLocalProvider(LocalDesktopWallpaper provides desktop.wallpaper) {
         KainosTheme(resolved.palette, tokens, resolved.followsCaelestia, content)
     }
