@@ -51,6 +51,11 @@ FIRST_RUN = (
 )
 # Each needs real hardware or a real account. "Emulator:" names the stage that proves the stock-Android half.
 MANUAL = (
+    "Poco F7 Ultra: record HyperOS, Android, refresh rate, version, SHA-256 and times.",
+    "Sheet, Back, Search and Queue with motion on and off. Check haptics, playlist persistence, Undo, "
+    "all skins, large text and both scroll directions in short filtered Library lists.",
+    "Settings: scan the PC pairing QR in CameraX with ZXing. Confirm the intended hub, explicit tap "
+    "and matching codes before pairing. Keep pairing material out of logs.",
     "Update the phone with `adb install -r`: hearts, SAF folders, playlists, settings and listening history "
     "survive, and the session comes back paused. Emulator: restart restores paused",
     "HyperOS lock screen: title and controls follow at least five track changes, pause and play work locked. "
@@ -59,8 +64,9 @@ MANUAL = (
     "cold start. Emulator: notification opens Now Playing",
     "Bluetooth headset or car: play, pause, next, previous; disconnecting pauses (becoming noisy). "
     "Emulator: headset and lock-screen keys covers media keys only, not AVRCP",
-    "Rapid skips on HyperOS: ten quick Next presses from the notification and from a headset land on the tenth "
-    "track with no stuck buffering; repeat on a Spotify queue. Emulator: rapid skips (local files)",
+    "Rapid skips on HyperOS: ten quick Next presses from the notification and from a headset land ten "
+    "entries ahead with matching audio and art (12 distinct tracks, shuffle off) with no stuck buffering. "
+    "Repeat on a Spotify queue. Emulator: rapid skips (local files)",
     "Live Spotify: sign in, play, and a natural end of track moves to the next item",
     "Spotify in the background: play with the phone locked for 10 minutes; no process death, playback-trace.log "
     "shows no receiver restart",
@@ -77,9 +83,23 @@ MANUAL = (
     "Ready offline (#34): the chip lists and queues only audio that is on the phone, with Wi-Fi off",
     "Sleep timer (#36): a 5-minute timer fades out over its last 30 seconds and pauses; End of track pauses at the end",
     "Listening history (#37): after a few plays Home shows On repeat, Rediscover and Recently added",
-    "Volume levelling (#38): local files with ReplayGain tags play at matched loudness, untagged ones unchanged",
+    "Volume levelling (#38): use ReplayGain tags first, synced analysis second and unity without either",
+    "Edit per-track EQ, switch tracks, return, reset to auto and verify sync without interrupting playback.",
+    "Spotify radio and Discover Weekly. Score playback-trace.log with scripts/trace-score.py and record "
+    "crashes, stuck buffering and manual rescues.",
+    "Check cached YouTube playback offline, local gapless playback and Smart Mixes.",
     "Home sync between the phone and the PC on the previous and the new version",
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class Artifact:
+    path: Path
+    digest: str
+    signers: set[str]
+    version: str
+    size: int
+    mapping_digest: str | None
 
 
 class Gate:
@@ -87,11 +107,20 @@ class Gate:
         self.args = args
         self.sdk = sdk
         self.logs = logs
+        self.artifact: Artifact | None = None
+        self.mode = "emulator"
+        self.commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         self.rows: list[Row] = []
 
     def adb(self, *command: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([str(self.sdk / "platform-tools/adb"), "-s", self.args.serial, *command],
                               capture_output=True, text=True, timeout=300)
+
+    def paths(self) -> android_phone_paths.PhonePaths:
+        return android_phone_paths.PhonePaths(
+            android_phone_paths.Phone(self.adb),
+            lambda local, remote: self.adb("push", f"{local}/.", remote).returncode == 0,
+        )
 
     def prop(self, name: str) -> str:
         return self.adb("shell", "getprop", name).stdout.strip()
@@ -169,6 +198,8 @@ class Gate:
     def certs(self, apk: Path) -> set[str]:
         output = subprocess.run([self.tool("apksigner"), "verify", "--print-certs", str(apk)],
                                 capture_output=True, text=True)
+        if output.returncode:
+            return set()
         return set(re.findall(r"certificate SHA-256 digest: ([0-9a-f]{64})", output.stdout))
 
 
@@ -204,16 +235,28 @@ def profile_stale_note() -> str:
     return f"baseline profile not regenerated, last changed {behind or '?'} commits ago ({last or 'never'})"
 
 
-def check_apk(gate: Gate) -> set[str]:
+def check_apk(gate: Gate, source: Path) -> set[str]:
     started = time.monotonic()
+    saved = gate.logs / source.name
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    shutil.copy2(source, saved)
+    mapping_digest = None
+    if source == APK:
+        mapping = gate.logs / "mapping.txt"
+        shutil.copy2(ROOT / "androidApp/build/outputs/mapping/optimized/mapping.txt", mapping)
+        mapping_digest = hashlib.sha256(mapping.read_bytes()).hexdigest()
     aapt2 = gate.tool("aapt2")
-    badging = subprocess.run([aapt2, "dump", "badging", str(APK)], capture_output=True, text=True).stdout
+    badging = subprocess.run([aapt2, "dump", "badging", str(saved)], capture_output=True, text=True).stdout
     version = parse_badging(badging)
-    manifest = subprocess.run([aapt2, "dump", "xmltree", str(APK), "--file", "AndroidManifest.xml"], capture_output=True, text=True).stdout
-    verify = subprocess.run([gate.tool("apksigner"), "verify", "--min-sdk-version", "26", str(APK)], capture_output=True, text=True)
-    certs = gate.certs(APK)
-    entries = subprocess.run(["unzip", "-l", str(APK)], capture_output=True, text=True).stdout
+    manifest = subprocess.run([aapt2, "dump", "xmltree", str(saved), "--file", "AndroidManifest.xml"], capture_output=True, text=True).stdout
+    verify = subprocess.run([gate.tool("apksigner"), "verify", "--min-sdk-version", "26", str(saved)], capture_output=True, text=True)
+    certs = gate.certs(saved)
+    entries = subprocess.run(["unzip", "-l", str(saved)], capture_output=True, text=True).stdout
     problems = []
+    if not badging.startswith(f"package: name='{APP}'"):
+        problems.append("wrong package")
+    if hashlib.sha256(saved.read_bytes()).hexdigest() != digest:
+        problems.append("saved APK SHA-256 mismatch")
     if verify.returncode != 0 or not certs:
         problems.append("apksigner: " + (verify.stderr.strip() or "no signer"))
     if int(version.get("versionCode", 0)) <= 1:
@@ -224,12 +267,9 @@ def check_apk(gate: Gate) -> set[str]:
         problems.append("no network security config")
     if "assets/dexopt/baseline.prof" not in entries:
         problems.append("no baseline profile")
-    detail = "; ".join(problems) or (
-        f"{version['versionName']} ({version['versionCode']}), {APK.stat().st_size} bytes, signer {', '.join(c[:12] for c in certs)}")
-    gate.record("Verify APK", "FAIL" if problems else "PASS", started, detail)
-    # Test-target runs rebuild the same output path with extra keep rules.
-    shutil.copy2(APK, gate.logs / APK.name)
-    print(f"Verified APK: {gate.logs / APK.name}\nSHA-256: {hashlib.sha256(APK.read_bytes()).hexdigest()}")
+    label = f"{version.get('versionName')} ({version.get('versionCode')})"
+    gate.artifact = Artifact(saved, digest, certs, label, saved.stat().st_size, mapping_digest)
+    gate.record("Verify APK", "FAIL" if problems else "PASS", started, "; ".join(problems) or label)
     return certs
 
 
@@ -254,14 +294,14 @@ def update_physical(gate: Gate, certs: set[str]) -> bool:
             gate.record("Install", "FAIL", started, str(error))
             return False
     # A failed update loses nothing, but checking first gives the real reason.
-    if installed is not None and not installed & certs:
+    if installed is not None and installed != certs:
         gate.record("Install", "FAIL", started, "certificate differs from the installed app; not attempted. "
                     "Do not uninstall: see Adopting a release key in androidApp/README.md")
         return False
-    return gate.run("Install", [str(gate.sdk / "platform-tools/adb"), "-s", gate.args.serial, "install", "-r", str(APK)])
+    return gate.run("Install", [str(gate.sdk / "platform-tools/adb"), "-s", gate.args.serial, "install", "-r", str(gate.artifact.path)])
 
 
-def install_emulator(gate: Gate, apk: Path = APK) -> bool:
+def install_emulator(gate: Gate, apk: Path) -> bool:
     started = time.monotonic()
     result = gate.adb("install", "-r", str(apk))
     output = result.stdout + result.stderr
@@ -294,9 +334,9 @@ def smoke_shipped_apk(gate: Gate) -> bool:
 
 def phone_paths(gate: Gate) -> bool:
     """Emulator only: clears app data and seeds shared storage."""
-    phone = android_phone_paths.Phone(gate.adb)
+    paths = gate.paths()
+    phone = paths.phone
     gate.adb("logcat", "-c", "-b", "all")
-    paths = android_phone_paths.PhonePaths(phone, lambda local, remote: gate.adb("push", f"{local}/.", remote).returncode == 0)
     try:
         stages = [*paths.stages(), ("Phone: no crash or ANR", lambda: android_phone_paths.crash_check(phone))]
         for index, (name, action) in enumerate(stages):
@@ -324,12 +364,50 @@ def first_run(gate: Gate) -> bool:
 
 
 def report(gate: Gate, summary: Path) -> bool:
+    artifact = gate.artifact
+    identity = [f"Mode: {gate.mode}", f"Gate commit: {gate.commit}", f"Serial: {gate.args.serial}"]
+    if artifact:
+        identity.extend([f"Saved APK: {artifact.path}", f"SHA-256: {artifact.digest}",
+                         f"Signer SHA-256: {', '.join(sorted(artifact.signers))}",
+                         f"Version: {artifact.version}", f"Bytes: {artifact.size}"])
+        if artifact.mapping_digest:
+            identity.append(f"Mapping SHA-256: {artifact.mapping_digest}")
+        try:
+            if hashlib.sha256(artifact.path.read_bytes()).hexdigest() != artifact.digest:
+                raise ValueError("saved APK SHA-256 mismatch")
+            if not artifact.signers or gate.certs(artifact.path) != artifact.signers:
+                raise ValueError("saved APK signer mismatch")
+        except (OSError, ValueError) as error:
+            gate.record("Saved APK", "FAIL", time.monotonic(), str(error))
+
+    required = ["Device", "Verify APK", "Install"]
+    if gate.mode != "phone paths only":
+        required.append("Build optimized")
+    if gate.mode != "install only":
+        required.extend(name for name, _ in gate.paths().stages())
+        required.append("Phone: no crash or ANR")
+    if gate.mode == "emulator":
+        required.extend(["Shipped APK: seed library", "Shipped APK: playback, Settings, sync screen"])
+        required.extend(f"Instrumented: {name}" for name in INSTRUMENTED)
+        required.extend(f"First run: {name}" for _, name in FIRST_RUN)
+        if not gate.args.skip_profile:
+            required.extend(["Profile: seed library", "Profile: collect", "Profile: copy into sources"])
+    statuses = {row.name: row.status for row in gate.rows}
+    for name in required:
+        if name not in statuses:
+            gate.record(name, "SKIP", time.monotonic(), "not reached")
+    passed = (artifact is not None and all(statuses.get(name) == "PASS" for name in required)
+              and all(row.status != "FAIL" for row in gate.rows))
+    result = "PASS" if passed else "FAIL"
+    if gate.mode == "emulator":
+        result += " (emulator)"
+    else:
+        result = f"PARTIAL ({gate.mode}, {result})"
     width = max(len(row.name) for row in gate.rows)
     table = [f"{'Stage'.ljust(width)}  Result  Seconds  Detail"] + [
         f"{row.name.ljust(width)}  {row.status:6}  {row.seconds:7.0f}  {row.detail}" for row in gate.rows]
-    passed = all(row.status != "FAIL" for row in gate.rows) and any(row.status == "PASS" for row in gate.rows)
-    manual = ["Manual checks on the phone, for the APK this gate verified:"] + [f"- [ ] {item}" for item in MANUAL]
-    text = "\n".join(table + ["", f"Gate: {'PASS' if passed else 'FAIL'}", "", *manual]) + "\n"
+    manual = ["Owner checks outstanding on the Poco F7 Ultra:"] + [f"- [ ] {item}" for item in MANUAL]
+    text = "\n".join([*identity, "", *table, "", f"Gate: {result}", *manual]) + "\n"
     print("\n" + text)
     summary.write_text(text)
     print(f"Report: {summary}")
@@ -337,7 +415,7 @@ def report(gate: Gate, summary: Path) -> bool:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--serial", required=True, help="adb serial; `adb devices` lists them")
     parser.add_argument("--allow-physical", action="store_true", help="update a physical device with install -r; runs no tests on it")
     parser.add_argument("--skip-profile", action="store_true", help="keep the committed baseline profile")
@@ -363,22 +441,23 @@ def main() -> int:
         print(f"{args.serial} is a physical device. Instrumented stages clear app data, so the gate "
               "refuses it. --allow-physical only updates it with install -r.", file=sys.stderr)
         return 2
+    gate.mode = "phone paths only" if args.phone_paths else "emulator" if emulator else "install only"
     logs.mkdir(parents=True)
     gate.record("Device", "PASS", started, f"{gate.prop('ro.product.model')}, API {gate.prop('ro.build.version.sdk')}, "
                 f"{'emulator' if emulator else 'physical'}")
 
-    def phone_paths_only() -> bool:
-        return install_emulator(gate, args.phone_paths) and phone_paths(gate)
-
     def steps() -> bool:
         started = time.monotonic()
+        if args.phone_paths:
+            check_apk(gate, args.phone_paths)
+            return gate.rows[-1].status == "PASS" and install_emulator(gate, gate.artifact.path) and phone_paths(gate)
         if args.skip_profile or not emulator:
             gate.record("Baseline profile", "SKIP", started, profile_stale_note())
         elif not regenerate_profile(gate):
             return False
         if not gate.run("Build optimized", gate.gradle(":androidApp:assembleOptimized"), gate.gradle_env):
             return False
-        certs = check_apk(gate)
+        certs = check_apk(gate, APK)
         if gate.rows[-1].status == "FAIL":
             return False
         started = time.monotonic()
@@ -386,14 +465,18 @@ def main() -> int:
             passed = update_physical(gate, certs)
             gate.record("Instrumented suite", "SKIP", started, "physical device: tests clear data; run the gate on an emulator")
             return passed
-        if not install_emulator(gate):
+        if not install_emulator(gate, gate.artifact.path):
             return False
         if not smoke_shipped_apk(gate) or not phone_paths(gate):
             return False
         results = [gate.connected(f"Instrumented: {name}", name) for name in INSTRUMENTED]
-        return all(results) and first_run(gate)
+        results.append(first_run(gate))
+        return all(results)
 
-    phone_paths_only() if args.phone_paths else steps()
+    try:
+        steps()
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        gate.record("Gate error", "FAIL", time.monotonic(), str(error))
     return 0 if report(gate, logs / "summary.txt") else 1
 
 
