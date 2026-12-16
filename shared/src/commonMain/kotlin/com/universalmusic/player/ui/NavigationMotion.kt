@@ -3,12 +3,10 @@ package com.universalmusic.player.ui
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -26,8 +24,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -57,7 +57,7 @@ internal data class PageRoute(
     fun keyFor(page: CollectionPage) = pageKey(tab.name, page)
 }
 
-private data class PageMove(val lower: PageRoute, val upper: PageRoute, val preview: Boolean = false) {
+private data class PageMove(val lower: PageRoute, val upper: PageRoute) {
     fun sameLayers(other: PageMove?) = lower == other?.lower && upper == other.upper
     val tabChange = lower.tab != upper.tab
 }
@@ -158,16 +158,20 @@ internal class NavigationMotion(
         page.settle(if (pop) 0f else 1f, spec, velocity) { move = null }
     }
 
-    fun previewQueue(close: () -> Unit) = preview("queue", queue) { velocity ->
-        showQueue(false, velocity)
-        close()
+    fun previewQueue(close: () -> Unit): PredictiveBackState<String>.Gesture {
+        // A second Back can arrive before the previous handler leaves composition.
+        if (!queueShown) return back.ignoredGesture()
+        return preview("queue", queue) { velocity ->
+            showQueue(false, velocity)
+            close()
+        }
     }
 
     fun previewPage(onBack: () -> Unit = {}): PredictiveBackState<String>.Gesture {
         val origin = current
         if (origin.page == null) return back.start(origin.key, {}, {}, { onBack() })
         val stack = origin.stack
-        val exit = PageMove(origin.copy(pages = origin.pages.dropLast(1)), origin, preview = true)
+        val exit = PageMove(origin.copy(pages = origin.pages.dropLast(1)), origin)
         if (!exit.sameLayers(move)) page.snap(1f)
         move = exit
         return preview(origin.key, page) { velocity ->
@@ -195,7 +199,8 @@ internal class NavigationMotion(
             },
             onCancel = {
                 previewing = null
-                slide.settle(1f, tokens.motion.standard, -it * start) { if (slide === page) move = null }
+                val spec = if (slide === queue) tokens.motion.fastSpatial else tokens.motion.standard
+                slide.settle(1f, spec, -it * start) { if (slide === page) move = null }
             },
             onCommit = {
                 previewing = null
@@ -224,7 +229,6 @@ internal class NavigationMotion(
     @Composable
     fun Pages(content: @Composable (PageRoute, Boolean) -> Unit) {
         val transition = move?.takeUnless { it.lower.key == it.upper.key }
-        val preview = transition?.preview == true
         val focus = LocalFocusManager.current
         val direction = LocalLayoutDirection.current
         LaunchedEffect(current.key) { if (transition != null) focus.clearFocus(force = true) }
@@ -233,20 +237,30 @@ internal class NavigationMotion(
             for (route in layers) key(route.key) {
                 val active = route == current
                 val upper = route == transition?.upper
-                val motion = Modifier.graphicsLayer {
-                    if (transition != null) {
-                        alpha = when {
-                            upper -> page.opacity
-                            preview -> 1f
-                            else -> 1f - page.opacity
-                        }
-                        if (upper && !transition.tabChange) translationX = slideOffset(page.position, direction)
+                val layer = when {
+                    transition == null -> Modifier
+                    transition.tabChange -> Modifier.graphicsLayer {
+                        alpha = if (upper) page.opacity else 1f - page.opacity
                     }
+                    upper -> Modifier.graphicsLayer {
+                        alpha = page.opacity
+                        translationX = slideOffset(page.position, direction)
+                    }
+                    else -> Modifier.clipBehindSlide { page.position }
                 }
-                val layer = if (preview && upper) motion.background(MaterialTheme.colorScheme.background) else motion
                 NavigationLayer(active, layer) { content(route, active) }
             }
         }
+    }
+}
+
+/** Paint the departing content only in the strip uncovered by the sliding pane. */
+internal fun Modifier.clipBehindSlide(position: () -> Float) = drawWithContent {
+    val covered = size.width * position()
+    if (layoutDirection == LayoutDirection.Rtl) {
+        clipRect(left = covered) { this@drawWithContent.drawContent() }
+    } else {
+        clipRect(right = size.width - covered) { this@drawWithContent.drawContent() }
     }
 }
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.cache.PlaybackSourceKind
 import com.universalmusic.player.data.cache.TrackAvailability
@@ -218,6 +220,68 @@ class NavigationMotionTest {
             checkNotNull(preview).invoke().commit()
             assertNull(stack.top)
         }
+    }
+
+    @Test fun staleQueueBackCannotStopDismissalOrPopAnotherLayer() = runComposeUiTest {
+        lateinit var motion: NavigationMotion
+        var closes = 0
+        setContent {
+            val scope = rememberCoroutineScope()
+            motion = remember {
+                NavigationMotion(PredictiveBackState(), scope, skinTokens(Skin.FOLIO), PageRoute(Home, emptyPages(scope)), true)
+            }
+        }
+        mainClock.autoAdvance = false
+        runOnIdle { motion.previewQueue { closes++ }.commit() }
+        mainClock.advanceTimeBy(48)
+        runOnIdle {
+            assertTrue(motion.queueVisible)
+            motion.previewQueue { closes++ }.apply { update(.4f, 20); cancel() }
+        }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertFalse(motion.queueVisible)
+        assertEquals(0f, motion.queuePosition)
+        runOnIdle { motion.previewQueue { closes++ }.commit() }
+        assertEquals(1, closes)
+    }
+
+    @Test fun slidingPageKeepsTheSkinAndRevealsOnlyTheUncoveredEdge() = checkPageClip(LayoutDirection.Ltr)
+    @Test fun slidingPageMirrorsTheUncoveredEdgeInRtl() = checkPageClip(LayoutDirection.Rtl)
+
+    private fun checkPageClip(direction: LayoutDirection) = runComposeUiTest {
+        lateinit var motion: NavigationMotion
+        lateinit var stack: CollectionStack
+        setContent {
+            val scope = rememberCoroutineScope()
+            stack = remember { emptyPages(scope) }
+            motion = remember {
+                NavigationMotion(PredictiveBackState(), scope, skinTokens(Skin.CAELESTIA), PageRoute(Home, stack), false)
+            }
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                Box(Modifier.fillMaxSize().background(Color.Blue)) {
+                    motion.Pages { route, _ ->
+                        if (route.page == null) Box(Modifier.fillMaxSize().background(Color.Green))
+                    }
+                }
+            }
+        }
+        mainClock.autoAdvance = false
+        runOnIdle { stack.push(artist); motion.show(PageRoute(Home, stack)) }
+        mainClock.advanceTimeBy(224)
+        val push = onRoot().captureToImage().toPixelMap()
+        val edge = if (direction == LayoutDirection.Ltr) 0 else push.width - 1
+        assertEquals(Color.Green, push[edge, 10])
+        mainClock.advanceTimeBy(200)
+        val gesture = runOnIdle { motion.previewPage().also { it.update(.5f, 20) } }
+        mainClock.advanceTimeByFrame()
+        val pixels = onRoot().captureToImage().toPixelMap()
+        assertEquals(Color.Blue, pixels[pixels.width - 1 - edge, 10])
+        assertEquals(Color.Green, pixels[edge, 10])
+        runOnIdle { gesture.cancel() }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(Color.Blue, onRoot().captureToImage().toPixelMap()[edge, 10])
     }
 
     @Test fun stalePageHandlerAfterClearCommitsPlainBackOnce() = runComposeUiTest {

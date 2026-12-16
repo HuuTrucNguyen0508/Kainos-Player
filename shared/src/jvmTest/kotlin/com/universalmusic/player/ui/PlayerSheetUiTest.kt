@@ -44,6 +44,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -284,6 +286,44 @@ class PlayerSheetUiTest {
             events.plain.single().invoke()
             assertTrue(!scanning)
         }
+    }
+
+    @Test fun queueCloseRestoresScannerBackAndInputBeforeTheLastFrame() = runComposeUiTest {
+        val events = BackEvents()
+        val open = mutableStateOf(false)
+        val queue = mutableStateOf(true)
+        var scanning = true
+        var taps = 0
+        lateinit var motion: NavigationMotion
+        setContent {
+            CompositionLocalProvider(LocalBackHost provides events) {
+                val scope = rememberCoroutineScope()
+                val stack = remember { emptyPages(scope) }
+                val back = remember { PredictiveBackState<String>() }
+                val sheet = rememberPlayerSheet(412.dp, 800.dp, open, back)
+                motion = rememberNavigationMotion(sheet, back, PageRoute(AppDestination.Settings, stack), queue.value)
+                AppScaffold(sheet, queue.value, false, { check(queue.value); queue.value = false }, true,
+                    player = {}, queue = { Text("Queue") }, actions = remember { RecordedTrackActions().presenter },
+                    navigation = motion, bottomBar = {},
+                ) {
+                    PlatformBackHandler(scanning) { scanning = false }
+                    Text("Scan", Modifier.clickable { taps++ })
+                }
+            }
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        runOnIdle { checkNotNull(events.preview).invoke().commit() }
+        mainClock.advanceTimeBy(80)
+        runOnIdle {
+            assertTrue(motion.queueVisible && !queue.value)
+            events.plain.last().invoke()
+            assertTrue(!scanning)
+        }
+        onNodeWithText("Queue").assertDoesNotExist()
+        onNodeWithText("Scan").performTouchInput { click() }
+        mainClock.advanceTimeByFrame()
+        runOnIdle { assertEquals(1, taps) }
     }
 
     @Test fun backDuringCloseReachesScanner() = runComposeUiTest {
@@ -569,14 +609,18 @@ class PlayerSheetUiTest {
                     scope = scope,
                 )
             }
-            CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+            val tabs = remember { TabActions(scope) }
+            val stack = remember { emptyPages(scope) }
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale), LocalTabActions provides tabs) {
                 KainosTheme(AppSettings(skin = skin), "Android") {
                     val sheet = rememberPlayerSheet(914.dp, 412.dp, remember { mutableStateOf(false) })
                     val actions = remember { RecordedTrackActions().presenter }
                     AppScaffold(sheet, false, false, {}, false, {}, {}, actions,
                         contentInsets = WindowInsets(0, 24, 0, 24),
                         bottomBar = {
-                            PlayerBottomBar(sheet, true, AppDestination.Library, {}, WindowInsets(0, 0, 0, 24)) {
+                            PlayerBottomBar(sheet, true, AppDestination.Library, {
+                                tabs.select(it, AppDestination.Library, stack, bottomTap = true)
+                            }, WindowInsets(0, 0, 0, 24)) {
                                 MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
                             }
                         },
@@ -611,6 +655,16 @@ class PlayerSheetUiTest {
         mainClock.advanceTimeBy(800)
         list.performScrollToIndex(30)
         tapSong("Song 029")
+        assertEquals(listOf(0, 29), played)
+        onNode(hasText("Library") and isSelected()).performTouchInput { click() }
+        mainClock.advanceTimeBy(600)
+        onNodeWithText("Favorites only").assertIsDisplayed()
+        // At double font scale the expanded header can fill the short viewport.
+        if (scale > 1f) {
+            onRoot().performTouchInput { swipe(Offset(400f, 200f), Offset(400f, 25f)) }
+            mainClock.advanceTimeBy(600)
+        }
+        onNodeWithText("Song 000").assertIsDisplayed()
         assertEquals(listOf(0, 29), played)
     }
 

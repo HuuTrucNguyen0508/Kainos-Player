@@ -15,6 +15,9 @@ internal class PredictiveBackState<T : Any> {
         private set
     private var active: Gesture? = null
 
+    /** A retired handler must not replace a newer gesture or interrupt its animation. */
+    fun ignoredGesture() = Gesture(epoch, {}, {}, {})
+
     fun start(
         target: T,
         onProgress: (Float) -> Unit,

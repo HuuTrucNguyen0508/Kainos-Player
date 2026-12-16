@@ -72,9 +72,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -85,7 +83,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import coil3.compose.LocalPlatformContext
@@ -814,19 +811,14 @@ internal fun AppScaffold(
     LaunchedEffect(overlay) { if (overlay) focus.clearFocus(force = true) }
     Box(Modifier.fillMaxSize()) {
         // Frost and Nyx are translucent. Keep the origin visible only where Queue has uncovered it.
-        val origin = if (!overlay || navigation == null) Modifier else Modifier.drawWithContent {
-            val covered = size.width * navigation.queuePosition
-            if (layoutDirection == LayoutDirection.Rtl) {
-                clipRect(left = covered) { this@drawWithContent.drawContent() }
-            } else {
-                clipRect(right = size.width - covered) { this@drawWithContent.drawContent() }
-            }
-        }
-        NavigationLayer(!overlay, origin) {
+        val origin = if (!overlay || navigation == null) Modifier else Modifier.clipBehindSlide { navigation.queuePosition }
+        // Keep drawing the departing pane, but hand input back as soon as dismissal starts.
+        val originActive = navigation == null || !queueOpen
+        NavigationLayer(originActive, origin) {
             PlayerLayers(sheet, queueOpen && navigation == null, player, queue, notice = {
                 if (!overlay) TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
             }) { modifier ->
-                CompositionLocalProvider(LocalBackEnabled provides (!overlay && LocalBackEnabled.current)) {
+                CompositionLocalProvider(LocalBackEnabled provides (originActive && LocalBackEnabled.current)) {
                     Scaffold(
                         modifier = modifier,
                         containerColor = Color.Transparent,
