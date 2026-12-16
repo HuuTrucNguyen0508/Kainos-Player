@@ -9,15 +9,17 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private object NyxSkyResources
+private object NyxSkyResources {
+    val bitmap: ImageBitmap? by lazy {
+        javaClass.getResourceAsStream("/nyx/nyx-art-288x512.png")?.use {
+            val bytes = it.readBytes()
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }
+    }
+}
 
 @Composable
 internal actual fun rememberNyxSkyBitmap(windowSize: IntSize, cellPx: Int): ImageBitmap? =
     produceState<ImageBitmap?>(null) {
-        value = withContext(Dispatchers.IO) {
-            NyxSkyResources::class.java.getResourceAsStream("/nyx/nyx-art-288x512.png")?.use {
-                val bytes = it.readBytes()
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }
-        }
+        value = withContext(Dispatchers.IO) { NyxSkyResources.bitmap }
     }.value
