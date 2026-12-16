@@ -1,0 +1,18 @@
+Android font sources and modifications under SIL Open Font License 1.1
+https://github.com/google/fonts/tree/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/
+
+googlesansflex/GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf
+  Renamed the modified family to Kainos Sans (PostScript prefix KainosSans).
+  kainos_sans.ttf retains the weight axis. FontTools varLib.instancer
+  pinned ROND=0 wdth=100 opsz=18 slnt=0. See google_sans_flex_license.txt.
+
+notoserif/NotoSerif[wdth,wght].ttf
+  noto_serif.ttf is the FontTools varLib.instancer wdth=100 wght=400
+  instance. See noto_serif_license.txt.
+
+firasans/FiraSans-{ExtraLight,Regular,Medium}.ttf
+  Static faces. See fira_sans_license.txt.
+
+All five files were subset with FontTools pyftsubset under OFL 1.1.
+--unicodes=U+0000-024F,U+0300-036F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2100-214F,U+2190-21FF,U+2212,U+FEFF,U+FFFD
+--layout-features=kern,liga,clig,mark,mkmk,ccmp,locl,tnum --no-hinting
