@@ -13,6 +13,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
+internal sealed interface QueueRow {
+    enum class Section : QueueRow { Played, NowPlaying, UpNext, Radio }
+    data class Song(val item: QueueItem, val position: Int) : QueueRow
+}
+
 internal data class QueueUiState(
     val queue: PlaybackQueue,
     val orderedItems: List<Pair<Int, QueueItem>>,
@@ -20,6 +25,19 @@ internal data class QueueUiState(
     /** The source whose radio plays on after the last entry; null when the queue just ends. */
     val radio: ProviderId? = null,
 ) {
+    val ids = orderedItems.map { it.second.id }
+    val rows = buildList {
+        orderedItems.forEachIndexed { index, (_, item) ->
+            when {
+                index == currentOrderPosition -> add(QueueRow.Section.NowPlaying)
+                index == 0 -> add(QueueRow.Section.Played)
+                index == currentOrderPosition + 1 -> add(QueueRow.Section.UpNext)
+            }
+            add(QueueRow.Song(item, index))
+        }
+        if (radio != null) add(QueueRow.Section.Radio)
+    }
+    val currentRow = rows.indexOfFirst { it is QueueRow.Song && it.item.id == queue.current?.id }
     val upcomingCount: Int get() = (orderedItems.size - currentOrderPosition - 1).coerceAtLeast(0)
 }
 
@@ -72,6 +90,23 @@ internal class QueuePresenter(
         val to = (from + steps).coerceIn(0, current.playbackOrder().lastIndex)
         if (from == to) return false
         moveItem(from, to)
+        return true
+    }
+
+    // A session update can precede collection of the new UI state.
+    fun drop(ids: List<String>, from: Int, to: Int): Boolean {
+        if (from !in ids.indices || to !in ids.indices || ids != effectiveIds()) return false
+        return move(ids[from], to - from)
+    }
+
+    private fun effectiveIds(): List<String> {
+        val current = queue.value
+        return current.playbackOrder().map { current.items[it].id }
+    }
+
+    fun swipeRemove(ids: List<String>, id: String): Boolean {
+        if (queue.value.current?.id == id || id !in ids || ids != effectiveIds()) return false
+        remove(id)
         return true
     }
 
