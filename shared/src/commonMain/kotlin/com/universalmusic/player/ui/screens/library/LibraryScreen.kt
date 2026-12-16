@@ -186,16 +186,7 @@ internal fun LibraryScreen(
     // scroll moves tracks first (enterAlways stole those gestures for the chrome).
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var chromeHeightPx by remember { mutableIntStateOf(0) }
-    SideEffect {
-        if (chromeHeightPx > 0) {
-            scrollBehavior.state.heightOffsetLimit = -chromeHeightPx.toFloat()
-        }
-    }
-    LaunchedEffect(shownOther, shortWindow, chromeHeightPx) {
-        scrollBehavior.state.heightOffset = if (shortWindow && chromeHeightPx > 0) {
-            scrollBehavior.state.heightOffsetLimit
-        } else 0f
-    }
+    LibraryHeaderOffset(scrollBehavior.state, shownOther, shortWindow, chromeHeightPx)
 
     // Desktop type-to-search: keys typed with nothing focused land here (see Main.kt).
     LaunchedEffect(typeAhead) {
@@ -562,3 +553,23 @@ internal fun LibraryScreen(
 
 /** The tab line under a wide Library's title line: tabs, count, Sort and Play all. */
 private val LibraryTabLineHeight = 48.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun LibraryHeaderOffset(
+    state: androidx.compose.material3.TopAppBarState,
+    shownOther: LibraryTab,
+    shortWindow: Boolean,
+    chromeHeightPx: Int,
+) {
+    SideEffect {
+        if (chromeHeightPx > 0) {
+            state.heightOffsetLimit = -chromeHeightPx.toFloat()
+        }
+    }
+    LaunchedEffect(shownOther, shortWindow, chromeHeightPx) {
+        state.heightOffset = if (shortWindow && chromeHeightPx > 0) {
+            state.heightOffsetLimit
+        } else 0f
+    }
+}

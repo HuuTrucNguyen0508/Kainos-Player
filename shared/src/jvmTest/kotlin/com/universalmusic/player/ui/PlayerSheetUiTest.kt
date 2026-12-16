@@ -11,7 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberTopAppBarState
+import com.universalmusic.player.app.RemoteDeviceView
+import com.universalmusic.player.data.settings.ThemeMode
+import com.universalmusic.player.ui.screens.LibraryHeaderOffset
+import com.universalmusic.player.ui.screens.LibraryTab
+import com.universalmusic.player.ui.screens.NowPlayingArtwork
+import com.universalmusic.player.ui.screens.RemoteNowPlaying
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -275,6 +283,120 @@ class PlayerSheetUiTest {
             assertTrue(scanning)
             events.plain.single().invoke()
             assertTrue(!scanning)
+        }
+    }
+
+    @Test fun backDuringCloseReachesScanner() = runComposeUiTest {
+        val events = BackEvents()
+        val open = mutableStateOf(true)
+        var scanning = true
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            CompositionLocalProvider(LocalBackHost provides events) {
+                sheet = rememberPlayerSheet(412.dp, 800.dp, open)
+                AppScaffold(sheet, false, open.value, {}, true, {}, {}, remember { RecordedTrackActions().presenter },
+                    bottomBar = {}) {
+                    PlatformBackHandler(scanning) { scanning = false }
+                }
+            }
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        runOnIdle { checkNotNull(events.preview).invoke().commit() }
+        mainClock.advanceTimeBy(80)
+        runOnIdle {
+            assertTrue(sheet.visible && !open.value)
+            events.plain.last().invoke()
+            assertTrue(!scanning)
+        }
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test fun bannerResizePreservesHeaderOffset() = runComposeUiTest {
+        val short = mutableStateOf(false)
+        val height = mutableStateOf(0)
+        lateinit var header: androidx.compose.material3.TopAppBarState
+        setContent {
+            header = rememberTopAppBarState()
+            LibraryHeaderOffset(header, LibraryTab.Songs, short.value, height.value)
+        }
+        for (landscape in listOf(false, true)) {
+            runOnIdle {
+                short.value = landscape
+                height.value = 0
+            }
+            runOnIdle { height.value = 160 }
+            runOnIdle {
+                assertEquals(if (landscape) -160f else 0f, header.heightOffset)
+                header.heightOffset = -65f
+                header.contentOffset = -420f
+            }
+            for (px in listOf(220, 160)) {
+                runOnIdle { height.value = px }
+                runOnIdle {
+                    assertEquals(-65f, header.heightOffset)
+                    assertEquals(-420f, header.contentOffset)
+                }
+            }
+        }
+    }
+
+    @Test fun localCoverKeepsFirstDragBounds() = coverBounds(false)
+    @Test fun remoteCoverKeepsFirstDragBounds() = coverBounds(true)
+
+    private fun coverBounds(remote: Boolean) = runDesktopComposeUiTest(width = 412, height = 600) {
+        val playback = MutableStateFlow(NowPlayingState())
+        lateinit var layout: PlayerSheetLayout
+        setContent {
+            val sheet = rememberPlayerSheet(412.dp, 600.dp, remember { mutableStateOf(false) })
+            layout = remember { PlayerSheetLayout(sheet) }
+            CompositionLocalProvider(LocalPlayerSheet provides layout, LocalDensity provides Density(1f, 2f)) {
+                Column(Modifier.fillMaxSize().onGloballyPositioned { layout.root = it }) {
+                    if (remote) {
+                        WhilePlayerVisible {
+                            RemoteNowPlaying(RemoteDeviceView("pc", "PC", true, true, null, 0, null),
+                                false, 412.dp, true, true, Color.Blue, {}, {}, {})
+                        }
+                    } else {
+                        NowPlayingArtwork("Song", null, 412.dp, true, true, Color.Blue, {})
+                        WhilePlayerVisible { NowPlayingProgress(playback) {} }
+                        Box(Modifier.height(180.dp))
+                    }
+                }
+            }
+        }
+        val closed = runOnIdle { checkNotNull(layout.cover()) }
+        assertTrue(closed.width > 0f)
+        runOnIdle { layout.state.move(-1f) }
+        runOnIdle { assertEquals(closed, layout.cover()) }
+    }
+
+    @Test fun halfwayDragClipsLibraryAndFadesMiniOnce() = runDesktopComposeUiTest(width = 400, height = 500) {
+        val skin = mutableStateOf(SkinChoice.FOLIO)
+        val below = mutableStateOf(Color.Red)
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            sheet = rememberPlayerSheet(400.dp, 500.dp, remember { mutableStateOf(false) })
+            val mode = if (skin.value == SkinChoice.FROST) ThemeMode.LIGHT else ThemeMode.DARK
+            KainosTheme(AppSettings(skin = skin.value, themeMode = mode), "Android") {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    PlayerLayers(sheet, false, {}, {}, {}) { modifier ->
+                        Box(modifier.fillMaxSize().background(below.value)) {
+                            Box(Modifier.size(80.dp).miniGestures(sheet, { null }, null, null).background(Color.Blue))
+                        }
+                    }
+                }
+            }
+        }
+        runOnIdle { sheet.move(-250f) }
+        for (choice in listOf(SkinChoice.FOLIO, SkinChoice.CAELESTIA, SkinChoice.FROST, SkinChoice.NYX)) {
+            skin.value = choice
+            below.value = Color.Red
+            val pixels = onRoot().captureToImage().toPixelMap()
+            assertEquals(Color.Red, pixels[150, 100], choice.name)
+            assertEquals(.5f, pixels[40, 40].blue, .01f, choice.name)
+            below.value = Color.Green
+            assertEquals(pixels[150, 350], onRoot().captureToImage().toPixelMap()[150, 350], choice.name)
         }
     }
 
