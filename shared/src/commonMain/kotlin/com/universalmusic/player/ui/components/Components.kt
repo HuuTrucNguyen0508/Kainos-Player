@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.components
 
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.core.Animatable
@@ -588,8 +589,11 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun playerAction(action: () -> Unit, checked: Boolean? = null): () -> Unit {
-    val haptics = LocalHapticFeedback.current
+internal fun playerAction(
+    action: () -> Unit,
+    checked: Boolean? = null,
+    haptics: HapticFeedback = LocalHapticFeedback.current,
+): () -> Unit {
     val feedback = when (checked) {
         null -> HapticFeedbackType.Confirm
         false -> HapticFeedbackType.ToggleOn

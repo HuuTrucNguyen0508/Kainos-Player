@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -137,12 +138,14 @@ internal fun TrackActionsMenuButton(
         }
         // The page already open is not offered again: Go to album on its own album does nothing.
         val here = LocalCollectionKey.current
+        // A popup can have a separate host. Use the row's feedback service.
+        val haptics = LocalHapticFeedback.current
         DropdownMenu(expanded = expanded, onDismissRequest = ::close) {
             val favorites by actions.favorites.collectAsState()
             val playlists by actions.playlists.collectAsState()
             var page by remember(expanded) { mutableStateOf(TrackMenuPage.Actions) }
             val favorite = actions.isFavorite(track, favorites)
-            val toggleFavorite = playerAction({ close(); actions.toggleFavorite(track) }, favorite)
+            val toggleFavorite = playerAction({ close(); actions.toggleFavorite(track) }, favorite, haptics)
             TrackActionsMenuItems(
                 track = track,
                 page = page,
