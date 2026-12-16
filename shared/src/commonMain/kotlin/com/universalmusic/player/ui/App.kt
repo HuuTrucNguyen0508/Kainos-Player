@@ -808,7 +808,7 @@ internal fun AppScaffold(
     }
     val overlay = navigation?.queueVisible == true
     val focus = LocalFocusManager.current
-    LaunchedEffect(overlay) { if (overlay) focus.clearFocus(force = true) }
+    LaunchedEffect(queueOpen, navigation) { if (queueOpen && navigation != null) focus.clearFocus(force = true) }
     Box(Modifier.fillMaxSize()) {
         // Frost and Nyx are translucent. Keep the origin visible only where Queue has uncovered it.
         val origin = if (!overlay || navigation == null) Modifier else Modifier.clipBehindSlide { navigation.queuePosition }
