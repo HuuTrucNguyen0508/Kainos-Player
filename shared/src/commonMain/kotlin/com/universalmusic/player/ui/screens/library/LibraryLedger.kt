@@ -1,40 +1,34 @@
 package com.universalmusic.player.ui.screens
 
-import com.universalmusic.player.data.spotify.spotifyLibrarySavedAgo
-import com.universalmusic.player.platform.currentTimeMillis
-import com.universalmusic.player.ui.theme.AccentSlot
-import com.universalmusic.player.ui.theme.AccentUse
-import com.universalmusic.player.ui.theme.Accents
-import com.universalmusic.player.ui.theme.LocalKainosPalette
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.universalmusic.player.ui.theme.LocalSkinTokens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,11 +47,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.library.requiresNetworkToPlay
+import com.universalmusic.player.data.spotify.spotifyLibrarySavedAgo
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.model.TrackSort
+import com.universalmusic.player.platform.currentTimeMillis
 import com.universalmusic.player.ui.components.isNyx
+import com.universalmusic.player.ui.theme.AccentSlot
+import com.universalmusic.player.ui.theme.AccentUse
+import com.universalmusic.player.ui.theme.Accents
+import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSignal
+import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.NyxLightTokens
 import com.universalmusic.player.ui.theme.SpotifyGreen
 
@@ -137,92 +138,89 @@ internal fun LibraryLedgerBar(
     /** Set while the Spotify songs shown are a saved copy Spotify could not confirm just now. */
     spotifySavedAtMs: Long? = null,
 ) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                countLine,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                when {
-                    localScanning -> Text(
-                        "Scanning your folders…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    else -> {
-                        if (localCount > 0 || localOnly || favoritesOnly) {
-                            SourceTally(sourceMark(Accents.local), "$localCount local")
-                        }
-                        if (cachedCount > 0) {
-                            SourceTally(sourceMark(Accents.cached), "$cachedCount cached")
-                        }
-                        if (!localOnly && spotifyConnected) {
-                            Row(
-                                Modifier
-                                    .clip(MaterialTheme.shapes.small)
-                                    .clickable(enabled = !spotifyLoading, onClick = onRefreshSpotify)
-                                    .semantics { contentDescription = "Refresh Spotify library" }
-                                    .padding(vertical = 2.dp, horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                SourceDot(sourceMark(Accents.spotify))
-                                Text(
-                                    when {
-                                        spotifyLoading -> "Spotify loading…"
-                                        spotifySavedAtMs != null -> "$spotifyCount Spotify · ${savedAgo(spotifySavedAtMs)}"
-                                        else -> "$spotifyCount Spotify"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (spotifyLoading) {
-                                    CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
-                                }
+    val count = @Composable {
+        Text(
+            countLine,
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    val sources = @Composable {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            when {
+                localScanning -> Text(
+                    "Scanning your folders…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                else -> {
+                    if (localCount > 0 || localOnly || favoritesOnly) {
+                        SourceTally(sourceMark(Accents.local), "$localCount local")
+                    }
+                    if (cachedCount > 0) {
+                        SourceTally(sourceMark(Accents.cached), "$cachedCount cached")
+                    }
+                    if (!localOnly && spotifyConnected) {
+                        Row(
+                            Modifier
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(enabled = !spotifyLoading, onClick = onRefreshSpotify)
+                                .semantics { contentDescription = "Refresh Spotify library" }
+                                .padding(vertical = 2.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            SourceDot(sourceMark(Accents.spotify))
+                            Text(
+                                when {
+                                    spotifyLoading -> "Spotify loading…"
+                                    spotifySavedAtMs != null -> "$spotifyCount Spotify · ${savedAgo(spotifySavedAtMs)}"
+                                    else -> "$spotifyCount Spotify"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (spotifyLoading) {
+                                CircularProgressIndicator(Modifier.size(10.dp), strokeWidth = 1.5.dp)
                             }
                         }
                     }
                 }
             }
         }
-        if (showActions) {
-            Box {
-                TextButton(
-                    onClick = onSortMenuOpen,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Text(sortLabel, style = MaterialTheme.typography.labelLarge)
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
-                }
-                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = onSortMenuDismiss) {
-                    TrackSort.entries.forEach { sort ->
-                        DropdownMenuItem(
-                            text = { Text(sort.label()) },
-                            onClick = { onSortSelected(sort) },
-                            trailingIcon = {
-                                if (currentSort == sort) {
-                                    Icon(Icons.Default.Check, contentDescription = "Selected")
-                                }
-                            },
-                        )
-                    }
+    }
+    val sort = @Composable {
+        Box {
+            TextButton(
+                onClick = onSortMenuOpen,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+            ) {
+                Text(sortLabel, style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+            }
+            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = onSortMenuDismiss) {
+                TrackSort.entries.forEach { sort ->
+                    DropdownMenuItem(
+                        text = { Text(sort.label()) },
+                        onClick = { onSortSelected(sort) },
+                        trailingIcon = {
+                            if (currentSort == sort) {
+                                Icon(Icons.Default.Check, contentDescription = "Selected")
+                            }
+                        },
+                    )
                 }
             }
+        }
+    }
+    val playback = @Composable {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             val nyx = isNyx()
             val nyxActionShape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal)
-            Spacer(Modifier.width(4.dp))
             if (onShuffle != null) {
                 FilledTonalIconButton(
                     onClick = onShuffle,
@@ -237,11 +235,46 @@ internal fun LibraryLedgerBar(
                 onClick = onPlay,
                 shape = if (nyx) nyxActionShape else androidx.compose.material3.ButtonDefaults.filledTonalShape,
                 contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.height(36.dp),
+                modifier = Modifier.heightIn(min = 36.dp),
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(playLabel, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        // On a phone, the controls alone can leave less than a word of space for the counts.
+        if (showActions && maxWidth < 480.dp) {
+            Column {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    count()
+                    sources()
+                }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    sort()
+                    playback()
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    count()
+                    sources()
+                }
+                if (showActions) {
+                    sort()
+                    Spacer(Modifier.width(4.dp))
+                    playback()
+                }
             }
         }
     }

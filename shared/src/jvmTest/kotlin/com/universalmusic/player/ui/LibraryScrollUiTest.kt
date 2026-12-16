@@ -1,12 +1,13 @@
 package com.universalmusic.player.ui
 
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.Text
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -16,25 +17,51 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.text.TextLayoutResult
 import com.universalmusic.player.data.cache.PlaybackSourceKind
 import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.data.settings.AppSettings
-import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.model.ProviderState
+import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.model.TrackSort
+import com.universalmusic.player.ui.screens.LibraryLedgerBar
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalTestApi::class)
 class LibraryScrollUiTest {
+    @Test fun offlineCountsFitAboveTheControlsOnPhones() = runDesktopComposeUiTest(width = 384, height = 400) {
+        setContent {
+            LibraryLedgerBar(
+                countLine = "536 ready offline", localCount = 525, cachedCount = 11, spotifyCount = 0,
+                localOnly = true, favoritesOnly = false, localScanning = false, spotifyConnected = false,
+                spotifyLoading = false, onRefreshSpotify = {}, sortLabel = "Recent", sortMenuOpen = false,
+                onSortMenuOpen = {}, onSortMenuDismiss = {}, onSortSelected = {}, currentSort = TrackSort.RECENTLY_ADDED,
+                playLabel = "Play offline", onPlay = {}, showActions = true, onShuffle = {},
+            )
+        }
+        for (label in listOf("536 ready offline", "525 local", "11 cached", "Recent", "Play offline")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = layouts.single()
+            assertEquals(1, text.lineCount, label)
+            assertEquals(label.length, text.getLineEnd(0, visibleEnd = true), label)
+            assertTrue(!text.isLineEllipsized(0), label)
+            assertTrue(text.getLineRight(0) <= text.size.width + 1f, label)
+        }
+    }
+
     private fun presenter(tracks: List<Track>, favorites: Set<String>, scope: CoroutineScope): LibraryPresenter {
         val settings = MutableStateFlow(AppSettings())
         return LibraryPresenter(
