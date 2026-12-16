@@ -78,13 +78,10 @@ fun KainosTabBar(
     onSelect: (AppDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val folio = LocalSkinTokens.current.skin == Skin.FOLIO
-    val nyx = LocalSkinTokens.current.skin == Skin.NYX
-    val palette = LocalKainosPalette.current
-    val container = when {
-        nyx -> Color.Transparent
-        folio -> palette.sheet
-        else -> MaterialTheme.colorScheme.surfaceContainer
+    val container = when (LocalSkinTokens.current.skin) {
+        Skin.NYX, Skin.FROST -> Color.Transparent
+        Skin.FOLIO -> LocalKainosPalette.current.sheet
+        Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
     }
     Slip(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(
