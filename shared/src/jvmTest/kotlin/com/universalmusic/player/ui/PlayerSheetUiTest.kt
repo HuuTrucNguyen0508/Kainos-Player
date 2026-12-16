@@ -13,13 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarState
 import androidx.compose.material3.rememberTopAppBarState
-import com.universalmusic.player.app.RemoteDeviceView
-import com.universalmusic.player.data.settings.ThemeMode
-import com.universalmusic.player.ui.screens.LibraryHeaderOffset
-import com.universalmusic.player.ui.screens.LibraryTab
-import com.universalmusic.player.ui.screens.NowPlayingArtwork
-import com.universalmusic.player.ui.screens.RemoteNowPlaying
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -65,11 +60,13 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.universalmusic.player.app.RemoteDeviceView
 import com.universalmusic.player.data.cache.PlaybackSourceKind
 import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.data.settings.SkinChoice
+import com.universalmusic.player.data.settings.ThemeMode
 import com.universalmusic.player.domain.matching.track
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
@@ -78,12 +75,15 @@ import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.domain.playback.PlayerSession
 import com.universalmusic.player.ui.components.MiniPlayerBar
 import com.universalmusic.player.ui.navigation.AppDestination
+import com.universalmusic.player.ui.screens.LibraryHeaderOffset
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
+import com.universalmusic.player.ui.screens.LibraryTab
+import com.universalmusic.player.ui.screens.NowPlayingArtwork
 import com.universalmusic.player.ui.screens.NowPlayingArtworkFrame
 import com.universalmusic.player.ui.screens.NowPlayingProgress
 import com.universalmusic.player.ui.screens.PlayerLight
-import com.universalmusic.player.ui.screens.WhilePlayerVisible
+import com.universalmusic.player.ui.screens.RemoteNowPlaying
 import com.universalmusic.player.ui.theme.KainosTheme
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.skinTokens
@@ -102,7 +102,7 @@ class PlayerSheetUiTest {
         lateinit var control: PlayerSheetState
         setContent {
             val scope = rememberCoroutineScope()
-            fun newSheet() = PlayerSheetState(800f, mutableStateOf(true), scope, skinTokens(Skin.CAELESTIA))
+            fun newSheet() = PlayerSheetState(800f, mutableStateOf(true), scope, skinTokens(Skin.CAELESTIA), PredictiveBackState())
             sheet = remember { newSheet() }
             control = remember { newSheet() }
         }
@@ -159,7 +159,7 @@ class PlayerSheetUiTest {
         val actions = mutableListOf<String>()
         setContent {
             val scope = rememberCoroutineScope()
-            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
+            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO), PredictiveBackState()) }
             MiniPlayerBar("Song", "Artist", null, false, null, {}, { actions += "toggle" }, { actions += "next" },
                 sheet = sheet, modifier = Modifier.testTag("mini"))
         }
@@ -315,7 +315,7 @@ class PlayerSheetUiTest {
     @Test fun bannerResizePreservesHeaderOffset() = runComposeUiTest {
         val short = mutableStateOf(false)
         val height = mutableStateOf(0)
-        lateinit var header: androidx.compose.material3.TopAppBarState
+        lateinit var header: TopAppBarState
         setContent {
             header = rememberTopAppBarState()
             LibraryHeaderOffset(header, LibraryTab.Songs, short.value, height.value)
@@ -353,13 +353,11 @@ class PlayerSheetUiTest {
             CompositionLocalProvider(LocalPlayerSheet provides layout, LocalDensity provides Density(1f, 2f)) {
                 Column(Modifier.fillMaxSize().onGloballyPositioned { layout.root = it }) {
                     if (remote) {
-                        WhilePlayerVisible {
-                            RemoteNowPlaying(RemoteDeviceView("pc", "PC", true, true, null, 0, null),
-                                false, 412.dp, true, true, Color.Blue, {}, {}, {})
-                        }
+                        RemoteNowPlaying(RemoteDeviceView("pc", "PC", true, true, null, 0, null),
+                            false, 412.dp, true, true, Color.Blue, {}, {}, {})
                     } else {
                         NowPlayingArtwork("Song", null, 412.dp, true, true, Color.Blue, {})
-                        WhilePlayerVisible { NowPlayingProgress(playback) {} }
+                        NowPlayingProgress(playback) {}
                         Box(Modifier.height(180.dp))
                     }
                 }
@@ -406,7 +404,7 @@ class PlayerSheetUiTest {
         setContent {
             sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) })
             PlayerLayers(sheet, false, player = {
-                WhilePlayerVisible { NowPlayingProgress(playback) {} }
+                NowPlayingProgress(playback) {}
             }, queue = {}, notice = {}, scaffold = {})
         }
         runOnIdle {
@@ -474,7 +472,7 @@ class PlayerSheetUiTest {
         val player = mutableStateOf(Color.Transparent)
         setContent {
             val scope = rememberCoroutineScope()
-            val sheet = remember { PlayerSheetState(500f, mutableStateOf(true), scope, skinTokens(Skin.FOLIO)) }
+            val sheet = remember { PlayerSheetState(500f, mutableStateOf(true), scope, skinTokens(Skin.FOLIO), PredictiveBackState()) }
             KainosTheme(AppSettings(skin = skin.value), "Android") {
                 PlayerLayers(sheet, queue.value, player = {
                     Box(Modifier.fillMaxSize().background(player.value))
@@ -572,7 +570,7 @@ class PlayerSheetUiTest {
         setContent {
             val scope = rememberCoroutineScope()
             sheet = remember {
-                PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)).apply {
+                PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO), PredictiveBackState()).apply {
                     mini = Rect(20f, 400f, 60f, 440f)
                 }
             }
@@ -594,7 +592,7 @@ class PlayerSheetUiTest {
         val enabled = mutableStateOf(false)
         setContent {
             val scope = rememberCoroutineScope()
-            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
+            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO), PredictiveBackState()) }
             MiniPlayerBar("Song", "Artist", null, false, null,
                 onOpen = { actions += "open" }, onToggle = { actions += "toggle" },
                 onNext = { actions += "next" }, onPrevious = { actions += "previous" },
@@ -628,7 +626,7 @@ class PlayerSheetUiTest {
         var skips = 0
         setContent {
             val scope = rememberCoroutineScope()
-            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
+            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO), PredictiveBackState()) }
             Box(Modifier.fillMaxSize().testTag("card").miniGestures(
                 sheet, { null }, { skips++ }, { skips++ }, WindowInsets(50, 0, 50, 0),
             ))
@@ -656,7 +654,7 @@ class PlayerSheetUiTest {
         try {
             setContent {
                 val scope = rememberCoroutineScope()
-                sheet = remember { PlayerSheetState(500f, open, scope, skinTokens(Skin.FOLIO)) }
+                sheet = remember { PlayerSheetState(500f, open, scope, skinTokens(Skin.FOLIO), PredictiveBackState()) }
                 Box(Modifier.size(500.dp)) {
                     PlayerLayers(sheet, queue.value, player = {
                         scroll = rememberScrollState()

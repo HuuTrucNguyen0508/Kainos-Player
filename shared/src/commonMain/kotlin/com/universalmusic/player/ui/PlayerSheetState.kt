@@ -30,11 +30,11 @@ internal class PlayerSheetState(
     private val open: MutableState<Boolean>,
     private val scope: CoroutineScope,
     private val tokens: SkinTokens,
+    private val back: PredictiveBackState<String>,
     private val safeTop: Int = 0,
     val bar: PlayerBarMeasurements = PlayerBarMeasurements(),
     val shortWindow: Boolean = false,
 ) {
-    private val back = PredictiveBackState<String>()
     private fun anchors(travel: Float) = DraggableAnchors {
         true at 0f
         false at travel
@@ -45,7 +45,8 @@ internal class PlayerSheetState(
     private var settling by mutableStateOf<Job?>(null)
     var intent = 0L
         private set
-    var dragging = false
+    val handlesBack get() = open.value || dragging
+    var dragging by mutableStateOf(false)
         private set
     var mini: Rect?
         get() = bar.cover

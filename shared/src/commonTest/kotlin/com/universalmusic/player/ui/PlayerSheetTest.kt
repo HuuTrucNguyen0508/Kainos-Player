@@ -50,7 +50,7 @@ class PlayerSheetTest {
     }
 
     @Test fun reversingIntoDetailsReturnsBothFlingsToTheList() = runTest {
-        val sheet = PlayerSheetState(800f, mutableStateOf(true), this, skinTokens(Skin.FOLIO))
+        val sheet = PlayerSheetState(800f, mutableStateOf(true), this, skinTokens(Skin.FOLIO), PredictiveBackState())
         val scroll = PlayerScroll(sheet)
         scroll.onPostScroll(Offset.Zero, Offset(0f, 90f), NestedScrollSource.UserInput)
         assertEquals(Offset(0f, -90f), scroll.onPreScroll(Offset(0f, -140f), NestedScrollSource.UserInput))
@@ -59,8 +59,21 @@ class PlayerSheetTest {
         assertEquals(Velocity.Zero, scroll.onPreFling(Velocity(0f, 5000f)))
     }
 
+    @Test fun queueSupersedesPlayerPreview() = runTest {
+        val back = PredictiveBackState<String>()
+        val open = mutableStateOf(true)
+        val sheet = PlayerSheetState(800f, open, this, skinTokens(Skin.FOLIO), back)
+        val player = sheet.preview()
+        assertEquals("player", back.target)
+        val queue = back.start("queue", {}, {}, {})
+        player.commit()
+        assertTrue(open.value)
+        assertEquals("queue", back.target)
+        queue.cancel()
+    }
+
     @Test fun remeasuringDuringPreviewKeepsProgress() = runTest {
-        val sheet = PlayerSheetState(800f, mutableStateOf(true), this, skinTokens(Skin.FOLIO))
+        val sheet = PlayerSheetState(800f, mutableStateOf(true), this, skinTokens(Skin.FOLIO), PredictiveBackState())
         val gesture = sheet.preview()
         gesture.update(.5f, 100)
         sheet.mini = Rect(10f, 600f, 54f, 644f)
@@ -74,7 +87,7 @@ class PlayerSheetTest {
     }) {
         for (skin in listOf(Skin.FOLIO, Skin.CAELESTIA)) {
             val open = mutableStateOf(false)
-            fun sheet(height: Float) = PlayerSheetState(height, open, this, skinTokens(skin))
+            fun sheet(height: Float) = PlayerSheetState(height, open, this, skinTokens(skin), PredictiveBackState())
             val first = sheet(800f)
             first.move(-500f)
             first.move(100f)

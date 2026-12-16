@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -128,8 +129,12 @@ internal fun PlayerLayers(
     Box(Modifier.fillMaxSize()) {
         val background = if (sheet == null) Modifier else Modifier
             .layerAccess(!sheet.visible && !queueOpen)
-            .graphicsLayer { alpha = if (queueOpen) 0f else 1f - sheet.fraction }
-        CompositionLocalProvider(LocalBackEnabled provides (sheet == null || (!sheet.visible && !queueOpen))) {
+            .drawWithContent {
+                if (!queueOpen && sheet.fraction < 1f) {
+                    clipRect(bottom = sheet.translation) { this@drawWithContent.drawContent() }
+                }
+            }
+        CompositionLocalProvider(LocalBackEnabled provides (sheet == null || (!sheet.handlesBack && !queueOpen))) {
             scaffold(background)
         }
         if (sheet == null) return@Box

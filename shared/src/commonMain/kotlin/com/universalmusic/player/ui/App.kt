@@ -190,7 +190,8 @@ private fun AppContent(
     var screenBack by remember { mutableStateOf<(() -> Unit)?>(null) }
     val playerOpen = rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by playerOpen
-    val sheet = if (android && !desktop) rememberPlayerSheet(windowWidth, windowHeight, playerOpen) else null
+    val predictiveBack = remember { PredictiveBackState<String>() }
+    val sheet = if (android && !desktop) rememberPlayerSheet(windowWidth, windowHeight, playerOpen, predictiveBack) else null
     fun setPlayerOpen(open: Boolean) {
         if (sheet == null) showNowPlaying = open else sheet.settle(open)
     }
@@ -716,15 +717,20 @@ private fun AppContent(
 }
 
 @Composable
-internal fun rememberPlayerSheet(width: Dp, height: Dp, playerOpen: MutableState<Boolean>): PlayerSheetState {
+internal fun rememberPlayerSheet(
+    width: Dp,
+    height: Dp,
+    playerOpen: MutableState<Boolean>,
+    back: PredictiveBackState<String> = remember { PredictiveBackState() },
+): PlayerSheetState {
     val scope = rememberCoroutineScope()
     val tokens = LocalSkinTokens.current
     val pixels = with(LocalDensity.current) { height.toPx().coerceAtLeast(1f) }
     val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
     val bar = remember(width, pixels) { PlayerBarMeasurements() }
-    val sheet = remember(width, height, pixels, tokens, safeTop) {
+    val sheet = remember(width, height, pixels, tokens, safeTop, back) {
         PlayerSheetState(
-            pixels, playerOpen, scope, tokens, safeTop, bar,
+            pixels, playerOpen, scope, tokens, back, safeTop, bar,
             shortWindow = width >= DesktopNarrowMaxWidth && height < 600.dp,
         )
     }

@@ -45,6 +45,7 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -557,7 +558,7 @@ private val LibraryTabLineHeight = 48.dp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryHeaderOffset(
-    state: androidx.compose.material3.TopAppBarState,
+    state: TopAppBarState,
     shownOther: LibraryTab,
     shortWindow: Boolean,
     chromeHeightPx: Int,
@@ -567,9 +568,9 @@ internal fun LibraryHeaderOffset(
             state.heightOffsetLimit = -chromeHeightPx.toFloat()
         }
     }
-    LaunchedEffect(shownOther, shortWindow, chromeHeightPx) {
-        state.heightOffset = if (shortWindow && chromeHeightPx > 0) {
-            state.heightOffsetLimit
-        } else 0f
+    if (!shortWindow || chromeHeightPx > 0) {
+        LaunchedEffect(shownOther, shortWindow) {
+            state.heightOffset = if (shortWindow) state.heightOffsetLimit else 0f
+        }
     }
 }

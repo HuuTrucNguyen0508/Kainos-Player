@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.LocalPlayerSheet
 import com.universalmusic.player.ui.components.QuietSeekRail
 import com.universalmusic.player.ui.components.SkinSlider
 import com.universalmusic.player.ui.theme.LocalSkinTokens
@@ -31,7 +32,8 @@ internal fun NowPlayingProgress(
     nowPlaying: StateFlow<NowPlayingState>,
     onSeek: (Long) -> Unit,
 ) {
-    val now by nowPlaying.collectAsState()
+    val visible = LocalPlayerSheet.current?.state?.visible != false
+    val now = if (visible) nowPlaying.collectAsState().value else nowPlaying.value
     val trackIdentity = now.queueItemId ?: now.track?.canonicalId
     var scrubPosition by remember(trackIdentity) { mutableStateOf<Float?>(null) }
     val positionMs = now.positionMs
@@ -39,7 +41,7 @@ internal fun NowPlayingProgress(
     val progress = playbackProgress(positionMs, knownDurationMs)
     val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().height(4.dp)) {
-        if (now.buffering) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (visible && now.buffering) LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     if (knownDurationMs == null) {
         // No length yet (e.g. a restored Android folder track before it plays): a bar
@@ -55,7 +57,7 @@ internal fun NowPlayingProgress(
     } else {
         SkinSlider(
             durationMs = knownDurationMs,
-            isPlaying = now.isPlaying,
+            isPlaying = visible && now.isPlaying,
             value = scrubPosition ?: progress,
             onValueChange = { scrubPosition = it },
             onValueChangeFinished = {

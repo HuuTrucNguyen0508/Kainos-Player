@@ -66,6 +66,7 @@ import com.universalmusic.player.data.sync.RemoteRepeat
 import com.universalmusic.player.data.sync.RemoteStatus
 import com.universalmusic.player.data.sync.positionAfter
 import com.universalmusic.player.platform.currentTimeMillis
+import com.universalmusic.player.ui.LocalPlayerSheet
 import com.universalmusic.player.ui.components.AccentToggle
 import com.universalmusic.player.ui.components.LedgerRow
 import com.universalmusic.player.ui.components.PlayButton
@@ -304,7 +305,10 @@ internal fun ColumnScope.RemoteNowPlaying(
 
     // The skin's play button and sliders do not grey out on their own; dim the whole block instead.
     Column(Modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA)) {
-        RemoteProgress(status, device.statusAtMs, ticking = live, enabled = enabled, onSeek = { onSend(RemoteCommand.SeekTo(it)) })
+        val visible = LocalPlayerSheet.current?.state?.visible != false
+        RemoteProgress(status, device.statusAtMs, ticking = live && visible, enabled = enabled) {
+            onSend(RemoteCommand.SeekTo(it))
+        }
         Spacer(Modifier.height(8.dp))
         RemoteTransport(status, enabled, onSend, playEnabled = device.hasPlayer && status != null && !transferring)
         Spacer(Modifier.height(4.dp))
@@ -422,7 +426,7 @@ private fun RemoteProgress(status: RemoteStatus?, statusAtMs: Long, ticking: Boo
     } else {
         SkinSlider(
             durationMs = duration,
-            isPlaying = status.isPlaying,
+            isPlaying = ticking && status.isPlaying,
             value = scrub ?: playbackProgress(position, duration),
             onValueChange = { scrub = it },
             onValueChangeFinished = {
