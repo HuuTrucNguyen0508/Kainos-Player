@@ -20,6 +20,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.size.Precision
@@ -114,14 +115,23 @@ class PlayerArtworkTest {
         val red = cover(0xff0000)
         val context = PlatformContext.INSTANCE
         val previous = SingletonImageLoader.get(context)
-        val loader = ImageLoader.Builder(context).build()
+        val release = CompletableDeferred<Unit>()
+        val loader = ImageLoader.Builder(context).components {
+            add(Interceptor { chain ->
+                release.await()
+                chain.proceed()
+            })
+        }.build()
         SingletonImageLoader.setUnsafe(loader)
         val scene = ImageComposeScene(160, 160)
         val visible = mutableStateOf(true)
         var time = 0L
         val label = mutableStateOf("Track")
-        fun frame(advance: Boolean) = scene.render(if (advance) time.also { time += 16_000_000 } else time - 16_000_000).use { image ->
-            Bitmap.makeFromImage(image).use { it.getColor(40, 40) and 0xffffff }
+        fun frame(advance: Boolean): Int {
+            if (advance) time += 16_000_000
+            return scene.render(time).use { image ->
+                Bitmap.makeFromImage(image).use { it.getColor(40, 40) and 0xffffff }
+            }
         }
         try {
             val art = Artwork(red.toURI().toString())
@@ -129,6 +139,8 @@ class PlayerArtworkTest {
                 if (visible.value) ArtworkImage(art, label.value, Modifier.size(160.dp),
                     precision = Precision.EXACT, retainWhileLoading = true)
             }
+            frame(true)
+            release.complete(Unit)
             check(visible, label, ::frame)
         } finally {
             scene.close()
@@ -156,6 +168,7 @@ class PlayerArtworkTest {
         val context = PlatformContext.INSTANCE
         val previous = SingletonImageLoader.get(context)
         val requests = CopyOnWriteArrayList<Any>()
+        val failed = CompletableDeferred<Unit>()
         val loader = ImageLoader.Builder(context).components {
             add(Interceptor { chain ->
                 requests.add(chain.request.data)
@@ -165,7 +178,9 @@ class PlayerArtworkTest {
                 }
                 chain.proceed()
             })
-        }.build()
+        }.eventListener(object : EventListener() {
+            override fun onError(request: ImageRequest, result: ErrorResult) { failed.complete(Unit) }
+        }).build()
         SingletonImageLoader.setUnsafe(loader)
         try {
             runDesktopComposeUiTest(width = size, height = size) {
@@ -242,11 +257,9 @@ class PlayerArtworkTest {
                 show(red.toURI().toString())
                 settle(0xff0000)
                 show(red.toURI().toString() + ".missing")
-                val deadline = mainClock.currentTime + 400
-                waitUntil(timeoutMillis = 5000) {
-                    if (pixel() != missing && mainClock.currentTime + 16 < deadline) frame()
-                    pixel() == missing || mainClock.currentTime + 16 >= deadline
-                }
+                waitUntil(timeoutMillis = 5000) { failed.isCompleted }
+                frame()
+                frame()
                 assertEquals(missing, pixel(), "Failed art must clear before retention expires")
             }
         } finally {

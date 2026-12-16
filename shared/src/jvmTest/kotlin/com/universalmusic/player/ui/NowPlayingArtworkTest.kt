@@ -18,6 +18,8 @@ import coil3.request.SuccessResult
 import coil3.size.Precision
 import com.universalmusic.player.domain.model.Artwork
 import com.universalmusic.player.ui.screens.NowPlayingArtwork
+import com.universalmusic.player.ui.theme.Skin
+import com.universalmusic.player.ui.theme.skinTokens
 import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Files
@@ -122,8 +124,11 @@ class NowPlayingArtworkTest {
             current.value = blue
             renderUntil { loading.isCompleted }
             assertEquals(0xff0000, center())
-            delay(550)
-            renderUntil { center() == placeholder }
+            val effects = skinTokens(Skin.FOLIO).motion.effects
+            withTimeout(550L + effects.durationMs + 300) {
+                delay(550)
+                renderUntil { center() == placeholder }
+            }
             assertEquals(placeholder, center(), "slow replacement")
             release.complete(Unit)
             renderUntil { center() == 0x0000ff }
