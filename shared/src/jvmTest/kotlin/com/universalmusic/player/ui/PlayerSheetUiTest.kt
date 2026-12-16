@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -55,7 +57,6 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.playback.DefaultSourceResolver
 import com.universalmusic.player.domain.playback.PlayerSession
-import com.universalmusic.player.ui.components.KainosTabBar
 import com.universalmusic.player.ui.components.MiniPlayerBar
 import com.universalmusic.player.ui.navigation.AppDestination
 import com.universalmusic.player.ui.screens.LibraryPresenter
@@ -122,24 +123,120 @@ class PlayerSheetUiTest {
 
     @Test fun noticeClearsBothBarsAndLeavesTabsTappable() = runDesktopComposeUiTest(width = 412, height = 914) {
         var selected: AppDestination? = null
+        val actions = RecordedTrackActions().presenter
+        actions.addToQueue(track("Song", "Mira", provider = ProviderId.LOCAL))
         setContent {
-            val scope = rememberCoroutineScope()
-            val sheet = remember { PlayerSheetState(914f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
-            PlayerLayers(sheet, false, player = {}, queue = {}, notice = {
-                Box(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { TrackActionNoticePill("Added to queue: Song") }
-            }) { modifier ->
-                Scaffold(modifier = modifier, bottomBar = {
-                    Column(Modifier.slideBar(sheet).testTag("bars")) {
+            val sheet = rememberPlayerSheet(412.dp, 914.dp, remember { mutableStateOf(false) })
+            AppScaffold(sheet, false, false, {}, false, {}, {}, actions, bottomBar = {
+                Box(Modifier.testTag("bars")) {
+                    PlayerBottomBar(sheet, true, AppDestination.Home, { selected = it }) {
                         MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
-                        KainosTabBar(AppDestination.Home, { selected = it })
                     }
-                }) {}
-            }
+                }
+            }) {}
         }
         onNodeWithText("Library").performTouchInput { click() }
         assertEquals(AppDestination.Library, selected)
         val notice = onNodeWithText("Added to queue: Song").fetchSemanticsNode().boundsInRoot
         assertTrue(notice.bottom <= onNodeWithTag("bars").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test fun skinSwapRetainsCoverAndRotationCancelsTheDrag() = runComposeUiTest {
+        val skin = mutableStateOf(SkinChoice.FOLIO)
+        val height = mutableStateOf(800.dp)
+        val open = mutableStateOf(false)
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            KainosTheme(AppSettings(skin = skin.value), "Android") {
+                sheet = rememberPlayerSheet(412.dp, height.value, open)
+            }
+        }
+        val cover = Rect(20f, 600f, 64f, 644f)
+        runOnIdle { sheet.mini = cover }
+        skin.value = SkinChoice.CAELESTIA
+        runOnIdle {
+            assertEquals(cover, sheet.mini)
+            sheet.move(-450f)
+            assertEquals(.75f, sheet.fraction)
+        }
+        val old = sheet
+        height.value = 412.dp
+        runOnIdle {
+            old.release(-1000f)
+            assertTrue(old !== sheet)
+            assertTrue(!old.dragging)
+            assertEquals(0f, sheet.fraction)
+        }
+        waitForIdle()
+        assertTrue(!open.value)
+    }
+
+    private class BackEvents : BackHost {
+        val plain = mutableListOf<() -> Unit>()
+        var preview: (() -> PredictiveBackState<*>.Gesture)? = null
+
+        @Composable override fun plain(enabled: Boolean, onBack: () -> Unit) {
+            val latest = rememberUpdatedState(onBack)
+            DisposableEffect(enabled) {
+                val handler = { latest.value() }
+                if (enabled) plain.add(handler)
+                onDispose { plain.remove(handler) }
+            }
+        }
+
+        @Composable override fun predictive(enabled: Boolean, start: () -> PredictiveBackState<*>.Gesture) {
+            val latest = rememberUpdatedState(start)
+            DisposableEffect(enabled) {
+                if (enabled) preview = { latest.value() }
+                onDispose { preview = null }
+            }
+        }
+    }
+
+    @Test fun notificationAboveScannerAndQueueBackFollowVisibleLayers() = runComposeUiTest {
+        val events = BackEvents()
+        val open = mutableStateOf(false)
+        val queue = mutableStateOf(false)
+        var scanning = true
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            CompositionLocalProvider(LocalBackHost provides events) {
+                sheet = rememberPlayerSheet(412.dp, 800.dp, open)
+                AppScaffold(sheet, queue.value, open.value, { queue.value = false }, false,
+                    player = { Text("Player", Modifier.clickable { queue.value = true }) },
+                    queue = { Text("Queue") }, actions = remember { RecordedTrackActions().presenter },
+                    bottomBar = {},
+                ) {
+                    PlatformBackHandler(scanning) { scanning = false }
+                    Text("Scan pairing code")
+                }
+            }
+        }
+        runOnIdle { sheet.settle(true) }
+        onNodeWithText("Player").performClick()
+        onNodeWithText("Queue").assertIsDisplayed()
+        runOnIdle {
+            assertEquals(null, events.preview)
+            events.plain.single().invoke()
+        }
+        onNodeWithText("Player").assertIsDisplayed()
+        runOnIdle {
+            assertTrue(events.plain.isEmpty())
+            val gesture = checkNotNull(events.preview).invoke()
+            gesture.update(.5f, 100)
+            assertEquals(.5f, sheet.fraction)
+            gesture.cancel()
+        }
+        runOnIdle {
+            assertEquals(1f, sheet.fraction)
+            checkNotNull(events.preview).invoke().commit()
+        }
+        onNodeWithText("Scan pairing code").assertIsDisplayed()
+        runOnIdle {
+            assertTrue(scanning)
+            events.plain.single().invoke()
+            assertTrue(!scanning)
+        }
     }
 
     @Test fun glassShowsOnlyTheTopLayer() = runComposeUiTest {
@@ -182,7 +279,6 @@ class PlayerSheetUiTest {
         val played = mutableListOf<Int>()
         setContent {
             val scope = rememberCoroutineScope()
-            val sheet = remember { PlayerSheetState(412f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
             val library = remember {
                 LibraryPresenter(
                     settings = MutableStateFlow(AppSettings()), updateSettings = {},
@@ -199,18 +295,23 @@ class PlayerSheetUiTest {
                 )
             }
             CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
-            KainosTheme(AppSettings(skin = skin), "Android") {
-                Scaffold(contentWindowInsets = WindowInsets(0, 24, 0, 24), bottomBar = {
-                    LandscapePlayerBar(sheet, true, AppDestination.Library, {}, WindowInsets(0, 0, 0, 24)) {
-                        MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
-                    }
-                }) { padding ->
-                    Box(Modifier.padding(padding)) {
-                        LibraryScreen(MutableStateFlow(""), { "" }, library, { _, i -> played += i },
-                            RecordedTrackActions().presenter, shortWindow = true)
+                KainosTheme(AppSettings(skin = skin), "Android") {
+                    val sheet = rememberPlayerSheet(914.dp, 412.dp, remember { mutableStateOf(false) })
+                    val actions = remember { RecordedTrackActions().presenter }
+                    AppScaffold(sheet, false, false, {}, false, {}, {}, actions,
+                        contentInsets = WindowInsets(0, 24, 0, 24),
+                        bottomBar = {
+                            PlayerBottomBar(sheet, true, AppDestination.Library, {}, WindowInsets(0, 0, 0, 24)) {
+                                MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
+                            }
+                        },
+                    ) { padding ->
+                        Box(Modifier.padding(padding)) {
+                            LibraryScreen(remember { MutableStateFlow("") }, { "" }, library, { _, i -> played += i },
+                                actions, shortWindow = sheet.shortWindow)
+                        }
                     }
                 }
-            }
             }
         }
         onNodeWithText("Sea", useUnmergedTree = true).assertIsDisplayed()

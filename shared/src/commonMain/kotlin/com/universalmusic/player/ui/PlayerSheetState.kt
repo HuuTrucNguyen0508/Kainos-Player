@@ -26,8 +26,9 @@ internal class PlayerSheetState(
     private val scope: CoroutineScope,
     private val tokens: SkinTokens,
     private val safeTop: Int = 0,
-    private val invalidateBack: () -> Unit = {},
+    val shortWindow: Boolean = false,
 ) {
+    private val back = PredictiveBackState<String>()
     private fun anchors(travel: Float) = DraggableAnchors {
         true at 0f
         false at travel
@@ -56,7 +57,7 @@ internal class PlayerSheetState(
     val visible by derivedStateOf { open.value || settling != null || fraction > 0f }
 
     fun move(delta: Float): Float {
-        if (!dragging) invalidateBack()
+        if (!dragging) back.invalidate()
         settling?.cancel()
         settling = null
         dragging = true
@@ -76,14 +77,14 @@ internal class PlayerSheetState(
         settle(if (cancelled) open.value else projected < travel / 2f, velocity)
     }
 
-    fun <T : Any> preview(back: PredictiveBackState<T>, target: T): PredictiveBackState<T>.Gesture {
+    fun preview(): PredictiveBackState<String>.Gesture {
         intent++
         dragging = false
         settling?.cancel()
         settling = null
         val start = fraction
         return back.start(
-            target,
+            "player",
             onProgress = { drag.dispatchRawDelta(travel * (1f - start * (1f - it)) - drag.requireOffset()) },
             onCancel = { settle(true, it * start * travel) },
             onCommit = { settle(false, it * start * travel) },
@@ -91,6 +92,7 @@ internal class PlayerSheetState(
     }
 
     fun settle(expanded: Boolean, velocity: Float? = null) {
+        back.invalidate()
         intent++
         dragging = false
         settling?.cancel()
@@ -111,6 +113,7 @@ internal class PlayerSheetState(
     }
 
     fun dispose() {
+        back.invalidate()
         intent++
         dragging = false
         settling?.cancel()

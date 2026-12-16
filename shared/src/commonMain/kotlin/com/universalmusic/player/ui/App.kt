@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -55,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -147,7 +149,7 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
         CompositionLocalProvider(LocalTextInputFocus provides container::setTextInputFocused) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val android = platformLabel() == "Android"
-                AppScaffold(
+                AppContent(
                     container = container,
                     layoutBand = playerLayoutBand(maxWidth, android),
                     android = android,
@@ -163,7 +165,7 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
 }
 
 @Composable
-private fun AppScaffold(
+private fun AppContent(
     container: AppContainer,
     layoutBand: DesktopLayoutBand,
     android: Boolean,
@@ -174,7 +176,6 @@ private fun AppScaffold(
     windowHeight: Dp = Dp.Unspecified,
 ) {
     val desktop = layoutBand != DesktopLayoutBand.Narrow
-    val shortTouchWindow = android && !desktop && windowWidth >= DesktopNarrowMaxWidth && windowHeight < 600.dp
     val wide = layoutBand.isWide
     val ultraWide = layoutBand == DesktopLayoutBand.UltraWide
     val frost = isFrost()
@@ -189,24 +190,8 @@ private fun AppScaffold(
     var screenBack by remember { mutableStateOf<(() -> Unit)?>(null) }
     val playerOpen = rememberSaveable { mutableStateOf(false) }
     var showNowPlaying by playerOpen
-    val back = remember { PredictiveBackState<String>() }
-    val sheet = if (android && !desktop) {
-        val scope = rememberCoroutineScope()
-        val tokens = LocalSkinTokens.current
-        val height = with(LocalDensity.current) { windowHeight.toPx().coerceAtLeast(1f) }
-        val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
-        remember(windowWidth, height, tokens.skin, safeTop) {
-            PlayerSheetState(height, playerOpen, scope, tokens, safeTop, back::invalidate)
-        }
-    } else null
-    DisposableEffect(sheet) {
-        onDispose {
-            back.invalidate()
-            sheet?.dispose()
-        }
-    }
+    val sheet = if (android && !desktop) rememberPlayerSheet(windowWidth, windowHeight, playerOpen) else null
     fun setPlayerOpen(open: Boolean) {
-        back.invalidate()
         if (sheet == null) showNowPlaying = open else sheet.settle(open)
     }
     var showQueue by rememberSaveable { mutableStateOf(false) }
@@ -339,7 +324,6 @@ private fun AppScaffold(
 
     /** The player's queue button: opens the overlay, or toggles the ultrawide column. */
     fun openQueue() {
-        back.invalidate()
         sheet?.settle(showNowPlaying)
         if (ultraWide) queueColumnChoice = !queueColumnOpen else showQueue = true
     }
@@ -452,21 +436,8 @@ private fun AppScaffold(
     }
 
     // Queue → Now Playing → open page → previous tab → … → Home. At root Home, let the system leave the app.
-    val previewPlayer = sheet != null && showNowPlaying && !showQueue
-    PlatformBackHandler(
-        enabled = !previewPlayer && (showQueue ||
-            showNowPlaying ||
-            currentPages.isNotEmpty() ||
-            (desktop && nowPlayingPaneExpanded && compactPlayer) ||
-            screenBack != null ||
-            tabBackStackNames.isNotEmpty()),
-    ) {
-        handleSystemBack()
-    }
-
-    if (sheet != null) {
-        PlatformPredictiveBackHandler(enabled = previewPlayer) { sheet.preview(back, "player") }
-    }
+    val canGoBack = currentPages.isNotEmpty() || (desktop && nowPlayingPaneExpanded && compactPlayer) ||
+        screenBack != null || tabBackStackNames.isNotEmpty()
 
     // The arrival mark belongs to one visit; leaving Settings lets the same spot be opened again.
     LaunchedEffect(destination) {
@@ -504,30 +475,21 @@ private fun AppScaffold(
         frameInset = if (frost) 10.dp else 0.dp,
     ) {
     SkinGroundHost(frost, nyx) {
-    PlayerLayers(
+    AppScaffold(
         sheet = sheet,
         queueOpen = showQueue,
-        player = {
-            NowPlayingScreen(container, onOpenQueue = ::openQueue, onClose = { setPlayerOpen(false) })
-        },
+        playerOpen = showNowPlaying,
+        onBack = { handleSystemBack() },
+        canGoBack = canGoBack,
+        player = { NowPlayingScreen(container, onOpenQueue = ::openQueue, onClose = { setPlayerOpen(false) }) },
         queue = { QueueScreen(container) { showQueue = false } },
-        notice = {
-            TrackActionNoticeBar(trackActions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-        },
-    ) { scaffoldModifier ->
-    Scaffold(
-        modifier = scaffoldModifier.skinGround(),
-        containerColor = Color.Transparent,
-        // A transparent container has no content colour of its own; text must still get the ink.
-        contentColor = MaterialTheme.colorScheme.onBackground,
-        contentWindowInsets = if (sheet == null && !desktop && showNowPlaying && !showQueue) {
+        actions = trackActions,
+        contentInsets = if (sheet == null && !desktop && showNowPlaying && !showQueue) {
             WindowInsets(0, 0, 0, 0)
-        } else {
-            ScaffoldDefaults.contentWindowInsets
-        },
+        } else ScaffoldDefaults.contentWindowInsets,
         bottomBar = {
             if (sheet != null || (!desktop && !showNowPlaying && !showQueue)) {
-                val mini: @Composable () -> Unit = {
+                PlayerBottomBar(sheet, currentTrack != null, destination, ::navigateToTab) {
                     currentTrack?.let { track ->
                         DesktopMiniPlayer(
                             player = container.player,
@@ -536,14 +498,6 @@ private fun AppScaffold(
                             canSkipNext = { canSkipNext },
                             onOpen = { openNowPlaying() },
                         )
-                    }
-                }
-                if (sheet != null && shortTouchWindow) {
-                    LandscapePlayerBar(sheet, currentTrack != null, destination, ::navigateToTab, mini = mini)
-                } else {
-                    Column(Modifier.slideBar(sheet)) {
-                        mini()
-                        KainosTabBar(destination, ::navigateToTab)
                     }
                 }
             }
@@ -727,7 +681,7 @@ private fun AppScaffold(
                                     onInnerBack = { screenBack = it },
                                     onOpenCollection = ::openCollection,
                                     playingTrackId = currentTrack?.canonicalId,
-                                    shortWindow = shortTouchWindow,
+                                    shortWindow = sheet?.shortWindow == true,
                                 )
                             }
                             AppDestination.Settings -> SettingsScreen(container, settingsTarget)
@@ -759,18 +713,73 @@ private fun AppScaffold(
     }
     }
     }
+}
+
+@Composable
+internal fun rememberPlayerSheet(width: Dp, height: Dp, playerOpen: MutableState<Boolean>): PlayerSheetState {
+    val scope = rememberCoroutineScope()
+    val tokens = LocalSkinTokens.current
+    val pixels = with(LocalDensity.current) { height.toPx().coerceAtLeast(1f) }
+    val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+    val sheet = remember(width, pixels, tokens.skin, safeTop) {
+        PlayerSheetState(
+            pixels, playerOpen, scope, tokens, safeTop,
+            shortWindow = width >= DesktopNarrowMaxWidth && height < 600.dp,
+        )
+    }
+    DisposableEffect(sheet) { onDispose { sheet.dispose() } }
+    return sheet
+}
+
+@Composable
+internal fun AppScaffold(
+    sheet: PlayerSheetState?,
+    queueOpen: Boolean,
+    playerOpen: Boolean,
+    onBack: () -> Unit,
+    canGoBack: Boolean,
+    player: @Composable () -> Unit,
+    queue: @Composable () -> Unit,
+    actions: TrackActionsPresenter,
+    contentInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
+    bottomBar: @Composable () -> Unit,
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val previewPlayer = sheet != null && playerOpen && !queueOpen
+    PlatformBackHandler(!previewPlayer && (queueOpen || playerOpen || canGoBack), onBack)
+    if (sheet != null) {
+        PlatformPredictiveBackHandler(enabled = previewPlayer) { sheet.preview() }
+    }
+    PlayerLayers(sheet, queueOpen, player, queue, notice = {
+        TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+    }) { modifier ->
+        Scaffold(
+            modifier = modifier.skinGround(),
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            contentWindowInsets = contentInsets,
+            bottomBar = bottomBar,
+            content = content,
+        )
     }
 }
 
 @Composable
-internal fun LandscapePlayerBar(
-    sheet: PlayerSheetState,
+internal fun PlayerBottomBar(
+    sheet: PlayerSheetState?,
     hasTrack: Boolean,
     destination: AppDestination,
     onSelect: (AppDestination) -> Unit,
     navigationBars: WindowInsets = WindowInsets.navigationBars,
     mini: @Composable () -> Unit,
 ) {
+    if (sheet?.shortWindow != true) {
+        Column(Modifier.slideBar(sheet)) {
+            mini()
+            KainosTabBar(destination, onSelect)
+        }
+        return
+    }
     Row(
         Modifier.slideBar(sheet).windowInsetsPadding(navigationBars).consumeWindowInsets(navigationBars),
         verticalAlignment = Alignment.CenterVertically,

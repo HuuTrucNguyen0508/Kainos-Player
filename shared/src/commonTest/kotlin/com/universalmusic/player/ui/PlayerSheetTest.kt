@@ -61,7 +61,7 @@ class PlayerSheetTest {
 
     @Test fun remeasuringDuringPreviewKeepsProgress() = runTest {
         val sheet = PlayerSheetState(800f, mutableStateOf(true), this, skinTokens(Skin.FOLIO))
-        val gesture = sheet.preview(PredictiveBackState<String>(), "player")
+        val gesture = sheet.preview()
         gesture.update(.5f, 100)
         sheet.mini = Rect(10f, 600f, 54f, 644f)
         assertEquals(.5f, sheet.fraction)
@@ -94,17 +94,15 @@ class PlayerSheetTest {
             first.release(500f)
             val rotated = sheet(412f)
             assertEquals(1f, rotated.fraction)
-            val back = PredictiveBackState<String>()
-            val old = rotated.preview(back, "player")
+            val old = rotated.preview()
             old.update(.75f, 100)
             assertEquals(.25f, rotated.fraction)
-            back.invalidate()
             rotated.settle(true)
             old.commit()
             testScheduler.runCurrent()
             assertTrue(open.value)
             assertEquals(1f, rotated.fraction)
-            rotated.preview(back, "player").commit()
+            rotated.preview().commit()
             assertFalse(open.value)
         }
     }
