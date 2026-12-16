@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.universalmusic.player.platform.platformLabel
 import com.universalmusic.player.ui.theme.LocalNyxSpacing
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.NyxLightTokens
@@ -85,7 +86,19 @@ private fun rememberNyxGridBrush(cellPx: Int): ShaderBrush =
     }
 
 @Composable
+internal fun NyxGridGround(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val gridBrush = rememberNyxGridBrush()
+    Box(modifier.background(NyxLightTokens.washFullBase).background(gridBrush)) {
+        CompositionLocalProvider(LocalNyxGridBrush provides gridBrush, content = content)
+    }
+}
+
+@Composable
 fun NyxGround(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    if (platformLabel() == "Android") {
+        NyxGridGround(modifier, content)
+        return
+    }
     val cellPx = LocalNyxSpacing.current.cellPx.roundToInt()
     val gridBrush = rememberNyxGridBrush(cellPx)
     var windowSize by remember { mutableStateOf(IntSize.Zero) }
