@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,9 +32,11 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.withSaveLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -172,6 +175,8 @@ internal fun PlayerLayers(
 private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composable () -> Unit) {
     val layout = remember(sheet) { PlayerSheetLayout(sheet) }
     val scroll = remember(sheet) { PlayerScroll(sheet) }
+    val opacity by remember(sheet) { derivedStateOf { sheet.sheetAlpha } }
+    val fade = remember { Paint() }
     LaunchedEffect(layout, sheet.visible) {
         if (sheet.visible) withFrameNanos {}
         layout.detailsReady = sheet.visible
@@ -184,8 +189,21 @@ private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composa
             .then(if (sheet.visible) Modifier.pointerInput(Unit) {} else Modifier)
             .graphicsLayer {
                 translationY = sheet.translation
-                alpha = if (!top) 0f else sheet.sheetAlpha
+                alpha = if (top) 1f else 0f
             }
+            .drawWithContent {
+                val alpha = opacity
+                if (alpha >= 1f) drawContent()
+                else if (alpha > 0f) {
+                    // Fade the group once, limiting the temporary surface to the visible strip.
+                    val visible = Rect(0f, 0f, size.width, size.height - sheet.translation)
+                    fade.alpha = alpha
+                    clipRect(bottom = visible.bottom) {
+                        drawContext.canvas.withSaveLayer(visible, fade) { this@drawWithContent.drawContent() }
+                    }
+                }
+            }
+            .graphicsLayer()
             .onGloballyPositioned { layout.root = it }
             .nestedScroll(scroll),
     ) {

@@ -476,6 +476,28 @@ class PlayerSheetUiTest {
         }
     }
 
+    @Test fun fadingSheetBlendsOnceAllTheWayToTheBottomEdge() = runDesktopComposeUiTest(width = 400, height = 500) {
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            sheet = rememberPlayerSheet(400.dp, 500.dp, remember { mutableStateOf(false) })
+            PlayerLayers(sheet, false, player = {
+                Box(Modifier.fillMaxSize().background(Color.Red).background(Color.Green))
+            }, queue = {}, notice = {}) { modifier -> Box(modifier.fillMaxSize().background(Color.Blue)) }
+        }
+        runOnIdle {
+            sheet.mini = Rect(20f, 400f, 60f, 440f)
+            sheet.move(-50f)
+        }
+        val pixels = onRoot().captureToImage().toPixelMap()
+        assertEquals(Color.Blue, pixels[100, 349])
+        for (y in listOf(350, 425, 499)) {
+            val color = pixels[100, y]
+            assertEquals(0f, color.red, .01f)
+            assertEquals(.5f, color.green, .01f)
+            assertEquals(.5f, color.blue, .01f)
+        }
+    }
+
     @Test fun steadyDownwardDragTracksEveryFingerStep() = runDesktopComposeUiTest(width = 400, height = 500) {
         lateinit var sheet: PlayerSheetState
         setContent {
