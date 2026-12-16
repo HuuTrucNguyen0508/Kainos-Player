@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,9 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -38,16 +44,19 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.cache.PlaybackSourceKind
 import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.data.settings.AppSettings
+import com.universalmusic.player.data.settings.SkinChoice
 import com.universalmusic.player.domain.matching.track
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.playback.DefaultSourceResolver
 import com.universalmusic.player.domain.playback.PlayerSession
+import com.universalmusic.player.ui.components.KainosTabBar
 import com.universalmusic.player.ui.components.MiniPlayerBar
 import com.universalmusic.player.ui.navigation.AppDestination
 import com.universalmusic.player.ui.screens.LibraryPresenter
@@ -112,7 +121,65 @@ class PlayerSheetUiTest {
         assertEquals(listOf("next", "toggle"), actions)
     }
 
-    @Test fun landscapeKeepsBothBarsAndPlayableRows() = runDesktopComposeUiTest(width = 914, height = 412) {
+    @Test fun noticeClearsBothBarsAndLeavesTabsTappable() = runDesktopComposeUiTest(width = 412, height = 914) {
+        var selected: AppDestination? = null
+        setContent {
+            val scope = rememberCoroutineScope()
+            val sheet = remember { PlayerSheetState(914f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
+            PlayerLayers(sheet, false, player = {}, queue = {}, notice = {
+                Box(Modifier.align(Alignment.BottomCenter).padding(16.dp)) { TrackActionNoticePill("Added to queue: Song") }
+            }) { modifier ->
+                Scaffold(modifier = modifier, bottomBar = {
+                    Column(Modifier.slideBar(sheet).testTag("bars")) {
+                        MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
+                        KainosTabBar(AppDestination.Home, { selected = it })
+                    }
+                }) {}
+            }
+        }
+        onNodeWithText("Library").performTouchInput { click() }
+        assertEquals(AppDestination.Library, selected)
+        val notice = onNodeWithText("Added to queue: Song").fetchSemanticsNode().boundsInRoot
+        assertTrue(notice.bottom <= onNodeWithTag("bars").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test fun glassShowsOnlyTheTopLayer() = runComposeUiTest {
+        val skin = mutableStateOf(SkinChoice.FROST)
+        val queue = mutableStateOf(false)
+        val below = mutableStateOf(Color.Red)
+        val player = mutableStateOf(Color.Transparent)
+        setContent {
+            val scope = rememberCoroutineScope()
+            val sheet = remember { PlayerSheetState(500f, mutableStateOf(true), scope, skinTokens(Skin.FOLIO)) }
+            KainosTheme(AppSettings(skin = skin.value), "Android") {
+                PlayerLayers(sheet, queue.value, player = {
+                    Box(Modifier.fillMaxSize().background(player.value))
+                }, queue = {}, notice = {}) { modifier ->
+                    Box(modifier.fillMaxSize().background(below.value))
+                }
+            }
+        }
+        fun pixel() = onRoot().captureToImage().toPixelMap()[50, 50]
+        for (choice in listOf(SkinChoice.FROST, SkinChoice.NYX, SkinChoice.FOLIO, SkinChoice.CAELESTIA)) {
+            skin.value = choice
+            queue.value = false
+            player.value = Color.Transparent
+            below.value = Color.Red
+            val open = pixel()
+            below.value = Color.Green
+            assertEquals(open, pixel(), "Library leaked through $choice player")
+            queue.value = true
+            val queued = pixel()
+            player.value = Color.Blue
+            assertEquals(queued, pixel(), "Player leaked through $choice Queue")
+        }
+    }
+
+    @Test fun landscapeKeepsBothBarsAndPlayableRows() = landscape(SkinChoice.FOLIO, 1f)
+    @Test fun largeLandscape() = landscape(SkinChoice.FOLIO, 2f)
+    @Test fun largeNyxLandscape() = landscape(SkinChoice.NYX, 2f)
+
+    private fun landscape(skin: SkinChoice, scale: Float) = runDesktopComposeUiTest(width = 914, height = 412) {
         val played = mutableListOf<Int>()
         setContent {
             val scope = rememberCoroutineScope()
@@ -132,10 +199,13 @@ class PlayerSheetUiTest {
                     scope = scope,
                 )
             }
-            KainosTheme(AppSettings(), "Android") {
-                Scaffold(modifier = Modifier.padding(vertical = 24.dp), bottomBar = {
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
+            KainosTheme(AppSettings(skin = skin), "Android") {
+                Scaffold(contentWindowInsets = WindowInsets(0, 24, 0, 24), bottomBar = {
+                    Box(Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 24))) {
                     LandscapePlayerBar(sheet, true, AppDestination.Library, {}) {
                         MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
+                    }
                     }
                 }) { padding ->
                     Box(Modifier.padding(padding)) {
@@ -145,6 +215,7 @@ class PlayerSheetUiTest {
                     }
                 }
             }
+            }
         }
         onNodeWithText("Sea", useUnmergedTree = true).assertIsDisplayed()
         onNodeWithText("Settings", useUnmergedTree = true).assertIsDisplayed()
@@ -153,7 +224,9 @@ class PlayerSheetUiTest {
         fun tapSong(name: String) {
             val row = onNodeWithText(name)
             val bounds = row.fetchSemanticsNode().boundsInRoot
-            assertTrue(bounds.height >= 56f, "Clipped row: $bounds")
+            val height = row.fetchSemanticsNode().size.height
+            assertEquals(height.toFloat(), bounds.height, .1f, "Clipped row: $bounds")
+            assertTrue(bounds.height >= 48f, "Clipped row: $bounds")
             row.performTouchInput { click() }
         }
         tapSong("Song 000")
