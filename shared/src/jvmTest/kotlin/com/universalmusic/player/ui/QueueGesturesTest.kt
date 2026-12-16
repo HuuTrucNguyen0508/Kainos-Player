@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.queue.QueueController
 import com.universalmusic.player.ui.components.rememberEditableTrackList
 import com.universalmusic.player.ui.screens.QueueContent
@@ -52,6 +54,8 @@ class QueueGesturesTest {
         count: Int = 5,
         current: Int = 1,
         duplicate: Boolean = false,
+        desktop: Boolean = false,
+        move: (Int, Int) -> Unit = queue::moveInPlaybackOrder,
         remove: (String) -> Unit = { queue.remove(it) },
     ) {
         val tracks = localTracks(count).toMutableList()
@@ -64,12 +68,13 @@ class QueueGesturesTest {
                 QueuePresenter(
                     queue.queue, { commands += "play $it" }, {}, queue::undo,
                     { commands += "remove $it"; remove(it) },
-                    { from, to -> commands += "move $from $to"; queue.moveInPlaybackOrder(from, to) },
+                    { from, to -> commands += "move $from $to"; move(from, to) },
                     { _, _ -> error("save") }, scope, MutableStateFlow(ProviderId.SPOTIFY),
+                    undoableEdit = queue.undoableEdit,
                 )
             }
             CompositionLocalProvider(LocalHapticFeedback provides feedback) {
-                TestTheme { QueueContent(presenter, actions.presenter, false) {} }
+                TestTheme { QueueContent(presenter, actions.presenter, desktop) {} }
             }
         }
         waitForIdle()
@@ -210,8 +215,8 @@ class QueueGesturesTest {
                 val edits = rememberEditableTrackList(list, ids.size)
                 val modifier = edits.gestures(ids) { from, to -> commands += "move $from $to" }
                 LazyColumn(modifier, state = list) {
-                    items(2, key = { ids[edits.previewIndex(it)] }) { slot ->
-                        val id = ids[edits.previewIndex(slot)]
+                    items(2, key = { ids[edits.previewIndex(it, ids)] }) { slot ->
+                        val id = ids[edits.previewIndex(slot, ids)]
                         Box(edits.placement(this, id).height(if (id == "large") 180.dp else 48.dp)) {
                             edits.Handle(id, id)
                         }
@@ -273,6 +278,86 @@ class QueueGesturesTest {
         val y = handle(2).fetchSemanticsNode().boundsInRoot.center.y
         mainClock.advanceTimeBy(1000)
         assertEquals(y, handle(2).fetchSemanticsNode().boundsInRoot.center.y)
+    }
+
+    @Test fun secondFingerOnAHandleCannotStealTheNextTap() = runDesktopComposeUiTest(width = 400, height = 850) {
+        show()
+        val grip = handle(3).fetchSemanticsNode().boundsInRoot.center
+        val body = onNodeWithText("Song 002").fetchSemanticsNode().boundsInRoot.center
+        onRoot().performTouchInput {
+            down(0, body)
+            down(1, grip)
+            up(1)
+            up(0)
+        }
+        waitForIdle()
+        commands.clear()
+        pulses.clear()
+        onNodeWithText("Song 004").performTouchInput { click() }
+        waitForIdle()
+        assertTrue(pulses.isEmpty(), pulses.toString())
+        assertEquals(listOf("play 4"), commands)
+    }
+
+    @Test fun undoSurvivesRemovingLastCurrentAtShuffleWrap() = runDesktopComposeUiTest(width = 400, height = 850) {
+        show(count = 3, current = 2)
+        runOnIdle {
+            queue.restore(queue.queue.value.copy(shuffle = true, shuffleOrder = listOf(0, 1, 2), repeat = RepeatMode.ALL))
+        }
+        waitForIdle()
+        val original = queue.queue.value
+        onNodeWithContentDescription("More actions for Song 002").performClick()
+        onNodeWithText("Remove").performClick()
+        waitForIdle()
+        assertTrue(queue.canUndo())
+        onNodeWithText("Undo").performClick()
+        waitForIdle()
+        assertEquals(original, queue.queue.value)
+    }
+
+    @Test fun twoDelayedRemovalsUndoOnlyTheLatestOccurrence() = runDesktopComposeUiTest(width = 600, height = 850) {
+        show(desktop = true, remove = {})
+        onNodeWithContentDescription("Remove Song 002").performClick()
+        onNodeWithContentDescription("Remove Song 003").performClick()
+        runOnIdle { queue.remove("entry-2") }
+        waitForIdle()
+        val first = queue.queue.value
+        onNodeWithText("Removed Song 002").assertIsDisplayed()
+        runOnIdle { queue.remove("entry-3") }
+        waitForIdle()
+        onNodeWithText("Removed Song 003").assertIsDisplayed()
+        onNodeWithText("Undo").performClick()
+        waitForIdle()
+        assertEquals(first, queue.queue.value)
+    }
+
+    @Test fun delayedDropKeepsTheNewSlotUntilTheOrderArrives() = runDesktopComposeUiTest(width = 400, height = 850) {
+        show(move = { _, _ -> })
+        val start = handle(2).fetchSemanticsNode().boundsInRoot.center
+        val end = handle(3).fetchSemanticsNode().boundsInRoot.center
+        mainClock.autoAdvance = false
+        handle(2).performTouchInput { down(center); moveBy(end - start + Offset(0f, 4f)) }
+        mainClock.advanceTimeBy(300)
+        onRoot().performTouchInput { advanceEventTime(200); up() }
+        mainClock.advanceTimeBy(128)
+        assertEquals(start.y, handle(3).fetchSemanticsNode().boundsInRoot.center.y, 3f)
+        assertEquals(end.y + 4f, handle(2).fetchSemanticsNode().boundsInRoot.center.y, 3f)
+        runOnIdle { queue.moveInPlaybackOrder(2, 3) }
+        mainClock.advanceTimeBy(1000)
+        assertEquals(end.y, handle(2).fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        assertEquals(listOf("move 2 3"), commands)
+    }
+
+    @Test fun rejectedDropReturnsToThePublishedOrderWithoutRetrying() = runDesktopComposeUiTest(width = 400, height = 850) {
+        show(move = { _, _ -> })
+        val start = handle(2).fetchSemanticsNode().boundsInRoot.center
+        val end = handle(3).fetchSemanticsNode().boundsInRoot.center
+        mainClock.autoAdvance = false
+        handle(2).performTouchInput { down(center); moveBy(end - start); up() }
+        mainClock.advanceTimeBy(1200)
+        assertEquals(start.y, handle(2).fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        assertEquals(end.y, handle(3).fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        assertEquals(listOf("move 2 3"), commands)
     }
 
     @Test fun delayedSessionRemovalKeepsUndoUntilANewerEdit() =

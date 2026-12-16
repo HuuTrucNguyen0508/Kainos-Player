@@ -10,6 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.random.Random
 
+/** The operation that the current undo snapshot would reverse. */
+sealed interface QueueEdit {
+    class Removed(val title: String) : QueueEdit
+    class ClearedUpcoming(val count: Int) : QueueEdit
+    class Cleared : QueueEdit
+}
+
 class QueueController(
     private val idFactory: () -> String = { randomId() },
 ) {
@@ -17,12 +24,25 @@ class QueueController(
     val queue: StateFlow<PlaybackQueue> = _queue.asStateFlow()
     private var undoSnapshot: PlaybackQueue? = null
 
-    fun canUndo(): Boolean = undoSnapshot != null
+    private val lastEdit = MutableStateFlow<QueueEdit?>(null)
+    val undoableEdit: StateFlow<QueueEdit?> = lastEdit.asStateFlow()
+
+    private fun saveUndo(current: PlaybackQueue, edit: QueueEdit) {
+        undoSnapshot = current
+        lastEdit.value = edit
+    }
+
+    private fun discardUndo() {
+        undoSnapshot = null
+        lastEdit.value = null
+    }
+
+    fun canUndo(): Boolean = lastEdit.value != null
 
     /** Restore the queue from before the last remove or clear. Returns false when nothing is stored. */
     fun undo(): Boolean {
         val snapshot = undoSnapshot ?: return false
-        undoSnapshot = null
+        discardUndo()
         _queue.value = snapshot
         return true
     }
@@ -32,7 +52,7 @@ class QueueController(
     }
 
     fun playNow(tracks: List<Track>, startIndex: Int = 0) {
-        undoSnapshot = null
+        discardUndo()
         val items = tracks.map { QueueItem(idFactory(), it) }
         if (items.isEmpty()) {
             _queue.value = PlaybackQueue()
@@ -51,6 +71,7 @@ class QueueController(
     }
 
     fun addToQueue(track: Track) {
+        discardUndo()
         _queue.update { current ->
             val newItem = QueueItem(idFactory(), track)
             val items = current.items + newItem
@@ -92,6 +113,7 @@ class QueueController(
     }
 
     fun playNext(track: Track) {
+        discardUndo()
         _queue.update { current ->
             val newItem = QueueItem(idFactory(), track)
             val insertAt = (current.currentIndex + 1).coerceAtMost(current.items.size)
@@ -126,7 +148,7 @@ class QueueController(
         val current = _queue.value
         val index = current.items.indexOfFirst { it.id == itemId }
         if (index < 0) return true
-        undoSnapshot = current
+        saveUndo(current, QueueEdit.Removed(current.items[index].track.title))
         val items = current.items.toMutableList().also { it.removeAt(index) }
         if (items.isEmpty()) {
             _queue.value = PlaybackQueue(shuffle = current.shuffle, repeat = current.repeat)
@@ -167,7 +189,7 @@ class QueueController(
     fun move(from: Int, to: Int) {
         _queue.update { current ->
             if (from == to || from !in current.items.indices || to !in current.items.indices) return@update current
-            undoSnapshot = null
+            discardUndo()
             val items = current.items.toMutableList()
             val item = items.removeAt(from)
             items.add(to, item)
@@ -200,7 +222,7 @@ class QueueController(
             if (fromOrderPos == toOrderPos || fromOrderPos !in order.indices || toOrderPos !in order.indices) {
                 return@update current
             }
-            undoSnapshot = null
+            discardUndo()
             val storageFrom = order[fromOrderPos]
             val storageTo = order[toOrderPos]
             if (!current.shuffle) {
@@ -222,7 +244,7 @@ class QueueController(
         val order = current.playbackOrder()
         val currentPos = order.indexOf(current.currentIndex.coerceIn(0, current.items.lastIndex))
         val keep = order.take(currentPos + 1).toSet()
-        undoSnapshot = current
+        saveUndo(current, QueueEdit.ClearedUpcoming(current.items.size - keep.size))
         val items = current.items.filterIndexed { index, _ -> index in keep }
         val currentId = current.items[current.currentIndex.coerceIn(0, current.items.lastIndex)].id
         val newIndex = items.indexOfFirst { it.id == currentId }
@@ -241,7 +263,7 @@ class QueueController(
     }
 
     fun clear() {
-        if (_queue.value.items.isNotEmpty()) undoSnapshot = _queue.value
+        if (_queue.value.items.isNotEmpty()) saveUndo(_queue.value, QueueEdit.Cleared())
         _queue.value = PlaybackQueue(
             shuffle = _queue.value.shuffle,
             repeat = _queue.value.repeat,
@@ -249,6 +271,7 @@ class QueueController(
     }
 
     fun setShuffle(enabled: Boolean) {
+        if (enabled || _queue.value.shuffle) discardUndo()
         _queue.update { current ->
             if (!enabled) return@update current.copy(shuffle = false, shuffleOrder = emptyList())
             current.copy(
@@ -304,6 +327,7 @@ class QueueController(
         _queue.update { current ->
             if (index !in current.items.indices) return@update current
             if (reshuffle && current.shuffle) {
+                discardUndo()
                 current.copy(
                     currentIndex = index,
                     shuffleOrder = freshShuffleOrder(true, current.items.size, index),
@@ -340,7 +364,7 @@ class QueueController(
      * or reshuffling. Used for cold-start session restore (paused; no playback).
      */
     fun restore(snapshot: PlaybackQueue) {
-        undoSnapshot = null
+        discardUndo()
         if (snapshot.items.isEmpty()) {
             _queue.value = PlaybackQueue(shuffle = snapshot.shuffle, repeat = snapshot.repeat)
             return

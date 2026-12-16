@@ -64,6 +64,7 @@ class PlayerSession(
     internal val sessionContext: CoroutineContext = confineTo ?: EmptyCoroutineContext
     private val queue = QueueController()
     val queueState: StateFlow<PlaybackQueue> = queue.queue
+    val undoableQueueEdit = queue.undoableEdit
 
     /** Run [block] on the session thread: inline when already there, otherwise posted in order. */
     private inline fun onSession(crossinline block: () -> Unit) {

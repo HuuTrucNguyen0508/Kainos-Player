@@ -295,10 +295,10 @@ internal fun CollectionScreen(
                     }
                 }
                 items(state.tracks.size, key = { slot ->
-                    if (ids != null && edits != null) ids[edits.previewIndex(slot)]
+                    if (ids != null && edits != null) ids[edits.previewIndex(slot, ids)]
                     else "track:$slot:${state.tracks[slot].canonicalId}"
                 }) { slot ->
-                    val index = edits?.previewIndex(slot) ?: slot
+                    val index = if (ids != null && edits != null) edits.previewIndex(slot, ids) else slot
                     val track = state.tracks[index]
                     val disc = track.discNumber
                     if (discs > 1 && disc != null && disc != state.tracks.getOrNull(index - 1)?.discNumber) {

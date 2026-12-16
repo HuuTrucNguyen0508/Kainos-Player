@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -141,6 +142,25 @@ class PlaylistGesturesTest {
         runOnIdle { actions.first().action() }
         waitForIdle()
         assertEquals(before.toMutableList().apply { add(2, removeAt(3)) }, ids)
+    }
+
+    @Test fun grazingAHandleDuringASwipeDoesNotPickUpTheNextPress() = runDesktopComposeUiTest(width = 400, height = 900) {
+        show()
+        val before = playlist
+        val grip = handle(2).fetchSemanticsNode().boundsInRoot.center
+        val body = onNodeWithText("Song 000").fetchSemanticsNode().boundsInRoot.center
+        onRoot().performTouchInput {
+            down(0, body)
+            moveBy(Offset(-75f, 0f))
+            down(1, grip)
+            up(1)
+            up(0)
+        }
+        waitForIdle()
+        onNodeWithContentDescription("More actions for Song 005").performTouchInput { click() }
+        onNodeWithText("Move up").assertIsDisplayed()
+        assertTrue(pulses.isEmpty(), pulses.toString())
+        assertEquals(before, playlist)
     }
 
     @Test fun syncShrinkingTheListCancelsThePreview() = runDesktopComposeUiTest(width = 400, height = 900) {

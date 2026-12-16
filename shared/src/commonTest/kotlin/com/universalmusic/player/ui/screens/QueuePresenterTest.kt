@@ -29,7 +29,7 @@ class QueuePresenterTest {
         val presenter = QueuePresenter(queue, { played += it }, {}, { false }, {},
             { from, to -> moves += from to to },
             { _, tracks -> savedTracks = tracks.size; PersistedKainosPlaylist("playlist", "Saved") },
-            backgroundScope)
+            backgroundScope, undoableEdit = MutableStateFlow(null))
         assertEquals(listOf("third", "second", "first"),
             presenter.state.value.orderedItems.map { it.second.id })
         assertEquals(1, presenter.state.value.currentOrderPosition)

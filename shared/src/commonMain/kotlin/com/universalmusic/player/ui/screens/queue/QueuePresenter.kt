@@ -6,6 +6,7 @@ import com.universalmusic.player.domain.model.PlaybackQueue
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.QueueItem
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.queue.QueueEdit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -73,6 +74,7 @@ internal class QueuePresenter(
     private val radio: StateFlow<ProviderId?> = MutableStateFlow(null),
     private val clearUpcomingItems: () -> Unit = {},
     private val stopRadioAction: () -> Unit = {},
+    val undoableEdit: StateFlow<QueueEdit?>,
 ) {
     // Radio state is read from the session's flow; only session calls change it.
     val state: StateFlow<QueueUiState> = combine(queue, radio, ::queueUiState)
@@ -112,12 +114,7 @@ internal class QueuePresenter(
 
     fun clear() = clearQueue()
 
-    /** Keeps the current song playing; undo brings the rest back. Returns how many were removed. */
-    fun clearUpcoming(): Int {
-        val count = queueUiState(queue.value).upcomingCount
-        if (count > 0) clearUpcomingItems()
-        return count
-    }
+    fun clearUpcoming() = clearUpcomingItems()
 
     fun stopRadio() = stopRadioAction()
     fun undo(): Boolean = undoEdit()
@@ -132,6 +129,7 @@ internal class QueuePresenter(
     companion object {
         fun from(container: AppContainer, scope: CoroutineScope): QueuePresenter = QueuePresenter(
             queue = container.player.queueState,
+            undoableEdit = container.player.undoableQueueEdit,
             playIndex = container.player::playQueueIndex,
             clearQueue = container::clearPlaybackQueue,
             undoEdit = container.player::undoQueueEdit,

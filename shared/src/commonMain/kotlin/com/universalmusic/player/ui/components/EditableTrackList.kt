@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -64,14 +65,23 @@ import kotlinx.coroutines.launch
 
 internal val EditTarget = 48.dp
 
-private class Pickup(val id: String, val positions: Map<String, Int>, val grab: Float, y: Float) {
+private class Pickup(
+    val id: String,
+    val ids: List<String>,
+    val positions: Map<String, Int>,
+    val grab: Float,
+    y: Float,
+) {
     val from = positions.getValue(id)
     var slot by mutableIntStateOf(from)
     var finger by mutableFloatStateOf(y)
     val top get() = finger - grab
 }
 
-private class Drop(val id: String, val top: Float, val velocity: Float) {
+private class Drop(drag: Pickup, val velocity: Float, changed: Boolean) {
+    val id = drag.id
+    val top = drag.top
+    var pending by mutableStateOf(drag.takeIf { changed })
     var offset by mutableStateOf<Float?>(null)
 }
 
@@ -82,10 +92,11 @@ internal class EditableTrackList(
 ) {
     private var pickup by mutableStateOf<Pickup?>(null)
     private var drop by mutableStateOf<Drop?>(null)
-    private var pressedHandle: String? = null
+    private var pressedHandle: Pair<PointerId, String>? = null
 
-    fun previewIndex(slot: Int): Int {
-        val drag = pickup ?: return slot
+    fun previewIndex(slot: Int, ids: List<String>): Int {
+        val drag = pickup ?: drop?.pending ?: return slot
+        if (ids != drag.ids) return slot
         return when {
             slot == drag.slot -> drag.from
             slot in drag.from until drag.slot -> slot + 1
@@ -106,8 +117,14 @@ internal class EditableTrackList(
     private fun handle(id: String) = Modifier.pointerInput(this@EditableTrackList, id) {
         awaitEachGesture {
             val down = awaitFirstDown()
-            pressedHandle = id
+            pressedHandle = down.id to id
             down.consume()
+            // The list may already be waiting for another finger to lift.
+            try {
+                awaitPointerEvent(PointerEventPass.Final)
+            } finally {
+                pressedHandle = null
+            }
         }
     }
 
@@ -164,8 +181,20 @@ internal class EditableTrackList(
                 }
             }
         }
+        val currentIds by rememberUpdatedState(ids)
         LaunchedEffect(drop) {
             val released = drop ?: return@LaunchedEffect
+            released.pending?.let { drag ->
+                // Keep the preview while a posted session edit catches up. A rejected edit
+                // publishes nothing, so bound the wait and settle back to the original slot.
+                if (currentIds == drag.ids) {
+                    val firstFrame = withFrameNanos { it }
+                    while (currentIds == drag.ids) {
+                        if (withFrameNanos { it } - firstFrame >= 250_000_000L) break
+                    }
+                }
+                released.pending = null
+            }
             // The final order can add or remove a section header. Settle from the new layout.
             withFrameNanos { }
             val start = released.top - (offset(released.id) ?: released.top)
@@ -175,10 +204,12 @@ internal class EditableTrackList(
         return Modifier.pointerInput(this, ids) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val id = pressedHandle ?: return@awaitEachGesture
+                val pressed = pressedHandle
                 pressedHandle = null
+                if (pressed == null || pressed.first != down.id) return@awaitEachGesture
+                val id = pressed.second
                 val top = offset(id) ?: return@awaitEachGesture
-                val drag = Pickup(id, positions, down.position.y - top, down.position.y)
+                val drag = Pickup(id, ids, positions, down.position.y - top, down.position.y)
                 val velocity = VelocityTracker()
                 velocity.addPosition(down.uptimeMillis, down.position)
                 drop = null
@@ -206,8 +237,9 @@ internal class EditableTrackList(
                     }
                 } finally {
                     pickup = null
-                    drop = Drop(id, drag.top, velocity.calculateVelocity().y)
-                    if (released && drag.from != drag.slot) commit(drag.from, drag.slot)
+                    val changed = released && drag.from != drag.slot
+                    drop = Drop(drag, velocity.calculateVelocity().y, changed)
+                    if (changed) commit(drag.from, drag.slot)
                 }
             }
         }

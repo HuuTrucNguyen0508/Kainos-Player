@@ -49,6 +49,7 @@ class QueueAndShuffleUiTest {
                 val presenter = remember {
                     QueuePresenter(
                         queue = rig.controller.queue,
+                        undoableEdit = rig.controller.undoableEdit,
                         playIndex = { rig.controller.jumpTo(it) },
                         clearQueue = rig.controller::clear,
                         undoEdit = rig.controller::undo,

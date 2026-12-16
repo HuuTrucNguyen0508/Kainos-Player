@@ -504,6 +504,28 @@ class QueueControllerTest {
         assertEquals(emptyList(), after.upcoming)
     }
     @Test
+    fun radioRefillPreservesTheUndoNoticeButNewUserEditsInvalidateIt() {
+        var n = 0
+        val queue = QueueController { "id-${n++}" }
+        val song = track("Same song", "X", provider = ProviderId.SPOTIFY)
+        for (edit in listOf<() -> Unit>(
+            { queue.addToQueue(song) },
+            { queue.playNext(song) },
+            { queue.setShuffle(true) },
+        )) {
+            queue.playNow(List(3) { song })
+            queue.remove(queue.queue.value.items.last().id)
+            val removed = queue.undoableEdit.value
+            assertTrue(removed is QueueEdit.Removed)
+            queue.appendTracks(listOf(song))
+            assertTrue(removed === queue.undoableEdit.value)
+            edit()
+            assertNull(queue.undoableEdit.value)
+            assertFalse(queue.undo())
+        }
+    }
+
+    @Test
     fun undoClearUpcomingKeepsRefilledEntryIdentityUnderShuffle() {
         var n = 0
         val queue = QueueController { "id-${n++}" }

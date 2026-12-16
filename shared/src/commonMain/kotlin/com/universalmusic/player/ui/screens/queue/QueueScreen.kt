@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.app.AppContainer
 import com.universalmusic.player.domain.model.QueueItem
+import com.universalmusic.player.domain.queue.QueueEdit
 import com.universalmusic.player.ui.components.AccentBadge
 import com.universalmusic.player.ui.components.EditableTrackList
 import com.universalmusic.player.ui.components.EmptyState
@@ -59,7 +60,11 @@ fun QueueScreen(
     QueueContent(presenter, trackActions, dense, onClose)
 }
 
-private data class UndoNotice(val message: String, val ids: List<String>)
+private fun QueueEdit.message() = when (this) {
+    is QueueEdit.Removed -> "Removed $title"
+    is QueueEdit.ClearedUpcoming -> "Cleared ${countNoun(count, "upcoming song", "upcoming songs")}"
+    is QueueEdit.Cleared -> "Queue cleared"
+}
 
 @Composable
 internal fun QueueContent(
@@ -75,13 +80,9 @@ internal fun QueueContent(
     var confirmClear by remember { mutableStateOf(false) }
     var savePlaylistDraft by remember { mutableStateOf<String?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
-    var undo by remember { mutableStateOf<UndoNotice?>(null) }
-    // The session may publish the removal after this click. Match its expected result.
-    LaunchedEffect(state.ids) {
-        val previous = undo?.ids ?: return@LaunchedEffect
-        val radioAppend = state.radio != null && state.ids.take(previous.size) == previous
-        if (!radioAppend && state.ids != previous) undo = null
-    }
+    // Show new edits only. The session owns Undo, including across radio and shuffle updates.
+    val previousEdit = remember(presenter) { presenter.undoableEdit.value }
+    val undo by presenter.undoableEdit.collectAsState()
     val playing = queue.current != null
     LaunchedEffect(orderedItems.isNotEmpty()) {
         if (state.currentRow >= 0) listState.scrollToItem(state.currentRow)
@@ -111,7 +112,6 @@ internal fun QueueContent(
                 onClick = {
                     if (playing) confirmClear = true else {
                         presenter.clear()
-                        undo = UndoNotice("Queue cleared", emptyList())
                     }
                 },
                 enabled = orderedItems.isNotEmpty(),
@@ -152,19 +152,14 @@ internal fun QueueContent(
                 },
             )
         }
-        undo?.message?.let { message ->
+        undo?.takeUnless { it === previousEdit }?.message()?.let { message ->
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                TextButton(
-                    onClick = {
-                        presenter.undo()
-                        undo = null
-                    },
-                ) { Text("Undo") }
+                TextButton(onClick = { presenter.undo() }) { Text("Undo") }
             }
         }
         if (confirmClear) {
@@ -177,7 +172,6 @@ internal fun QueueContent(
                         onClick = {
                             confirmClear = false
                             presenter.clear()
-                            undo = UndoNotice("Queue cleared", emptyList())
                         },
                     ) { Text("Clear queue") }
                 },
@@ -194,9 +188,9 @@ internal fun QueueContent(
         } else {
             val edits = rememberEditableTrackList(listState, state.ids.size)
             val gestures = edits.gestures(state.ids) { from, to ->
-                if (presenter.drop(state.ids, from, to)) undo = null
+                presenter.drop(state.ids, from, to)
             }
-            fun preview(row: QueueRow.Song) = orderedItems[edits.previewIndex(row.position)].second
+            fun preview(row: QueueRow.Song) = orderedItems[edits.previewIndex(row.position, state.ids)].second
             LazyColumn(modifier = gestures, state = listState) {
                 items(state.rows.size, key = { index ->
                     when (val row = state.rows[index]) {
@@ -209,15 +203,7 @@ internal fun QueueContent(
                         QueueRow.Section.Played -> SectionRule("Played", header)
                         QueueRow.Section.NowPlaying -> SectionRule("Now playing", header)
                         QueueRow.Section.UpNext -> SectionRule("Up next", header) {
-                            TextButton(onClick = {
-                                val removed = presenter.clearUpcoming()
-                                if (removed > 0) {
-                                    undo = UndoNotice(
-                                        "Cleared ${countNoun(removed, "upcoming song", "upcoming songs")}",
-                                        state.ids.dropLast(removed),
-                                    )
-                                }
-                            }) { Text("Clear upcoming") }
+                            TextButton(onClick = presenter::clearUpcoming) { Text("Clear upcoming") }
                         }
                         QueueRow.Section.Radio -> SectionRule(
                             radioFooterLabel(requireNotNull(state.radio), state.upcomingCount),
@@ -230,7 +216,6 @@ internal fun QueueContent(
                             val item = preview(row)
                             QueueEntry(
                                 item, row.position, state, edits, dense, presenter, trackActions,
-                                onEdited = { undo = it },
                             )
                         }
                     }
@@ -249,21 +234,12 @@ private fun LazyItemScope.QueueEntry(
     desktop: Boolean,
     presenter: QueuePresenter,
     trackActions: TrackActionsPresenter,
-    onEdited: (UndoNotice?) -> Unit,
 ) {
     val current = item.id == state.queue.current?.id
     val title = item.track.title
-    fun move(steps: Int) {
-        if (presenter.move(item.id, steps)) onEdited(null)
-    }
-    fun removed() = onEdited(UndoNotice("Removed $title", state.ids - item.id))
-    fun remove() {
-        presenter.remove(item.id)
-        removed()
-    }
-    fun swipe() {
-        if (presenter.swipeRemove(state.ids, item.id)) removed()
-    }
+    fun move(steps: Int) { presenter.move(item.id, steps) }
+    fun remove() = presenter.remove(item.id)
+    fun swipe() { presenter.swipeRemove(state.ids, item.id) }
 
     Box(edits.placement(this, item.id)) {
         SwipeToRemove(state.ids, onRemove = if (current) null else ::swipe) { controls ->
