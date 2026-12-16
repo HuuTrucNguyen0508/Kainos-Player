@@ -211,7 +211,7 @@ class PlayerSession(
             if (playing) startSeekTimeout(seek)
             // Engines may echo the target before seeking, then report the old position.
             val offset = engineState.positionMs - seek.targetMs
-            val nearOrigin = engineState.positionMs - seek.fromMs in -500L..500L
+            val nearOrigin = engineState.positionMs - seek.fromMs in 0L..500L
             if (seek.timeout != null && !nearOrigin && offset != 0L && offset in -500L..1_500L) {
                 pendingSeek = null
             }
@@ -693,6 +693,7 @@ class PlayerSession(
     internal fun seekNow(positionMs: Long) {
         val target = positionMs.coerceAtLeast(0L)
         val before = _nowPlaying.value
+        val fromMs = pendingSeek?.fromMs ?: before.positionMs
         startupTarget?.positionMs = target
         engine.seekTo(positionMs)
         if (queue.queue.value.items.isEmpty()) return
@@ -700,7 +701,7 @@ class PlayerSession(
             EngineStatus.IDLE, EngineStatus.ENDED, EngineStatus.FAILED -> pendingResumePositionMs = target.takeIf { it > 0L }
             EngineStatus.PLAYING, EngineStatus.BUFFERING, EngineStatus.PAUSED -> Unit
         }
-        val seek = PendingSeek(target, before.positionMs)
+        val seek = PendingSeek(target, fromMs)
         pendingSeek = seek
         if (before.isPlaying) startSeekTimeout(seek)
         _nowPlaying.update { it.copy(positionMs = target) }
