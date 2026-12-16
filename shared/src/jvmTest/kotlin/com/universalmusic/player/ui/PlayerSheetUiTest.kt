@@ -32,6 +32,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -117,6 +119,31 @@ class PlayerSheetUiTest {
         assertTrue(closed)
         assertEquals(0f, drift, .001f, "Remeasure changed the spring trajectory")
         assertEquals(0f, sheet.fraction)
+    }
+
+    @Test fun disabledSwipeResistsAndLeavesCoverAtRest() = runComposeUiTest {
+        val enabled = mutableStateOf(false)
+        val positions = mutableListOf<Rect>()
+        setContent {
+            val sheet = rememberPlayerSheet(400.dp, 500.dp, remember { mutableStateOf(false) })
+            Box(Modifier.size(400.dp, 80.dp).background(Color.Black).testTag("card")
+                .miniGestures(sheet, { null }, null, if (enabled.value) ({}) else null)
+                .background(Color.Red)) {
+                Box(Modifier.size(44.dp).onGloballyPositioned { positions += it.boundsInRoot() })
+            }
+        }
+        val card = onNodeWithTag("card")
+        for (available in listOf(false, true)) {
+            enabled.value = available
+            waitForIdle()
+            val rest = positions.last()
+            card.performTouchInput { down(center); moveBy(Offset(-120f, 0f)) }
+            val image = card.captureToImage().toPixelMap()
+            assertEquals(if (available) Color.Black else Color.Red, image[330, 40])
+            assertEquals(Color.Black, image[395, 40])
+            assertEquals(rest, positions.last())
+            card.performTouchInput { up() }
+        }
     }
 
     @Test fun shortFlickCommitsAndButtonSlipsStillPlay() = runComposeUiTest {
@@ -272,14 +299,15 @@ class PlayerSheetUiTest {
 
     @OptIn(ExperimentalComposeRuntimeApi::class, InternalComposeApi::class)
     @Test fun albumLightMovesWithoutRecomposingDuringDrag() = runComposeUiTest {
+        val light = mutableStateOf(Color.Red)
         var compositions = 0
         lateinit var sheet: PlayerSheetState
         setContent {
             val composition = currentComposer.composition
             DisposableEffect(composition) {
                 val handle = composition.setObserver(object : CompositionObserver {
-                    override fun onBeginComposition(composition: ObservableComposition) { compositions++ }
-                    override fun onScopeEnter(scope: RecomposeScope) {}
+                    override fun onBeginComposition(composition: ObservableComposition) {}
+                    override fun onScopeEnter(scope: RecomposeScope) { compositions++ }
                     override fun onReadInScope(scope: RecomposeScope, value: Any) {}
                     override fun onScopeExit(scope: RecomposeScope) {}
                     override fun onEndComposition(composition: ObservableComposition) {}
@@ -289,20 +317,22 @@ class PlayerSheetUiTest {
                 onDispose { handle?.dispose() }
             }
             sheet = rememberPlayerSheet(500.dp, 500.dp, remember { mutableStateOf(false) })
-            Box(Modifier.size(500.dp)) {
-                PlayerLayers(sheet, false, player = {
-                    PlayerLight(Color.Blue, Rect(0f, 0f, 500f, 500f), null)
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        NowPlayingArtworkFrame("Cover", null, Color.Blue, Modifier.size(200.dp))
-                    }
-                }, queue = {}, notice = {}, scaffold = {})
+            val layout = remember(sheet) { PlayerSheetLayout(sheet) }
+            CompositionLocalProvider(LocalPlayerSheet provides layout) {
+                Box(Modifier.size(500.dp).onGloballyPositioned { layout.root = it }) {
+                    PlayerLight(light.value, Rect(0f, 0f, 500f, 500f), null)
+                    Box(Modifier.size(200.dp).align(Alignment.Center).onGloballyPositioned(layout::measureCover))
+                }
             }
         }
+        light.value = Color.Blue
         runOnIdle {
             sheet.mini = Rect(20f, 400f, 60f, 440f)
             sheet.move(-100f)
         }
         waitForIdle()
+        fun glow() = onRoot().captureToImage().toPixelMap()[100, 100].alpha
+        val initial = glow()
         val before = compositions
         repeat(5) {
             runOnIdle { sheet.move(-40f) }
@@ -311,6 +341,7 @@ class PlayerSheetUiTest {
         waitForIdle()
         assertTrue(before > 0)
         assertEquals(0, compositions - before)
+        assertTrue(initial > glow())
     }
 
     @Test fun glassShowsOnlyTheTopLayer() = runComposeUiTest {

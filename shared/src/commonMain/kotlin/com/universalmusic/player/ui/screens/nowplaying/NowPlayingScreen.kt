@@ -37,8 +37,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
@@ -63,6 +65,8 @@ import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.skinAlbumLight
 import com.universalmusic.player.ui.components.skinGround
 import com.universalmusic.player.ui.theme.LocalKainosPalette
+import com.universalmusic.player.ui.theme.LocalSkinTokens
+import com.universalmusic.player.ui.theme.Skin
 import kotlinx.coroutines.launch
 
 @Composable
@@ -542,13 +546,30 @@ private val BandDetailColumnWidth = 360.dp
 
 @Composable
 internal fun WhilePlayerVisible(content: @Composable () -> Unit) {
-    content()
+    if (LocalPlayerSheet.current?.state?.visible != false) content()
 }
 
 @Composable
 internal fun PlayerLight(light: Color, screen: Rect?, art: Rect?) {
-    val center = albumLightCenter(screen, LocalPlayerSheet.current?.cover() ?: art)
-    Box(Modifier.fillMaxSize().skinAlbumLight(light, center.x, center.y))
+    val sheet = LocalPlayerSheet.current
+    if (sheet == null) {
+        val center = albumLightCenter(screen, art)
+        Box(Modifier.fillMaxSize().skinAlbumLight(light, center.x, center.y))
+    } else if (LocalSkinTokens.current.skin == Skin.FOLIO) {
+        val dark = LocalKainosPalette.current.isDark
+        Box(Modifier.fillMaxSize().movingAlbumLight(light, dark) { albumLightCenter(screen, sheet.cover()) })
+    }
+}
+
+// Match Folio's albumLight falloff while moving only the shader origin during a drag.
+private fun Modifier.movingAlbumLight(light: Color, dark: Boolean, center: () -> Offset) = drawWithCache {
+    val opacity = if (dark) .55f else .45f
+    val colors = listOf(1f, .844f, .5f, .156f, 0f).map { light.copy(alpha = opacity * it) }
+    val radius = size.maxDimension * .75f
+    onDrawBehind {
+        val point = center()
+        drawRect(Brush.radialGradient(colors, Offset(size.width * point.x, size.height * point.y), radius))
+    }
 }
 
 private fun albumLightCenter(screen: Rect?, art: Rect?): Offset {
