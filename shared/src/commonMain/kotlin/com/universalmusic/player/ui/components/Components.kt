@@ -1,6 +1,7 @@
 package com.universalmusic.player.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +47,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import kotlinx.coroutines.delay
 import com.universalmusic.player.platform.isNetworkAvailable
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.data.cache.TrackAvailability
@@ -82,20 +85,47 @@ fun ArtworkImage(
     // Treat load errors like missing art so Now Playing never shows an empty square.
     var loadFailed by remember(artwork?.url) { mutableStateOf(false) }
     if (artwork != null && !loadFailed) {
-        val previous = if (retainWhileLoading) remember { mutableStateOf<Painter?>(null) } else null
         val context = LocalPlatformContext.current
         val model = if (precision == null) artwork.url else remember(artwork.url, context, precision) {
             ImageRequest.Builder(context).data(artwork.url).precision(precision).build()
         }
-        AsyncImage(
-            model = model,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.clip(shape),
-            placeholder = previous?.value,
-            onSuccess = { previous?.value = it.painter },
-            onError = { loadFailed = true },
-        )
+        if (retainWhileLoading) {
+            var previous by remember { mutableStateOf<Painter?>(null) }
+            var loaded by remember(artwork.url) { mutableStateOf(false) }
+            Box(modifier.clip(shape)) {
+                if (!loaded) {
+                    val cover = previous
+                    if (cover != null) {
+                        LaunchedEffect(cover) {
+                            delay(400)
+                            previous = null
+                        }
+                        Image(cover, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                    } else {
+                        PlaceholderArt(seed, Modifier.matchParentSize())
+                    }
+                }
+                AsyncImage(
+                    model = model,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize(),
+                    onSuccess = {
+                        previous = it.painter
+                        loaded = true
+                    },
+                    onError = { loadFailed = true },
+                )
+            }
+        } else {
+            AsyncImage(
+                model = model,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = modifier.clip(shape),
+                onError = { loadFailed = true },
+            )
+        }
     } else {
         PlaceholderArt(seed, modifier.clip(shape))
     }

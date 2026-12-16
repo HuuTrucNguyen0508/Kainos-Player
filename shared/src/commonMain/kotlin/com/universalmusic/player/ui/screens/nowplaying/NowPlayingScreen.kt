@@ -420,7 +420,7 @@ fun NowPlayingScreen(
                     remoteLines()
 
                     if (remoteDevice != null) {
-                        key(remoteDevice.deviceId, remoteDevice.status?.currentItemId) {
+                        key(remoteDevice.deviceId) {
                             RemoteNowPlaying(
                                 device = remoteDevice,
                                 transferring = remote.transferring,

@@ -19,6 +19,7 @@ import coil3.size.Precision
 import com.universalmusic.player.domain.model.Artwork
 import com.universalmusic.player.ui.screens.NowPlayingArtwork
 import java.awt.image.BufferedImage
+import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.imageio.ImageIO
@@ -74,7 +75,7 @@ class NowPlayingArtworkTest {
         }
     }
 
-    @Test fun previousCoverStaysVisibleWhileItsReplacementLoads() = runBlocking {
+    @Test fun previousCoverExpiresAndMissingOrFailedArtShowsTheSeededTile() = runBlocking {
         fun cover(rgb: Int) = Files.createTempFile("kainos-cover", ".png").toFile().also {
             val image = BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB)
             image.setRGB(0, 0, rgb)
@@ -82,7 +83,7 @@ class NowPlayingArtworkTest {
         }
         val red = cover(0xff0000)
         val blue = cover(0x0000ff)
-        val current = mutableStateOf(red)
+        val current = mutableStateOf<File?>(null)
         val loading = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val context = PlatformContext.INSTANCE
@@ -111,15 +112,26 @@ class NowPlayingArtworkTest {
             scene.setContent {
                 val file = current.value
                 Column {
-                    NowPlayingArtwork(file.name, Artwork(file.toURI().toString()), 120.dp, false, false, Color.Black) {}
+                    NowPlayingArtwork("Glass Harbour", file?.let { Artwork(it.toURI().toString()) }, 120.dp, false, false, Color.Black) {}
                 }
             }
+            val placeholder = center()
+            current.value = red
             renderUntil { center() == 0xff0000 }
             current.value = blue
             renderUntil { loading.isCompleted }
             assertEquals(0xff0000, center())
+            delay(550)
+            center()
+            assertEquals(placeholder, center(), "slow replacement")
             release.complete(Unit)
             renderUntil { center() == 0x0000ff }
+            current.value = null
+            assertEquals(placeholder, center(), "missing cover")
+            current.value = red
+            renderUntil { center() == 0xff0000 }
+            current.value = File(red.path + ".missing")
+            renderUntil { center() == placeholder }
         } finally {
             scene.close()
             SingletonImageLoader.setUnsafe(previous)
