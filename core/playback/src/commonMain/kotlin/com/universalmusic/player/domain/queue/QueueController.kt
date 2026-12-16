@@ -166,7 +166,8 @@ class QueueController(
 
     fun move(from: Int, to: Int) {
         _queue.update { current ->
-            if (from !in current.items.indices || to !in current.items.indices) return@update current
+            if (from == to || from !in current.items.indices || to !in current.items.indices) return@update current
+            undoSnapshot = null
             val items = current.items.toMutableList()
             val item = items.removeAt(from)
             items.add(to, item)
@@ -196,7 +197,10 @@ class QueueController(
     fun moveInPlaybackOrder(fromOrderPos: Int, toOrderPos: Int) {
         _queue.update { current ->
             val order = current.playbackOrder().toMutableList()
-            if (fromOrderPos !in order.indices || toOrderPos !in order.indices) return@update current
+            if (fromOrderPos == toOrderPos || fromOrderPos !in order.indices || toOrderPos !in order.indices) {
+                return@update current
+            }
+            undoSnapshot = null
             val storageFrom = order[fromOrderPos]
             val storageTo = order[toOrderPos]
             if (!current.shuffle) {

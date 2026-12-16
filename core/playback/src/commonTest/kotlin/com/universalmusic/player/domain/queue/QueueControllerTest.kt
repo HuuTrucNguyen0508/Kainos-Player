@@ -530,4 +530,31 @@ class QueueControllerTest {
         assertEquals(queue.queue.value.currentIndex, queue.queue.value.playbackOrder().first())
     }
 
+
+    @Test
+    fun onlyAChangedMoveSupersedesRemovalUndo() {
+        for (shuffled in listOf(false, true)) {
+            for (playbackOrder in listOf(false, true)) {
+                var id = 0
+                val controller = QueueController { "id-${id++}" }
+                val move = if (playbackOrder) controller::moveInPlaybackOrder else controller::move
+                controller.playNow(List(4) { track("Same", "Artist", provider = ProviderId.LOCAL) })
+                controller.setShuffle(shuffled)
+                val original = controller.queue.value
+                controller.remove("id-2")
+                move(-1, 0)
+                move(0, 3)
+                move(1, 1)
+                assertTrue(controller.undo())
+                assertEquals(original, controller.queue.value)
+
+                controller.remove("id-2")
+                move(0, 2)
+                val moved = controller.queue.value
+                assertEquals(original.current, moved.current)
+                assertFalse(controller.undo(), "shuffle=$shuffled playbackOrder=$playbackOrder")
+                assertEquals(moved, controller.queue.value)
+            }
+        }
+    }
 }
