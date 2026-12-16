@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.material3.LocalContentColor
@@ -58,18 +57,16 @@ import kotlinx.coroutines.launch
 
 internal val LocalPlayerSheet = compositionLocalOf<PlayerSheetLayout?> { null }
 
-internal class PlayerSheetLayout(val state: PlayerSheetState, private val safeTop: Int) {
+internal class PlayerSheetLayout(val state: PlayerSheetState) {
     var root: LayoutCoordinates? = null
     private var art by mutableStateOf<Rect?>(null)
     var detailsReady by mutableStateOf(false)
-    val translation get() = if (state.fraction == 0f) state.height else
-        ((state.mini?.top?.minus(safeTop)) ?: state.height) * (1f - state.fraction)
 
     // The full-size painter stays in its scroll slot. Move its layer relative to the moving sheet.
     fun cover(): Rect? {
         val end = art ?: return null
         val start = state.mini ?: return end
-        return lerp(start, end, state.fraction).translate(0f, -translation)
+        return lerp(start, end, state.fraction).translate(0f, -state.translation)
     }
 
     fun measureCover(slot: LayoutCoordinates) {
@@ -145,8 +142,7 @@ internal fun PlayerLayers(
 
 @Composable
 private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composable () -> Unit) {
-    val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
-    val layout = remember(sheet, safeTop) { PlayerSheetLayout(sheet, safeTop) }
+    val layout = remember(sheet) { PlayerSheetLayout(sheet) }
     val scroll = remember(sheet) { PlayerScroll(sheet) }
     LaunchedEffect(layout, sheet.visible) {
         if (sheet.visible) withFrameNanos {}
@@ -156,7 +152,7 @@ private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composa
         Modifier.fillMaxSize()
             .layerAccess(top && sheet.visible)
             .graphicsLayer {
-                translationY = layout.translation
+                translationY = sheet.translation
                 alpha = (sheet.fraction * 4f).coerceIn(0f, 1f)
             }
             .onGloballyPositioned { layout.root = it }
@@ -195,6 +191,7 @@ internal fun Modifier.miniGestures(
         .pointerInput(sheet, left, right, width) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val intent = sheet.intent
                 val point = origin + down.position
                 val excluded = point.x < left || point.x >= width - right || buttons()?.contains(point) == true
                 val tracker = VelocityTracker()
@@ -205,6 +202,10 @@ internal fun Modifier.miniGestures(
                     while (true) {
                         val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
                         if (change.isConsumed || change.id != down.id) break
+                        if (sheet.intent != intent) {
+                            change.consume()
+                            break
+                        }
                         val delta = change.position - down.position
                         if (horizontal == null && delta.getDistance() > viewConfiguration.touchSlop) {
                             horizontal = abs(delta.x) > abs(delta.y)

@@ -3,6 +3,7 @@ package com.universalmusic.player.ui
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.MotionDurationScale
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.SkinTokens
@@ -12,12 +13,17 @@ import kotlin.coroutines.coroutineContext
 internal suspend fun SkinTokens.settleGesture(
     from: Float,
     to: Float,
-    velocity: Float,
+    velocity: Float?,
     move: (Float) -> Unit,
 ) {
     val duration = motion.fastSpatial.durationMs
     if (duration == 0 || coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
         move(to)
+        return
+    }
+    if (velocity == null) {
+        val spec = motion.spatial
+        animate(from, to, animationSpec = tween(spec.durationMs, easing = spec.easing)) { value, _ -> move(value) }
         return
     }
     val frequency = 5800f / duration

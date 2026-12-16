@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,14 +21,39 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import com.universalmusic.player.data.cache.PlaybackSourceKind
+import com.universalmusic.player.data.cache.TrackAvailability
+import com.universalmusic.player.data.cache.TrackAvailabilityInfo
+import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.domain.matching.track
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.playback.DefaultSourceResolver
 import com.universalmusic.player.domain.playback.PlayerSession
 import com.universalmusic.player.ui.components.MiniPlayerBar
+import com.universalmusic.player.ui.navigation.AppDestination
+import com.universalmusic.player.ui.screens.LibraryPresenter
+import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.NowPlayingArtworkFrame
+import com.universalmusic.player.ui.theme.KainosTheme
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.skinTokens
 import kotlin.test.Test
@@ -35,9 +62,62 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalTestApi::class)
 class PlayerSheetUiTest {
+    @Test fun landscapeKeepsBothBarsAndPlayableRows() = runDesktopComposeUiTest(width = 914, height = 412) {
+        val played = mutableListOf<Int>()
+        setContent {
+            val scope = rememberCoroutineScope()
+            val sheet = remember { PlayerSheetState(412f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
+            val library = remember {
+                LibraryPresenter(
+                    settings = MutableStateFlow(AppSettings()), updateSettings = {},
+                    localTracks = MutableStateFlow(localTracks(30)), localState = MutableStateFlow(ProviderState.AVAILABLE),
+                    savedTracks = MutableStateFlow(emptyList()), favorites = MutableStateFlow(emptySet()),
+                    spotifyTracks = MutableStateFlow(emptyList()), spotifyPlaylists = MutableStateFlow(emptyList()),
+                    kainosPlaylistRows = MutableStateFlow(emptyList()), homePins = MutableStateFlow(emptyList()),
+                    spotifyLibraryLoading = MutableStateFlow(false), spotifyLibraryError = MutableStateFlow(null),
+                    spotifyState = MutableStateFlow(ProviderState.UNAVAILABLE), downloads = MutableStateFlow(emptyMap()),
+                    onTrackAvailability = {
+                        TrackAvailabilityInfo(TrackAvailability.AVAILABLE_LOCALLY, "Local", PlaybackSourceKind.LOCAL_FILE, "Local")
+                    },
+                    scope = scope,
+                )
+            }
+            KainosTheme(AppSettings(), "Android") {
+                Scaffold(modifier = Modifier.padding(vertical = 24.dp), bottomBar = {
+                    LandscapePlayerBar(sheet, true, AppDestination.Library, {}) {
+                        MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
+                    }
+                }) { padding ->
+                    Box(Modifier.padding(padding)) {
+                        LibraryViewport(shortWindow = true) {
+                            LibraryScreen(MutableStateFlow(""), { "" }, library, { _, i -> played += i }, RecordedTrackActions().presenter)
+                        }
+                    }
+                }
+            }
+        }
+        onNodeWithText("Sea", useUnmergedTree = true).assertIsDisplayed()
+        onNodeWithText("Settings", useUnmergedTree = true).assertIsDisplayed()
+        val list = onNode(hasScrollToIndexAction())
+
+        fun tapSong(name: String) {
+            val row = onNodeWithText(name)
+            val bounds = row.fetchSemanticsNode().boundsInRoot
+            assertTrue(bounds.height >= 56f, "Clipped row: $bounds")
+            row.performTouchInput { click() }
+        }
+        tapSong("Song 000")
+        list.performTouchInput { swipeUp() }
+        mainClock.advanceTimeBy(800)
+        list.performScrollToIndex(30)
+        tapSong("Song 029")
+        assertEquals(listOf(0, 29), played)
+    }
+
     @Test fun coverTracksTheMeasuredMidpointInRootCoordinates() = runComposeUiTest {
         lateinit var sheet: PlayerSheetState
         setContent {
@@ -55,7 +135,7 @@ class PlayerSheetUiTest {
                 }, queue = {}, notice = {}, scaffold = {})
             }
         }
-        runOnIdle { sheet.move(-250f) }
+        runOnIdle { sheet.move(-200f) }
         val cover = onNodeWithContentDescription("Cover").fetchSemanticsNode().boundsInRoot
         assertEquals(Rect(85f, 275f, 205f, 395f), cover)
     }
@@ -155,7 +235,8 @@ class PlayerSheetUiTest {
                 moveBy(Offset(0f, -250f))
             }
             waitForIdle()
-            assertTrue(sheet.fraction in .45f.. .55f)
+            val travel = checkNotNull(sheet.mini).top
+            assertEquals(250f, travel * sheet.fraction, .1f)
             onRoot().performTouchInput { moveBy(Offset(0f, 200f)); up() }
             library.assertExists()
             assertEquals(0f, sheet.fraction)

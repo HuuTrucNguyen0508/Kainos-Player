@@ -1,6 +1,9 @@
 package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.DisposableEffect
@@ -173,6 +176,7 @@ private fun AppScaffold(
     windowHeight: Dp = Dp.Unspecified,
 ) {
     val desktop = layoutBand != DesktopLayoutBand.Narrow
+    val shortTouchWindow = android && !desktop && windowWidth >= DesktopNarrowMaxWidth && windowHeight < 600.dp
     val wide = layoutBand.isWide
     val ultraWide = layoutBand == DesktopLayoutBand.UltraWide
     val frost = isFrost()
@@ -192,7 +196,10 @@ private fun AppScaffold(
         val scope = rememberCoroutineScope()
         val tokens = LocalSkinTokens.current
         val height = with(LocalDensity.current) { windowHeight.toPx().coerceAtLeast(1f) }
-        remember(windowWidth, height, tokens.skin) { PlayerSheetState(height, playerOpen, scope, tokens) }
+        val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+        remember(windowWidth, height, tokens.skin, safeTop) {
+            PlayerSheetState(height, playerOpen, scope, tokens, safeTop, back::invalidate)
+        }
     } else null
     DisposableEffect(sheet) {
         onDispose {
@@ -533,14 +540,8 @@ private fun AppScaffold(
                         )
                     }
                 }
-                if (sheet != null && windowWidth >= DesktopNarrowMaxWidth && windowHeight < 600.dp) {
-                    Row(
-                        Modifier.slideBar(sheet).windowInsetsPadding(WindowInsets.navigationBars),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (currentTrack != null) Box(Modifier.weight(1f)) { mini() }
-                        KainosTabBar(destination, ::navigateToTab, Modifier.weight(1f))
-                    }
+                if (sheet != null && shortTouchWindow) {
+                    LandscapePlayerBar(sheet, currentTrack != null, destination, ::navigateToTab, mini)
                 } else {
                     Column(Modifier.slideBar(sheet)) {
                         mini()
@@ -715,19 +716,21 @@ private fun AppScaffold(
                                 requestFocus = true,
                                 onOpenSettings = ::openSettings,
                             )
-                            AppDestination.Library -> LibraryScreen(
-                                container.libraryTypeAhead,
-                                container::consumeLibraryTypeAhead,
-                                libraryPresenter,
-                                ::playTracks,
-                                trackActions,
-                                onPlayOffline = { tracks, index -> playTracks(tracks, index, offlineOnly = true) },
-                                onShuffleTracks = { shuffleTracks(it) },
-                                onShuffleOffline = { shuffleTracks(it, offlineOnly = true) },
-                                onInnerBack = { screenBack = it },
-                                onOpenCollection = ::openCollection,
-                                playingTrackId = currentTrack?.canonicalId,
-                            )
+                            AppDestination.Library -> LibraryViewport(shortTouchWindow) {
+                                LibraryScreen(
+                                    container.libraryTypeAhead,
+                                    container::consumeLibraryTypeAhead,
+                                    libraryPresenter,
+                                    ::playTracks,
+                                    trackActions,
+                                    onPlayOffline = { tracks, index -> playTracks(tracks, index, offlineOnly = true) },
+                                    onShuffleTracks = { shuffleTracks(it) },
+                                    onShuffleOffline = { shuffleTracks(it, offlineOnly = true) },
+                                    onInnerBack = { screenBack = it },
+                                    onOpenCollection = ::openCollection,
+                                    playingTrackId = currentTrack?.canonicalId,
+                                )
+                            }
                             AppDestination.Settings -> SettingsScreen(container, settingsTarget)
                         }
                     }
@@ -757,6 +760,37 @@ private fun AppScaffold(
     }
     }
     }
+    }
+}
+
+/** On a short phone the ledger can fill the entire list. Start below the title and search,
+ * but keep them reachable by pulling down, even with an empty list. */
+@Composable
+internal fun LibraryViewport(shortWindow: Boolean, content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val overflow = if (shortWindow && maxHeight < 360.dp) {
+            // LibraryTitleRow, the outlined search field and its bottom padding.
+            val header = 48.dp + 56.dp + 8.dp
+            Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true).height(maxHeight + header)
+        } else Modifier
+        Box(overflow) { content() }
+    }
+}
+
+@Composable
+internal fun LandscapePlayerBar(
+    sheet: PlayerSheetState,
+    hasTrack: Boolean,
+    destination: AppDestination,
+    onSelect: (AppDestination) -> Unit,
+    mini: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.slideBar(sheet).windowInsetsPadding(WindowInsets.navigationBars),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (hasTrack) Box(Modifier.weight(1f)) { mini() }
+        KainosTabBar(destination, onSelect, Modifier.weight(1f))
     }
 }
 

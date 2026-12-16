@@ -59,7 +59,6 @@ import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.SleepTimerMode
 import com.universalmusic.player.domain.playback.friendlyPlaybackMessage
 import com.universalmusic.player.ui.LocalPlayerSheet
-import com.universalmusic.player.ui.components.albumLight
 import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.skinAlbumLight
 import com.universalmusic.player.ui.components.skinGround
