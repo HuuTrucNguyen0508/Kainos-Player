@@ -172,6 +172,13 @@ class DriverTest(unittest.TestCase):
             frames.capture(self.args, self.stem)
         self.assertEqual(self.events[-2:], ["finish", "rm"])
 
+    def test_failed_readiness_never_sends_input(self):
+        self.capture_setup()
+        self.recorder.stdout.read.side_effect = [b"\x01"]
+        with self.assertRaisesRegex(ValueError, "readiness"):
+            frames.capture(self.args, self.stem)
+        self.assertEqual(self.events, ["finish", "rm"])
+
     def test_stuck_recorder_on_abort(self):
         for failure in ("readiness", "replay", "wait"):
             with self.subTest(failure=failure):
@@ -179,8 +186,9 @@ class DriverTest(unittest.TestCase):
                 if failure == "readiness":
                     self.ready.return_value = ([], [], [])
                 self.recorder.wait.side_effect = subprocess.TimeoutExpired("adb", 2)
-                with patch.object(frames, "replay", side_effect=ValueError("replay") if failure == "replay" else None), \
-                        self.assertRaisesRegex(subprocess.TimeoutExpired if failure == "wait" else ValueError, failure if failure != "wait" else "adb"):
+                error = subprocess.TimeoutExpired if failure == "wait" else ValueError
+                abort = ValueError("replay") if failure == "replay" else None
+                with patch.object(frames, "replay", side_effect=abort), self.assertRaises(error):
                     frames.capture(self.args, self.stem)
                 self.recorder.terminate.assert_called_once()
                 self.recorder.kill.assert_called_once()

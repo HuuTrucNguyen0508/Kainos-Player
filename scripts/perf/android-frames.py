@@ -93,7 +93,8 @@ def check_device(args):
 
 
 def foreground(args):
-    focus = re.search(r"mCurrentFocus=([^\n]*)", shell(args, "dumpsys", "window"))
+    # Display state retains the focused window, including overlays that can intercept input.
+    focus = re.search(r"mCurrentFocus=([^\n]*)", shell(args, "dumpsys", "window", "displays"))
     if not focus or not re.search(rf"\s{re.escape(APP)}/[\w.]*\bMainActivity\b", focus[1]):
         raise ValueError("Kainos MainActivity is not in the foreground")
 
@@ -117,7 +118,33 @@ def conditions(args, stem, phase):
         dump = shell(args, "dumpsys", service)
         stem.with_suffix(f".{phase}.{service}.txt").write_text(dump)
         status[service] = re.findall(pattern, dump)
+        if not status[service]:
+            raise ValueError(f"unrecognized {service} dump ({len(dump.splitlines())} lines)")
     return status
+
+
+def record(args, cmd):
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as recorder:
+        try:
+            # For first open, keep just the gesture and settle, allowing for wireless adb and both focus checks.
+            duration = args.swipe[0][-1] + args.pause_ms + 5000 if args.first_open else 20000
+            recorder.stdin.write((CONFIG % duration).encode())
+            recorder.stdin.close()
+            if not select.select([recorder.stdout], [], [], 35)[0] or recorder.stdout.read(1) != b"\0":
+                raise ValueError("Perfetto did not confirm capture readiness")
+            replay(args, 1 if args.first_open else 10, recorder)
+            if recorder.poll() is not None:
+                raise ValueError("cycle timing exceeded capture duration")
+            if recorder.wait(timeout=30):
+                raise ValueError("Perfetto recording failed")
+        except BaseException:
+            # Popen.__exit__ waits indefinitely unless we stop adb first.
+            recorder.terminate()
+            try:
+                recorder.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                recorder.kill()
+            raise
 
 
 def capture(args, stem):
@@ -125,20 +152,12 @@ def capture(args, stem):
     remote = f"/data/misc/perfetto-traces/{trace.name}"
     before = conditions(args, stem, "before")
     cmd = adb(args, "shell", "perfetto", "--notify-fd", "1", "--txt", "-c", "-", "-o", remote)
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as recorder:
-        # For first open, keep just the gesture and settle, allowing for adb startup.
-        duration = args.swipe[0][-1] + args.pause_ms + 1000 if args.first_open else 20000
-        recorder.stdin.write((CONFIG % duration).encode())
-        recorder.stdin.close()
-        if not select.select([recorder.stdout], [], [], 35)[0] or recorder.stdout.read(1) != b"\0":
-            raise ValueError("Perfetto did not confirm capture readiness")
-        replay(args, 1 if args.first_open else 10, recorder)
-        if recorder.poll() is not None:
-            raise ValueError("cycle timing exceeded capture duration")
-        if recorder.wait(timeout=30):
-            raise ValueError("Perfetto recording failed")
-    after = conditions(args, stem, "after")
-    subprocess.run(adb(args, "pull", remote, str(trace)), check=True, timeout=60)
+    try:
+        record(args, cmd)
+        after = conditions(args, stem, "after")
+        subprocess.run(adb(args, "pull", remote, str(trace)), check=True, timeout=60)
+    finally:
+        shell(args, "rm", "-f", remote)
     csv_text = subprocess.check_output(["trace_processor", "--no-agent", "query", str(trace)],
                                        input=SQL, text=True, timeout=60)
     stem.with_suffix(".csv").write_text(csv_text)
