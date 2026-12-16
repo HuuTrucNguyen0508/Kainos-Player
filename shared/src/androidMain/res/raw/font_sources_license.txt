@@ -2,7 +2,8 @@ Android font sources and modifications under SIL Open Font License 1.1
 https://github.com/google/fonts/tree/214da10a99e5a6d390cb7465c4bd217f4d3f41ce/ofl/
 
 googlesansflex/GoogleSansFlex[ROND,opsz,slnt,wdth,wght].ttf
-  google_sans_flex.ttf retains the weight axis. FontTools varLib.instancer
+  Renamed the modified family to Kainos Sans (PostScript prefix KainosSans).
+  kainos_sans.ttf retains the weight axis. FontTools varLib.instancer
   pinned ROND=0 wdth=100 opsz=18 slnt=0. See google_sans_flex_license.txt.
 
 notoserif/NotoSerif[wdth,wght].ttf

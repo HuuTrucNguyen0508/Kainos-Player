@@ -11,9 +11,11 @@ import com.universalmusic.player.shared.R
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalTextApi::class)
-private val googleSans = FontFamily(
-    Font(R.font.google_sans_flex, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
-    Font(R.font.google_sans_flex, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+private val kainosSans = FontFamily(
+    Font(R.font.kainos_sans, FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(R.font.kainos_sans, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.kainos_sans, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.kainos_sans, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
 )
 private val notoSerif = FontFamily(Font(R.font.noto_serif))
 private val firaSans = FontFamily(
@@ -22,9 +24,9 @@ private val firaSans = FontFamily(
     Font(R.font.fira_sans_medium, FontWeight.Medium),
 )
 
-internal actual fun caelestiaFontFamily(): FontFamily = googleSans
+internal actual fun caelestiaFontFamily(): FontFamily = kainosSans
 internal actual fun folioDisplayFontFamily(): FontFamily = notoSerif
-internal actual fun folioBodyFontFamily(): FontFamily = googleSans
+internal actual fun folioBodyFontFamily(): FontFamily = kainosSans
 internal actual fun frostFontFamily(): FontFamily = firaSans
 internal actual fun frostThinFontFamily(): FontFamily = firaSans
 
