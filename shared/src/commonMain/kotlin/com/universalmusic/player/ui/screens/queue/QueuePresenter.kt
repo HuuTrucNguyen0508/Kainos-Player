@@ -99,7 +99,7 @@ internal class QueuePresenter(
         return move(ids[from], to - from)
     }
 
-    fun effectiveIds(): List<String> {
+    private fun effectiveIds(): List<String> {
         val current = queue.value
         return current.playbackOrder().map { current.items[it].id }
     }

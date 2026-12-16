@@ -76,9 +76,7 @@ internal fun QueueContent(
     var savePlaylistDraft by remember { mutableStateOf<String?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
     var undo by remember { mutableStateOf<UndoNotice?>(null) }
-    fun notice(message: String?) {
-        undo = message?.let { UndoNotice(it, presenter.effectiveIds()) }
-    }
+    // The session may publish the removal after this click. Match its expected result.
     LaunchedEffect(state.ids) {
         val previous = undo?.ids ?: return@LaunchedEffect
         val radioAppend = state.radio != null && state.ids.take(previous.size) == previous
@@ -113,7 +111,7 @@ internal fun QueueContent(
                 onClick = {
                     if (playing) confirmClear = true else {
                         presenter.clear()
-                        notice("Queue cleared")
+                        undo = UndoNotice("Queue cleared", emptyList())
                     }
                 },
                 enabled = orderedItems.isNotEmpty(),
@@ -164,7 +162,7 @@ internal fun QueueContent(
                 TextButton(
                     onClick = {
                         presenter.undo()
-                        notice(null)
+                        undo = null
                     },
                 ) { Text("Undo") }
             }
@@ -179,7 +177,7 @@ internal fun QueueContent(
                         onClick = {
                             confirmClear = false
                             presenter.clear()
-                            notice("Queue cleared")
+                            undo = UndoNotice("Queue cleared", emptyList())
                         },
                     ) { Text("Clear queue") }
                 },
@@ -196,7 +194,7 @@ internal fun QueueContent(
         } else {
             val edits = rememberEditableTrackList(listState)
             val gestures = edits.gestures(state.ids) { from, to ->
-                if (presenter.drop(state.ids, from, to)) notice(null)
+                if (presenter.drop(state.ids, from, to)) undo = null
             }
             fun preview(row: QueueRow.Song) = orderedItems[edits.previewIndex(row.position)].second
             LazyColumn(modifier = gestures, state = listState) {
@@ -213,7 +211,12 @@ internal fun QueueContent(
                         QueueRow.Section.UpNext -> SectionRule("Up next", header) {
                             TextButton(onClick = {
                                 val removed = presenter.clearUpcoming()
-                                if (removed > 0) notice("Cleared ${countNoun(removed, "upcoming song", "upcoming songs")}")
+                                if (removed > 0) {
+                                    undo = UndoNotice(
+                                        "Cleared ${countNoun(removed, "upcoming song", "upcoming songs")}",
+                                        state.ids.dropLast(removed),
+                                    )
+                                }
                             }) { Text("Clear upcoming") }
                         }
                         QueueRow.Section.Radio -> SectionRule(
@@ -227,7 +230,7 @@ internal fun QueueContent(
                             val item = preview(row)
                             QueueEntry(
                                 item, row.position, state, edits, dense, presenter, trackActions,
-                                onEdited = ::notice,
+                                onEdited = { undo = it },
                             )
                         }
                     }
@@ -246,19 +249,20 @@ private fun LazyItemScope.QueueEntry(
     desktop: Boolean,
     presenter: QueuePresenter,
     trackActions: TrackActionsPresenter,
-    onEdited: (String?) -> Unit,
+    onEdited: (UndoNotice?) -> Unit,
 ) {
     val current = item.id == state.queue.current?.id
     val title = item.track.title
     fun move(steps: Int) {
         if (presenter.move(item.id, steps)) onEdited(null)
     }
+    fun removed() = onEdited(UndoNotice("Removed $title", state.ids - item.id))
     fun remove() {
         presenter.remove(item.id)
-        onEdited("Removed $title")
+        removed()
     }
     fun swipe() {
-        if (presenter.swipeRemove(state.ids, item.id)) onEdited("Removed $title")
+        if (presenter.swipeRemove(state.ids, item.id)) removed()
     }
 
     Box(edits.placement(this, item.id)) {

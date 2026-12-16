@@ -48,7 +48,12 @@ class QueueGesturesTest {
         }
     }
 
-    private fun ComposeUiTest.show(count: Int = 5, current: Int = 1, duplicate: Boolean = false) {
+    private fun ComposeUiTest.show(
+        count: Int = 5,
+        current: Int = 1,
+        duplicate: Boolean = false,
+        remove: (String) -> Unit = { queue.remove(it) },
+    ) {
         val tracks = localTracks(count).toMutableList()
         if (duplicate) tracks[3] = tracks[2]
         queue.playNow(tracks, current)
@@ -58,7 +63,7 @@ class QueueGesturesTest {
             val presenter = remember {
                 QueuePresenter(
                     queue.queue, { commands += "play $it" }, {}, queue::undo,
-                    { commands += "remove $it"; queue.remove(it) },
+                    { commands += "remove $it"; remove(it) },
                     { from, to -> commands += "move $from $to"; queue.moveInPlaybackOrder(from, to) },
                     { _, _ -> error("save") }, scope, MutableStateFlow(ProviderId.SPOTIFY),
                 )
@@ -259,4 +264,14 @@ class QueueGesturesTest {
         mainClock.advanceTimeBy(1000)
         assertEquals(y, handle(2).fetchSemanticsNode().boundsInRoot.center.y)
     }
+
+    @Test fun delayedSessionRemovalKeepsUndoUntilANewerEdit() =
+        runDesktopComposeUiTest(width = 400, height = 850) {
+            show(remove = {})
+            onNodeWithText("Song 002").performTouchInput { down(center); moveBy(Offset(-220f, 0f)); up() }
+            runOnIdle { queue.remove("entry-2") }
+            onNodeWithText("Undo").assertIsDisplayed()
+            runOnIdle { queue.moveInPlaybackOrder(1, 2) }
+            onNodeWithText("Undo").assertDoesNotExist()
+        }
 }
