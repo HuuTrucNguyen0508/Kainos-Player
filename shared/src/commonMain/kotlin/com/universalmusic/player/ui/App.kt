@@ -57,6 +57,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -506,7 +507,7 @@ private fun AppContent(
         onBack = { handleSystemBack() },
         canGoBack = canGoBack,
         player = { NowPlayingScreen(container, onOpenQueue = ::openQueue, onClose = { setPlayerOpen(false) }) },
-        queue = { QueueScreen(container) { showQueue = false } },
+        queue = { QueueScreen(container, visible = navigation?.queueVisible != false) { showQueue = false } },
         actions = trackActions,
         contentInsets = if (sheet == null && !desktop && showNowPlaying && !showQueue) {
             WindowInsets(0, 0, 0, 0)
@@ -830,14 +831,21 @@ internal fun AppScaffold(
                 }
             }
         }
-        if (navigation != null && overlay) {
+        // Only keep Queue after the listener visits it, and only for this player session.
+        var visitedQueue by remember(navigation, playerOpen) { mutableStateOf(false) }
+        if (playerOpen && overlay) SideEffect { visitedQueue = true }
+        if (navigation != null && (overlay || visitedQueue)) {
             val direction = LocalLayoutDirection.current
-            NavigationLayer(queueOpen, Modifier.graphicsLayer { translationX = slideOffset(navigation.queuePosition, direction) }) {
+            NavigationLayer(
+                active = queueOpen && overlay,
+                modifier = Modifier.graphicsLayer { translationX = slideOffset(navigation.queuePosition, direction) },
+                placed = overlay,
+            ) {
                 SkinPane(Modifier.fillMaxSize()) {
                     Box(Modifier.fillMaxSize().safeDrawingPadding()) { queue() }
                 }
             }
-            TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+            if (overlay) TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
         }
     }
 }

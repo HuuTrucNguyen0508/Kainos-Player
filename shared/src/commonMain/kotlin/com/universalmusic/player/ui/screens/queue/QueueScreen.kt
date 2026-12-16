@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,12 +52,13 @@ fun QueueScreen(
     container: AppContainer,
     /** Desktop keeps its direct remove button beside the shared menu and handle. */
     dense: Boolean = false,
+    visible: Boolean = true,
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val presenter = remember(container) { QueuePresenter.from(container, scope) }
     val trackActions = LocalTrackActions.current ?: remember(container) { TrackActionsPresenter.from(container) }
-    QueueContent(presenter, trackActions, dense, onClose)
+    QueueContent(presenter, trackActions, dense, visible, onClose)
 }
 
 private fun QueueEdit.message() = when (this) {
@@ -70,16 +72,17 @@ internal fun QueueContent(
     presenter: QueuePresenter,
     trackActions: TrackActionsPresenter,
     dense: Boolean,
+    visible: Boolean = true,
     onClose: () -> Unit,
 ) {
     val state = presenter.state.collectAsState().value
     val queue = state.queue
     val orderedItems = state.orderedItems
-    var confirmClear by remember { mutableStateOf(false) }
-    var savePlaylistDraft by remember { mutableStateOf<String?>(null) }
-    var saveMessage by remember { mutableStateOf<String?>(null) }
+    var confirmClear by remember(visible) { mutableStateOf(false) }
+    var savePlaylistDraft by remember(visible) { mutableStateOf<String?>(null) }
+    var saveMessage by remember(visible) { mutableStateOf<String?>(null) }
     // Show new edits only. The session owns Undo, including across radio and shuffle updates.
-    val previousEdit = remember(presenter) { presenter.undoableEdit.value }
+    val previousEdit = remember(presenter, visible) { presenter.undoableEdit.value }
     val undo by presenter.undoableEdit.collectAsState()
     val playing = queue.current != null
     Column(Modifier.fillMaxSize().skinGround().padding(16.dp)) {
@@ -184,6 +187,10 @@ internal fun QueueContent(
             // Start at the current song on the first measure. A later scroll would build
             // the start of the queue first, then replace those rows during the slide.
             val listState = remember { LazyListState(state.currentRow.coerceAtLeast(0)) }
+            // While parked, follow the current song so reopening still starts there.
+            LaunchedEffect(visible, state.currentRow) {
+                if (!visible) listState.requestScrollToItem(state.currentRow.coerceAtLeast(0))
+            }
             val edits = rememberEditableTrackList(listState, state.ids.size)
             val gestures = edits.gestures(state.ids) { from, to ->
                 presenter.drop(state.ids, from, to)

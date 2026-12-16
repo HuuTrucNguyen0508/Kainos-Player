@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ class QueueGesturesTest {
         current: Int = 1,
         duplicate: Boolean = false,
         desktop: Boolean = false,
+        visible: () -> Boolean = { true },
         move: (Int, Int) -> Unit = queue::moveInPlaybackOrder,
         remove: (String) -> Unit = { queue.remove(it) },
     ) {
@@ -74,7 +76,11 @@ class QueueGesturesTest {
                 )
             }
             CompositionLocalProvider(LocalHapticFeedback provides feedback) {
-                TestTheme { QueueContent(presenter, actions.presenter, desktop) {} }
+                TestTheme {
+                    NavigationLayer(visible(), placed = visible()) {
+                        QueueContent(presenter, actions.presenter, desktop, visible()) {}
+                    }
+                }
             }
         }
         waitForIdle()
@@ -200,6 +206,24 @@ class QueueGesturesTest {
             assertEquals(stopped, position())
             assertTrue(commands.isEmpty(), commands.toString())
             assertTrue(pulses.size > 4)
+        }
+
+    @Test fun retainedQueueReopensAtTheNewSongWithoutAnOldUndoOrDialog() =
+        runDesktopComposeUiTest(width = 400, height = 560) {
+            val visible = mutableStateOf(true)
+            show(count = 60, visible = { visible.value })
+            runOnIdle { queue.remove(queue.queue.value.items[2].id) }
+            onNodeWithText("Undo").assertIsDisplayed()
+            onNodeWithText("Clear").performClick()
+            onNodeWithText("Clear the queue?").assertIsDisplayed()
+            runOnIdle { visible.value = false }
+            onNodeWithText("Clear the queue?").assertDoesNotExist()
+            runOnIdle { queue.jumpTo(55) }
+            waitForIdle()
+            runOnIdle { visible.value = true }
+            onNodeWithText("Song 056").assertIsDisplayed()
+            onNodeWithText("Undo").assertDoesNotExist()
+            onNodeWithText("Clear the queue?").assertDoesNotExist()
         }
 
     @Test fun lastCurrentIsVisibleOnEntry() = runDesktopComposeUiTest(width = 400, height = 420) {

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -119,6 +120,9 @@ internal class NavigationMotion(
 
     private val queue = Slide(queueOpen)
     private val page = Slide(true)
+    // Retain at most the other list root during Home ↔ Library round trips.
+    // Pages, Search and Settings must release their focus, dialogs and camera.
+    private var previousRoot by mutableStateOf<PageRoute?>(null)
     private var move by mutableStateOf<PageMove?>(null)
     var current by mutableStateOf(initial)
         private set
@@ -147,6 +151,11 @@ internal class NavigationMotion(
         if (route == current) return
         invalidate()
         val previous = current
+        previousRoot = previous.takeIf {
+            previous.page == null && route.page == null &&
+                ((previous.tab == AppDestination.Home && route.tab == AppDestination.Library) ||
+                    (previous.tab == AppDestination.Library && route.tab == AppDestination.Home))
+        }
         current = route
         val pop = route.tab == previous.tab && route.pages.size < previous.pages.size
         val next = if (pop) PageMove(route, previous) else PageMove(previous, route)
@@ -233,7 +242,7 @@ internal class NavigationMotion(
         val direction = LocalLayoutDirection.current
         LaunchedEffect(current.key) { if (transition != null) focus.clearFocus(force = true) }
         Box(Modifier.fillMaxSize().clipToBounds()) {
-            val layers = if (transition == null) listOf(current) else listOf(transition.lower, transition.upper)
+            val layers = if (transition == null) listOfNotNull(previousRoot, current) else listOf(transition.lower, transition.upper)
             for (route in layers) key(route.key) {
                 val active = route == current
                 val upper = route == transition?.upper
@@ -248,7 +257,7 @@ internal class NavigationMotion(
                     }
                     else -> Modifier.clipBehindSlide { page.position }
                 }
-                NavigationLayer(active, layer) { content(route, active) }
+                NavigationLayer(active, layer, placed = active || transition != null) { content(route, active) }
             }
         }
     }
@@ -268,10 +277,19 @@ internal fun GraphicsLayerScope.slideOffset(position: Float, layoutDirection: La
     size.width * (1f - position) * if (layoutDirection == LayoutDirection.Rtl) -1 else 1
 
 @Composable
-internal fun NavigationLayer(active: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun NavigationLayer(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    placed: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    // An unplaced subtree keeps its measured rows but cannot draw or intercept touches.
+    val placement = if (placed) Modifier else Modifier.layout { _, constraints ->
+        layout(constraints.maxWidth, constraints.maxHeight) {}
+    }
     val access = if (active) Modifier else Modifier.clearAndSetSemantics {}
         .focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
-    Box(modifier.fillMaxSize().then(access)) {
+    Box(placement.then(modifier).fillMaxSize().then(access)) {
         CompositionLocalProvider(LocalBackEnabled provides (active && LocalBackEnabled.current)) {
             content()
         }

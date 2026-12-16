@@ -1,6 +1,7 @@
 package com.universalmusic.player.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
@@ -8,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +29,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -35,6 +38,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -77,6 +81,83 @@ class NavigationMotionTest {
     private val album = CollectionRef.LocalAlbum("album", "Album")
     private val available = TrackAvailabilityInfo(TrackAvailability.AVAILABLE_LOCALLY, "Local", PlaybackSourceKind.LOCAL_FILE, "Local")
     private val zero = object : MotionDurationScale { override val scaleFactor = 0f }
+
+    @Test fun switchingBetweenHomeAndLibraryReusesTheListsAndReleasesThemOnExit() = runComposeUiTest {
+        val tab = mutableStateOf(Home)
+        val mounts = mutableListOf<String>()
+        val live = mutableSetOf<String>()
+        setContent {
+            val scope = rememberCoroutineScope()
+            val stack = remember(tab.value) { emptyPages(scope) }
+            val sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) })
+            val back = remember { PredictiveBackState<String>() }
+            val motion = rememberNavigationMotion(sheet, back, PageRoute(tab.value, stack), false)
+            motion.Pages { route, _ ->
+                LazyColumn {
+                    item {
+                        DisposableEffect(Unit) {
+                            mounts.add(route.key)
+                            live.add(route.key)
+                            onDispose { live.remove(route.key) }
+                        }
+                        Text(route.key)
+                    }
+                }
+            }
+        }
+        for (next in listOf(Library, Home, Library)) {
+            runOnIdle { tab.value = next }
+            onNodeWithText(next.name).assertIsDisplayed()
+            onNodeWithText(if (next == Home) Library.name else Home.name).assertDoesNotExist()
+            onAllNodes(hasScrollToIndexAction()).assertCountEquals(1)
+        }
+        runOnIdle { assertEquals(listOf(Home.name, Library.name), mounts) }
+        runOnIdle { tab.value = Settings }
+        waitForIdle()
+        assertEquals(setOf(Settings.name), live)
+    }
+
+    @Test fun queueRowsAreReusedOnlyWithinTheOpenPlayer() = runComposeUiTest {
+        val player = mutableStateOf(true)
+        val queue = mutableStateOf(false)
+        var taps = 0
+        var mounts = 0
+        var live = false
+        setContent {
+            val scope = rememberCoroutineScope()
+            val stack = remember { emptyPages(scope) }
+            val back = remember { PredictiveBackState<String>() }
+            val sheet = rememberPlayerSheet(412.dp, 800.dp, player, back)
+            val motion = rememberNavigationMotion(sheet, back, PageRoute(Home, stack), queue.value)
+            AppScaffold(sheet, queue.value, player.value, {}, false,
+                player = { Text("Player", Modifier.fillMaxSize().clickable { taps++ }) }, queue = {
+                    LazyColumn {
+                        item {
+                            DisposableEffect(Unit) {
+                                mounts++
+                                live = true
+                                onDispose { live = false }
+                            }
+                            Text("Queue row")
+                        }
+                    }
+                }, actions = remember { RecordedTrackActions().presenter }, navigation = motion,
+                bottomBar = {}) {}
+        }
+        runOnIdle { assertEquals(0, mounts) }
+        repeat(2) {
+            runOnIdle { queue.value = true }
+            onNodeWithText("Queue row").assertIsDisplayed()
+            runOnIdle { queue.value = false }
+            onNodeWithText("Queue row").assertDoesNotExist()
+            onNodeWithText("Player").assertIsDisplayed().performTouchInput { click() }
+        }
+        runOnIdle { assertEquals(2, taps) }
+        runOnIdle { assertEquals(1, mounts) }
+        runOnIdle { player.value = false }
+        waitForIdle()
+        assertFalse(live)
+    }
 
     @Test fun onlyAnExplicitRootReselectionScrolls() = runTest {
         val stack = emptyPages(backgroundScope)
