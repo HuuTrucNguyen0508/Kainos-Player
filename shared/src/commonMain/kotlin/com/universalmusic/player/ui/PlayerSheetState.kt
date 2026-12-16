@@ -19,7 +19,7 @@ internal fun playerLayoutBand(width: Dp, android: Boolean) =
 
 /** Offsets and velocities are positive downwards. Only a committed destination survives resize. */
 internal class PlayerSheetState(
-    private val height: Float,
+    val height: Float,
     private val open: MutableState<Boolean>,
     private val scope: CoroutineScope,
     private val tokens: SkinTokens,
@@ -29,7 +29,8 @@ internal class PlayerSheetState(
         false at height
     })
     private var settling: Job? = null
-    private var dragging = false
+    var dragging = false
+        private set
     var mini by mutableStateOf<Rect?>(null)
     val fraction get() = 1f - drag.requireOffset() / height
     val visible by derivedStateOf { open.value || fraction > 0f }

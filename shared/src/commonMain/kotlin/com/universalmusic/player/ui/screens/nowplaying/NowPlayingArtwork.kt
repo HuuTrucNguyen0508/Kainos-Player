@@ -1,8 +1,5 @@
 package com.universalmusic.player.ui.screens
 
-import androidx.compose.ui.graphics.Color
-import com.universalmusic.player.ui.components.AlbumLightCover
-import com.universalmusic.player.ui.theme.LocalSkinTokens
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ColumnScope
@@ -22,13 +19,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.size.Precision
 import com.universalmusic.player.domain.model.Artwork
+import com.universalmusic.player.ui.LocalPlayerSheet
+import com.universalmusic.player.ui.components.AlbumLightCover
 import com.universalmusic.player.ui.components.ArtworkImage
+import com.universalmusic.player.ui.theme.LocalSkinTokens
 
 
 @Composable
@@ -81,6 +82,18 @@ internal fun NowPlayingArtworkFrame(
     light: Color,
     modifier: Modifier,
 ) {
+    val sheet = LocalPlayerSheet.current
+    if (sheet == null) {
+        AlbumCover(title, artwork, light, modifier)
+    } else {
+        Box(modifier.onGloballyPositioned(sheet::measureCover)) {
+            AlbumCover(title, artwork, light, with(sheet) { Modifier.fillMaxSize().liftCover() })
+        }
+    }
+}
+
+@Composable
+private fun AlbumCover(title: String?, artwork: Artwork?, light: Color, modifier: Modifier) {
     val corner = RoundedCornerShape(LocalSkinTokens.current.rounding.large)
     AlbumLightCover(light, modifier) {
         Surface(

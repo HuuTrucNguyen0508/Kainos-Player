@@ -1,6 +1,11 @@
 package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalDensity
+import com.universalmusic.player.platform.platformLabel
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -140,9 +145,12 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
     KainosTheme(settings) {
         CompositionLocalProvider(LocalTextInputFocus provides container::setTextInputFocused) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
+                val android = platformLabel() == "Android"
                 AppScaffold(
                     container = container,
-                    layoutBand = desktopLayoutBand(maxWidth),
+                    layoutBand = playerLayoutBand(maxWidth, android),
+                    android = android,
+                    windowWidth = maxWidth,
                     compactPlayer = settings.compactMode,
                     dockSetting = settings.nowPlayingDock,
                     portrait = desktopPortrait(maxWidth, maxHeight),
@@ -157,6 +165,8 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
 private fun AppScaffold(
     container: AppContainer,
     layoutBand: DesktopLayoutBand,
+    android: Boolean,
+    windowWidth: Dp,
     compactPlayer: Boolean,
     dockSetting: NowPlayingDock,
     portrait: Boolean = false,
@@ -175,7 +185,25 @@ private fun AppScaffold(
     var tabBackStackNames by rememberSaveable { mutableStateOf(listOf<String>()) }
     // A step back inside the open screen (Library's folder trail), taken after overlays and before tab history.
     var screenBack by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    val playerOpen = rememberSaveable { mutableStateOf(false) }
+    var showNowPlaying by playerOpen
+    val back = remember { PredictiveBackState<String>() }
+    val sheet = if (android && !desktop) {
+        val scope = rememberCoroutineScope()
+        val tokens = LocalSkinTokens.current
+        val height = with(LocalDensity.current) { windowHeight.toPx().coerceAtLeast(1f) }
+        remember(windowWidth, height, tokens.skin) { PlayerSheetState(height, playerOpen, scope, tokens) }
+    } else null
+    DisposableEffect(sheet) {
+        onDispose {
+            back.invalidate()
+            sheet?.dispose()
+        }
+    }
+    fun setPlayerOpen(open: Boolean) {
+        back.invalidate()
+        if (sheet == null) showNowPlaying = open else sheet.settle(open)
+    }
     var showQueue by rememberSaveable { mutableStateOf(false) }
     // The ultrawide Queue column's toggle for this session; null until the listener uses it.
     var queueColumnChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -212,6 +240,9 @@ private fun AppScaffold(
     val downloads by container.heartedAudio.downloads.collectAsState()
     val currentTrack by playbackChromeTrack(container.player.nowPlaying)
     val queue by container.player.queueState.collectAsState()
+    DisposableEffect(sheet, currentTrack != null) {
+        onDispose { sheet?.mini = null }
+    }
     val appReady by container.ready.collectAsState()
     val recentlyPlayed by container.library.recentlyPlayed.collectAsState()
     val remote by container.remoteControl.state.collectAsState()
@@ -247,13 +278,13 @@ private fun AppScaffold(
     // Side pane vs overlay: crossing the narrow breakpoint must not cover the content pane
     // or wipe tab SaveableState. Collapse overlays when entering narrow; expand the side
     // pane when entering desktop if the user just opened Now Playing from play.
-    var previousBand by remember { mutableStateOf(layoutBand) }
+    var previousBand by rememberSaveable { mutableStateOf(layoutBand) }
     LaunchedEffect(layoutBand) {
         val wasNarrow = previousBand == DesktopLayoutBand.Narrow
         val isNarrow = layoutBand == DesktopLayoutBand.Narrow
         when {
-            !wasNarrow && isNarrow -> {
-                showNowPlaying = false
+            !wasNarrow && isNarrow && !android -> {
+                setPlayerOpen(false)
                 showQueue = false
             }
             wasNarrow && !isNarrow -> {
@@ -290,12 +321,12 @@ private fun AppScaffold(
             true
         }
         !desktop && showNowPlaying -> {
-            showNowPlaying = false
+            setPlayerOpen(false)
             true
         }
         desktop && nowPlayingPaneExpanded && (compactPlayer || showNowPlaying) -> {
             nowPlayingPaneExpanded = false
-            showNowPlaying = false
+            setPlayerOpen(false)
             true
         }
         else -> false
@@ -303,12 +334,14 @@ private fun AppScaffold(
 
     /** The player's queue button: opens the overlay, or toggles the ultrawide column. */
     fun openQueue() {
+        back.invalidate()
+        sheet?.settle(showNowPlaying)
         if (ultraWide) queueColumnChoice = !queueColumnOpen else showQueue = true
     }
 
     fun navigateToTab(next: AppDestination) {
         if (!desktop) {
-            showNowPlaying = false
+            setPlayerOpen(false)
             showQueue = false
         }
         if (next.name == destinationName) {
@@ -354,11 +387,11 @@ private fun AppScaffold(
     fun openNowPlaying() {
         if (desktop) {
             nowPlayingPaneExpanded = true
-            showNowPlaying = true
+            setPlayerOpen(true)
             if (!wide) showQueue = false
         } else {
             showQueue = false
-            showNowPlaying = true
+            setPlayerOpen(true)
         }
     }
 
@@ -391,7 +424,7 @@ private fun AppScaffold(
      */
     fun openCollection(ref: CollectionRef) {
         if (!desktop) {
-            showNowPlaying = false
+            setPlayerOpen(false)
             showQueue = false
         } else if (queueInContent) {
             showQueue = false
@@ -414,15 +447,20 @@ private fun AppScaffold(
     }
 
     // Queue → Now Playing → open page → previous tab → … → Home. At root Home, let the system leave the app.
+    val previewPlayer = sheet != null && showNowPlaying && !showQueue
     PlatformBackHandler(
-        enabled = showQueue ||
+        enabled = !previewPlayer && (showQueue ||
             showNowPlaying ||
             currentPages.isNotEmpty() ||
             (desktop && nowPlayingPaneExpanded && compactPlayer) ||
             screenBack != null ||
-            tabBackStackNames.isNotEmpty(),
+            tabBackStackNames.isNotEmpty()),
     ) {
         handleSystemBack()
+    }
+
+    if (sheet != null) {
+        PlatformPredictiveBackHandler(enabled = previewPlayer) { sheet.preview(back, "player") }
     }
 
     // The arrival mark belongs to one visit; leaving Settings lets the same spot be opened again.
@@ -433,7 +471,7 @@ private fun AppScaffold(
     val handleUiRequest by rememberUpdatedState<(UiRequest) -> Unit> { request ->
         when (request) {
             UiRequest.FOCUS_SEARCH -> navigateToTab(AppDestination.Search)
-            UiRequest.TOGGLE_QUEUE -> if (ultraWide) queueColumnChoice = !queueColumnOpen else showQueue = !showQueue
+            UiRequest.TOGGLE_QUEUE -> if (showQueue) showQueue = false else openQueue()
             UiRequest.DISMISS_OVERLAY -> handleSystemBack()
             UiRequest.OPEN_NOW_PLAYING -> openNowPlaying()
             UiRequest.FOCUS_LIBRARY_SEARCH -> {
@@ -461,28 +499,53 @@ private fun AppScaffold(
         frameInset = if (frost) 10.dp else 0.dp,
     ) {
     SkinGroundHost(frost, nyx) {
+    PlayerLayers(
+        sheet = sheet,
+        queueOpen = showQueue,
+        player = {
+            NowPlayingScreen(container, onOpenQueue = ::openQueue, onClose = { setPlayerOpen(false) })
+        },
+        queue = { QueueScreen(container) { showQueue = false } },
+        notice = {
+            TrackActionNoticeBar(trackActions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+        },
+    ) { scaffoldModifier ->
     Scaffold(
-        modifier = Modifier.skinGround(),
+        modifier = scaffoldModifier.skinGround(),
         containerColor = Color.Transparent,
         // A transparent container has no content colour of its own; text must still get the ink.
         contentColor = MaterialTheme.colorScheme.onBackground,
-        contentWindowInsets = if (!desktop && showNowPlaying && !showQueue) {
+        contentWindowInsets = if (sheet == null && !desktop && showNowPlaying && !showQueue) {
             WindowInsets(0, 0, 0, 0)
         } else {
             ScaffoldDefaults.contentWindowInsets
         },
         bottomBar = {
-            if (!desktop && !showNowPlaying && !showQueue) {
-                Column {
+            if (sheet != null || (!desktop && !showNowPlaying && !showQueue)) {
+                val mini: @Composable () -> Unit = {
                     currentTrack?.let { track ->
                         DesktopMiniPlayer(
                             player = container.player,
+                            sheet = sheet,
                             track = track,
                             canSkipNext = { canSkipNext },
                             onOpen = { openNowPlaying() },
                         )
                     }
-                    KainosTabBar(destination, ::navigateToTab)
+                }
+                if (sheet != null && windowWidth >= DesktopNarrowMaxWidth && windowHeight < 600.dp) {
+                    Row(
+                        Modifier.slideBar(sheet).windowInsetsPadding(WindowInsets.navigationBars),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (currentTrack != null) Box(Modifier.weight(1f)) { mini() }
+                        KainosTabBar(destination, ::navigateToTab, Modifier.weight(1f))
+                    }
+                } else {
+                    Column(Modifier.slideBar(sheet)) {
+                        mini()
+                        KainosTabBar(destination, ::navigateToTab)
+                    }
                 }
             }
         },
@@ -491,7 +554,7 @@ private fun AppScaffold(
         val sheetGap = if (frost) 10.dp else 0.dp
         val hidePlayer = {
             nowPlayingPaneExpanded = false
-            showNowPlaying = false
+            setPlayerOpen(false)
         }
         DockedFrame(
             dock = dock,
@@ -604,19 +667,19 @@ private fun AppScaffold(
         ) {
             // Main content: tabs stay composed across resize and dock moves so Library scroll survives.
             val nyxContentNeedsSlab = nyx && (
-                (showQueue && (!desktop || queueInContent)) ||
-                    (showNowPlaying && !desktop) ||
+                (sheet == null && showQueue && (!desktop || queueInContent)) ||
+                    (sheet == null && showNowPlaying && !desktop) ||
                     currentPages.isNotEmpty() ||
                     (destination != AppDestination.Library && destination != AppDestination.Home)
                 )
             SheetOrPlain(frost, Modifier.weight(1f).fillMaxSize()) {
                 val mainBody: @Composable () -> Unit = {
                 when {
-                    showQueue && (!desktop || queueInContent) -> QueueScreen(container, dense = desktop) { showQueue = false }
-                    showNowPlaying && !desktop -> NowPlayingScreen(
+                    sheet == null && showQueue && (!desktop || queueInContent) -> QueueScreen(container, dense = desktop) { showQueue = false }
+                    sheet == null && showNowPlaying && !desktop -> NowPlayingScreen(
                         container,
                         onOpenQueue = { showQueue = true },
-                        onClose = { showNowPlaying = false },
+                        onClose = { setPlayerOpen(false) },
                     )
                     // Search places its pages itself, beside its results on wide windows.
                     else -> PagesOverTab(
@@ -676,7 +739,7 @@ private fun AppScaffold(
                     mainBody()
                 }
                 // Overlays the list instead of pushing it, so rapid row actions never shift rows.
-                TrackActionNoticeBar(trackActions, Modifier.align(Alignment.BottomCenter))
+                if (sheet == null) TrackActionNoticeBar(trackActions, Modifier.align(Alignment.BottomCenter))
             }
 
             if (showWideQueueColumn) {
@@ -690,6 +753,7 @@ private fun AppScaffold(
                 }
             }
         }
+    }
     }
     }
     }
@@ -893,6 +957,7 @@ internal fun DesktopMiniPlayer(
     track: Track,
     canSkipNext: () -> Boolean,
     onOpen: () -> Unit,
+    sheet: PlayerSheetState? = null,
 ) {
     val playback = player.nowPlaying.collectAsState()
     val now by remember(playback) { derivedStateOf { playback.value.copy(positionMs = 0) } }
@@ -910,6 +975,9 @@ internal fun DesktopMiniPlayer(
         onOpen = onOpen,
         onToggle = { player.togglePlayPause() },
         onNext = { player.skipToNext() },
+        sheet = sheet,
+        onPrevious = { player.skipToPrevious() },
+        onCoverBounds = { sheet?.mini = it },
     )
 }
 
