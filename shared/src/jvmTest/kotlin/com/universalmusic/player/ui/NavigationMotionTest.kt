@@ -53,20 +53,21 @@ import com.universalmusic.player.ui.screens.PagesOverTab
 import com.universalmusic.player.ui.screens.SearchPresenter
 import com.universalmusic.player.ui.screens.SearchScreen
 import com.universalmusic.player.ui.screens.SettingsFrame
+import com.universalmusic.player.ui.screens.rememberTabStateHolder
 import com.universalmusic.player.ui.screens.testCollectionCatalog
 import com.universalmusic.player.ui.screens.testCollectionStack
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.skinTokens
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalTestApi::class)
 class NavigationMotionTest {
@@ -278,6 +279,8 @@ class NavigationMotionTest {
         val pixels = onRoot().captureToImage().toPixelMap()
         assertEquals(Color.Green, pixels[pixels.width / 20, 10])
         runOnIdle { gesture.commit() }
+        mainClock.advanceTimeByFrame()
+        assertEquals(Color.Green, onRoot().captureToImage().toPixelMap()[pixels.width / 20, 10])
         mainClock.autoAdvance = true
         waitForIdle()
         assertNull(search.top)
@@ -293,7 +296,7 @@ class NavigationMotionTest {
         setContent {
             val scope = rememberCoroutineScope()
             navigator = remember { CollectionNavigator(scope, testCollectionCatalog(Dispatchers.Unconfined)) }
-            holder = rememberSaveableStateHolder()
+            holder = rememberTabStateHolder()
             val route = remember { PageRoute(Library, navigator.stack(Library).apply { push(artist); push(album) }) }
             if (visible.value) {
                 for (page in route.pages) {
@@ -303,7 +306,7 @@ class NavigationMotionTest {
         }
         runOnIdle { visible.value = false }
         runOnIdle {
-            navigator.focusLibrarySearch {}
+            navigator.focusLibrarySearch(holder) {}
             initial = "fresh"
             visible.value = true
         }
@@ -348,7 +351,7 @@ class NavigationMotionTest {
                     val catalog = testCollectionCatalog(Dispatchers.Unconfined, localTracks = MutableStateFlow(localTracks(120)))
                     testCollectionStack(scope, catalog).apply { push(artist) }
                 }
-                val holder = rememberSaveableStateHolder()
+                val holder = rememberTabStateHolder()
                 val actions = remember { RecordedTrackActions().presenter }
                 Box(Modifier.width(width.value)) {
                     androidx.compose.runtime.key(width.value) {
@@ -379,7 +382,7 @@ class NavigationMotionTest {
                 search = remember { testCollectionStack(scope, catalog) }
                 val stack = if (tab.value == Library) library else search
                 val pages by androidx.compose.runtime.key(stack) { stack.stack.collectAsState() }
-                val holder = rememberSaveableStateHolder()
+                val holder = rememberTabStateHolder()
                 val back = remember { PredictiveBackState<String>() }
                 val sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) }, back)
                 motion = rememberNavigationMotion(sheet, back, PageRoute(tab.value, stack, pages), false)

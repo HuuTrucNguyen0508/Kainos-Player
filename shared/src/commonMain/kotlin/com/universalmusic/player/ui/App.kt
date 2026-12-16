@@ -67,8 +67,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,8 +84,8 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
 import coil3.compose.LocalPlatformContext
@@ -133,6 +133,7 @@ import com.universalmusic.player.ui.screens.SettingsTarget
 import com.universalmusic.player.ui.screens.TrackActionsPresenter
 import com.universalmusic.player.ui.screens.knownDurationMs
 import com.universalmusic.player.ui.screens.playbackProgress
+import com.universalmusic.player.ui.screens.rememberTabStateHolder
 import com.universalmusic.player.ui.theme.AccentSlot
 import com.universalmusic.player.ui.theme.AccentUse
 import com.universalmusic.player.ui.theme.KainosTheme
@@ -219,7 +220,7 @@ private fun AppContent(
     val destination = remember(destinationName) {
         runCatching { AppDestination.valueOf(destinationName) }.getOrDefault(AppDestination.Home)
     }
-    val tabStateHolder = rememberSaveableStateHolder()
+    val tabStateHolder = rememberTabStateHolder()
     val searchScope = rememberCoroutineScope()
     val searchPresenter = remember(container) { SearchPresenter.from(container, searchScope) }
     val libraryPresenter = remember(container) { LibraryPresenter.from(container, searchScope) }
@@ -477,7 +478,7 @@ private fun AppContent(
             UiRequest.OPEN_NOW_PLAYING -> openNowPlaying()
             UiRequest.FOCUS_LIBRARY_SEARCH -> {
                 showQueue = false
-                collections.focusLibrarySearch(::navigateToTab)
+                collections.focusLibrarySearch(tabStateHolder, ::navigateToTab)
             }
         }
     }
@@ -772,6 +773,13 @@ internal fun rememberPlayerSheet(
     return sheet
 }
 
+internal fun CollectionNavigator.focusLibrarySearch(holder: SaveableStateHolder, navigate: (AppDestination) -> Unit) {
+    // A hidden tab has no mounted page to clean up its state on disposal.
+    val library = PageRoute(AppDestination.Library, stack(AppDestination.Library))
+    library.pages.forEach { holder.removeState(library.keyFor(it)) }
+    focusLibrarySearch(navigate)
+}
+
 @Composable
 internal fun AppScaffold(
     sheet: PlayerSheetState?,
@@ -796,7 +804,7 @@ internal fun AppScaffold(
         PlatformPredictiveBackHandler(enabled = preview) {
             when {
                 previewQueue -> checkNotNull(navigation).previewQueue(onBack)
-                previewPage -> checkNotNull(navigation).previewPage()
+                previewPage -> checkNotNull(navigation).previewPage(onBack)
                 else -> sheet.preview()
             }
         }

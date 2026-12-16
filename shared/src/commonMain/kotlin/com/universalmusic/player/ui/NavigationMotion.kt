@@ -3,10 +3,12 @@ package com.universalmusic.player.ui
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -43,6 +45,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
+internal fun pageKey(tab: String, page: CollectionPage) = "$tab:${page.id}"
+
 internal data class PageRoute(
     val tab: AppDestination,
     val stack: CollectionStack,
@@ -50,10 +54,11 @@ internal data class PageRoute(
 ) {
     val page get() = pages.lastOrNull()
     val key = page?.let(::keyFor) ?: tab.name
-    fun keyFor(page: CollectionPage) = "${tab.name}:${page.id}"
+    fun keyFor(page: CollectionPage) = pageKey(tab.name, page)
 }
 
-private data class PageMove(val lower: PageRoute, val upper: PageRoute) {
+private data class PageMove(val lower: PageRoute, val upper: PageRoute, val preview: Boolean = false) {
+    fun sameLayers(other: PageMove?) = lower == other?.lower && upper == other.upper
     val tabChange = lower.tab != upper.tab
 }
 
@@ -75,9 +80,9 @@ internal class NavigationMotion(
             job = null
         }
 
-        fun snap(value: Float) {
+        fun snap(value: Float, alpha: Float = value) {
             position = value
-            opacity = value
+            opacity = alpha
         }
 
         fun settle(goal: Float, spec: MotionSpec, velocity: Float? = null, done: () -> Unit = {}) {
@@ -89,7 +94,13 @@ internal class NavigationMotion(
             }
             job = scope.launch {
                 if (velocity != null) {
-                    tokens.settleGesture(position, goal, velocity, bounce = false) { snap(it.coerceIn(0f, 1f)) }
+                    val start = position
+                    val alpha = opacity
+                    tokens.settleGesture(start, goal, velocity, bounce = false) {
+                        val value = it.coerceIn(0f, 1f)
+                        val fraction = if (start == goal) 1f else ((value - start) / (goal - start)).coerceIn(0f, 1f)
+                        snap(value, alpha + (goal - alpha) * fraction)
+                    }
                 } else coroutineScope {
                     val fade = tokens.motion.effects
                     if (this@Slide === page) launch {
@@ -139,8 +150,10 @@ internal class NavigationMotion(
         current = route
         val pop = route.tab == previous.tab && route.pages.size < previous.pages.size
         val next = if (pop) PageMove(route, previous) else PageMove(previous, route)
-        if (move != next) page.snap(if (pop) 1f else 0f)
-        move = next
+        if (!next.sameLayers(move)) {
+            page.snap(if (pop) 1f else 0f)
+            move = next
+        }
         val spec = if (next.tabChange) tokens.motion.effects else tokens.motion.standard
         page.settle(if (pop) 0f else 1f, spec, velocity) { move = null }
     }
@@ -150,11 +163,12 @@ internal class NavigationMotion(
         close()
     }
 
-    fun previewPage(): PredictiveBackState<String>.Gesture {
+    fun previewPage(onBack: () -> Unit = {}): PredictiveBackState<String>.Gesture {
         val origin = current
+        if (origin.page == null) return back.start(origin.key, {}, {}, { onBack() })
         val stack = origin.stack
-        val exit = PageMove(origin.copy(pages = origin.pages.dropLast(1)), origin)
-        if (move != exit) page.snap(1f)
+        val exit = PageMove(origin.copy(pages = origin.pages.dropLast(1)), origin, preview = true)
+        if (!exit.sameLayers(move)) page.snap(1f)
         move = exit
         return preview(origin.key, page) { velocity ->
             if (current == origin && stack.top === origin.page) {
@@ -171,12 +185,13 @@ internal class NavigationMotion(
         slide.stop()
         previewing = target
         val start = slide.position
+        val alpha = slide.opacity
         var progressed = false
         return back.start(
             target,
             onProgress = {
                 progressed = true
-                slide.snap(start * (1f - it))
+                slide.snap(start * (1f - it), alpha * (1f - it))
             },
             onCancel = {
                 previewing = null
@@ -208,7 +223,8 @@ internal class NavigationMotion(
 
     @Composable
     fun Pages(content: @Composable (PageRoute, Boolean) -> Unit) {
-        val transition = move
+        val transition = move?.takeUnless { it.lower.key == it.upper.key }
+        val preview = transition?.preview == true
         val focus = LocalFocusManager.current
         val direction = LocalLayoutDirection.current
         LaunchedEffect(current.key) { if (transition != null) focus.clearFocus(force = true) }
@@ -219,11 +235,16 @@ internal class NavigationMotion(
                 val upper = route == transition?.upper
                 val motion = Modifier.graphicsLayer {
                     if (transition != null) {
-                        alpha = if (upper) page.opacity else 1f - page.opacity
+                        alpha = when {
+                            upper -> page.opacity
+                            preview -> 1f
+                            else -> 1f - page.opacity
+                        }
                         if (upper && !transition.tabChange) translationX = slideOffset(page.position, direction)
                     }
                 }
-                NavigationLayer(active, motion) { content(route, active) }
+                val layer = if (preview && upper) motion.background(MaterialTheme.colorScheme.background) else motion
+                NavigationLayer(active, layer) { content(route, active) }
             }
         }
     }

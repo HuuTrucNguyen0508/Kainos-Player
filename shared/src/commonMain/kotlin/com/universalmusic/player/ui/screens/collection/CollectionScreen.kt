@@ -57,8 +57,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -90,6 +90,7 @@ import com.universalmusic.player.ui.components.albumLightStrip
 import com.universalmusic.player.ui.components.namesAlbums
 import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.trackTableColumns
+import com.universalmusic.player.ui.pageKey
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import kotlin.math.roundToInt
@@ -112,6 +113,7 @@ internal fun CollectionHost(
     openLink: (String) -> Unit,
     listWidth: Dp = 0.dp,
     snapshot: List<CollectionPage>? = null,
+    scroll: LazyListState? = null,
 ) {
     val pages = snapshot ?: stack.stack.collectAsState().value
     val page = pages.lastOrNull() ?: return
@@ -121,6 +123,7 @@ internal fun CollectionHost(
         CompositionLocalProvider(LocalCollectionKey provides page.ref.key) {
             CollectionScreen(
                 presenter = page.presenter,
+                listState = scroll ?: rememberSaveable(saver = LazyListState.Saver) { LazyListState() },
                 trackActions = trackActions,
                 availability = availability,
                 downloads = downloads,
@@ -133,6 +136,24 @@ internal fun CollectionHost(
             )
         }
     }
+}
+
+// A resize can mount the new layout before the old provider has saved its scroll.
+internal class TabStateHolder(private val saved: SaveableStateHolder) : SaveableStateHolder by saved {
+    private val scrolls = mutableMapOf<String, LazyListState>()
+
+    fun scroll(key: String) = scrolls.getOrPut(key) { LazyListState() }
+
+    override fun removeState(key: Any) {
+        scrolls.remove(key)
+        saved.removeState(key)
+    }
+}
+
+@Composable
+internal fun rememberTabStateHolder(): TabStateHolder {
+    val saved = rememberSaveableStateHolder()
+    return remember(saved) { TabStateHolder(saved) }
 }
 
 /**
@@ -157,20 +178,20 @@ internal fun PagesOverTab(
 ) {
     val pages = route?.pages ?: stack.stack.collectAsState().value
     if (enabled && pages.isNotEmpty()) {
-        if (route != null) {
-            DisposableEffect(route.key) {
-                onDispose {
-                    // Reselecting a tab can retire multiple saved pages at once.
-                    val remaining = stack.stack.value
-                    for (page in pages) {
-                        if (page !in remaining) holder.removeState(route.keyFor(page))
-                    }
+        val key = pageKey(tabKey, pages.last())
+        DisposableEffect(key) {
+            onDispose {
+                // Reselecting a tab can retire multiple saved pages at once.
+                val remaining = stack.stack.value
+                for (page in pages) {
+                    if (page !in remaining) holder.removeState(pageKey(tabKey, page))
                 }
             }
         }
-        holder.SaveableStateProvider(route?.key ?: "$tabKey:pages") {
+        holder.SaveableStateProvider(key) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                CollectionHost(stack, rootBackLabel, trackActions, availability, downloads, onPlay, openLink, maxWidth, pages)
+                CollectionHost(stack, rootBackLabel, trackActions, availability, downloads, onPlay, openLink, maxWidth, pages,
+                    scroll = (holder as? TabStateHolder)?.scroll(key))
             }
         }
     } else {
@@ -185,6 +206,7 @@ internal fun PagesOverTab(
 @Composable
 internal fun CollectionScreen(
     presenter: CollectionPresenter,
+    listState: LazyListState,
     trackActions: TrackActionsPresenter,
     availability: (Track) -> TrackAvailabilityInfo,
     downloads: Map<String, DownloadItemState>,
@@ -199,7 +221,6 @@ internal fun CollectionScreen(
     val pageState = presenter.state.collectAsState()
     val state by pageState
     val header = state.header
-    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
 
     LaunchedEffect(presenter, listState) {
         // Counted against the loaded songs, not the laid-out rows: right after a page lands the
