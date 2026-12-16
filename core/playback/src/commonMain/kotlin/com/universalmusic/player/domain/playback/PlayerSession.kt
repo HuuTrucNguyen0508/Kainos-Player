@@ -140,7 +140,9 @@ class PlayerSession(
     /** Session thread only. Advances before any recorded change returns, even while its write is pending. */
     val localRevision: SessionRevision get() = SessionRevision(ledger.revision)
 
-    private var pausedSeekTargetMs: Long? = null
+    private data class PendingSeek(val targetMs: Long, val startedAtMs: Long, val whilePaused: Boolean)
+
+    private var pendingSeek: PendingSeek? = null
     private var pausePending = false
 
     /**
@@ -198,10 +200,19 @@ class PlayerSession(
             pausePending = false
         }
         val playing = engineState.status == EngineStatus.PLAYING && !pausePending
+        pendingSeek?.let { seek ->
+            // Both native engines can echo the exact target before the seek command runs.
+            // Wait for a moving sample near it, or let the engine correct a missed seek.
+            val offset = engineState.positionMs - seek.targetMs
+            val landed = offset != 0L && offset in -500L..1_500L
+            if ((playing || !seek.whilePaused) && (landed || clock() - seek.startedAtMs >= 1_500)) {
+                pendingSeek = null
+            }
+        }
         _nowPlaying.update { current ->
             current.copy(
                 isPlaying = playing,
-                positionMs = startupTarget?.positionMs ?: pausedSeekTargetMs.takeUnless { playing }
+                positionMs = startupTarget?.positionMs ?: pendingSeek?.targetMs
                     ?: engineState.positionMs,
                 durationMs = engineState.durationMs ?: current.track?.durationMs ?: current.durationMs,
                 buffering = !pausePending && (engineState.status == EngineStatus.BUFFERING ||
@@ -216,7 +227,6 @@ class PlayerSession(
                 levelling = engineState.levelling,
             )
         }
-        if (playing) pausedSeekTargetMs = null
         if (_nowPlaying.value.isPlaying != ledger.lastRecordedPlaying && queue.queue.value.items.isNotEmpty()) {
             ledger.record(ListeningChange.AUTOMATIC)
         }
@@ -265,6 +275,7 @@ class PlayerSession(
             val wrap = queueState.value.shuffle && queue.isWrapToStart(respectRepeatOne = true)
             val next = queue.nextIndex() ?: return false
             prefetcher.clearSeamless()
+            pendingSeek = null
             turn.adoptSeamless(engineState.playGeneration)
             queue.jumpTo(next, reshuffle = wrap)
             val item = queueState.value.current ?: return false
@@ -680,7 +691,7 @@ class PlayerSession(
             EngineStatus.IDLE, EngineStatus.ENDED, EngineStatus.FAILED -> pendingResumePositionMs = target.takeIf { it > 0L }
             EngineStatus.PLAYING, EngineStatus.BUFFERING, EngineStatus.PAUSED -> Unit
         }
-        pausedSeekTargetMs = target.takeUnless { _nowPlaying.value.isPlaying }
+        pendingSeek = PendingSeek(target, clock(), whilePaused = !_nowPlaying.value.isPlaying)
         _nowPlaying.update { it.copy(positionMs = target) }
         ledger.record(ListeningChange.LOCAL_INTENT)
     }
@@ -924,7 +935,7 @@ class PlayerSession(
         prefetcher.invalidate(keepSpotifyNext)
         turn.begin()
         startupTarget = null
-        pausedSeekTargetMs = null
+        pendingSeek = null
         pausePending = false
     }
 

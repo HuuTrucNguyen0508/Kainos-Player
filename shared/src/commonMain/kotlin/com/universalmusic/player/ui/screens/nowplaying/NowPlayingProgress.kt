@@ -13,7 +13,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,10 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.playback.NowPlayingState
-import kotlin.math.abs
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun NowPlayingProgress(
@@ -36,15 +32,7 @@ internal fun NowPlayingProgress(
     val now by nowPlaying.collectAsState()
     val trackIdentity = now.queueItemId ?: now.track?.canonicalId
     var scrubPosition by remember(trackIdentity) { mutableStateOf<Float?>(null) }
-    var pendingSeekMs by remember(trackIdentity) { mutableStateOf<Long?>(null) }
-    LaunchedEffect(trackIdentity, pendingSeekMs) {
-        val target = pendingSeekMs ?: return@LaunchedEffect
-        withTimeoutOrNull(1_500) {
-            nowPlaying.first { abs(it.positionMs - target) <= 500 }
-        }
-        pendingSeekMs = null
-    }
-    val positionMs = pendingSeekMs ?: now.positionMs
+    val positionMs = now.positionMs
     val knownDurationMs = knownDurationMs(now.durationMs, now.track?.durationMs)
     val progress = playbackProgress(positionMs, knownDurationMs)
     val scheme = MaterialTheme.colorScheme
@@ -73,14 +61,10 @@ internal fun NowPlayingProgress(
             durationMs = knownDurationMs,
             isPlaying = now.isPlaying,
             value = scrubPosition ?: progress,
-            onValueChange = {
-                pendingSeekMs = null
-                scrubPosition = it
-            },
+            onValueChange = { scrubPosition = it },
             onValueChangeFinished = {
                 scrubPosition?.let { fraction ->
                     val target = (fraction * knownDurationMs).toLong()
-                    pendingSeekMs = target
                     scrubPosition = null
                     onSeek(target)
                 }
