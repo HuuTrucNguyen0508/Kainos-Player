@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -23,7 +23,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,7 +75,6 @@ internal fun QueueContent(
     val state = presenter.state.collectAsState().value
     val queue = state.queue
     val orderedItems = state.orderedItems
-    val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
     var savePlaylistDraft by remember { mutableStateOf<String?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
@@ -84,9 +82,6 @@ internal fun QueueContent(
     val previousEdit = remember(presenter) { presenter.undoableEdit.value }
     val undo by presenter.undoableEdit.collectAsState()
     val playing = queue.current != null
-    LaunchedEffect(orderedItems.isNotEmpty()) {
-        if (state.currentRow >= 0) listState.scrollToItem(state.currentRow)
-    }
     Column(Modifier.fillMaxSize().skinGround().padding(16.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -186,6 +181,9 @@ internal fun QueueContent(
                 "Play a track or add one from Search or Library.",
             )
         } else {
+            // Start at the current song on the first measure. A later scroll would build
+            // the start of the queue first, then replace those rows during the slide.
+            val listState = remember { LazyListState(state.currentRow.coerceAtLeast(0)) }
             val edits = rememberEditableTrackList(listState, state.ids.size)
             val gestures = edits.gestures(state.ids) { from, to ->
                 presenter.drop(state.ids, from, to)

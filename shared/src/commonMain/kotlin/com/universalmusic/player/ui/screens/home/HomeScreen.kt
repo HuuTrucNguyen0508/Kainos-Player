@@ -1,9 +1,14 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.OnTabReselected
 import com.universalmusic.player.ui.rememberTabScrollState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -68,7 +73,7 @@ internal fun HomeContent(
     playerPaneVisible: Boolean = false,
     trackActions: TrackActionsPresenter? = null,
 ) {
-    val ui by presenter.state.collectAsState()
+    val ui = presenter.state.collectAsState().value
     var editingPins by remember { mutableStateOf(false) }
     val sessionFocus = ui.sessionFocus
     val showSessionCard = homeSessionCardVisible(playerPaneVisible, sessionFocus)
@@ -107,7 +112,7 @@ internal fun HomeContent(
         val heroStacked = layout.start * heroShare < 440.dp
 
         // "Start something": the cards that begin listening, and the pins.
-        val startSection: @Composable ColumnScope.() -> Unit = {
+        val cards: @Composable ColumnScope.() -> Unit = {
             // The Echo plays apart from this app, so its card shows even beside the Now Playing pane.
             EchoOnHome(presenter.echo)
 
@@ -174,7 +179,8 @@ internal fun HomeContent(
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
-
+        }
+        val pins: @Composable ColumnScope.() -> Unit = {
             Spacer(Modifier.height(20.dp))
             PinnedSection(
                 resolvedPins = ui.resolvedPins,
@@ -204,13 +210,15 @@ internal fun HomeContent(
             }
         }
         // "Pick up where you left off": what you played, today's mixes, and the history shelves.
-        val historySection: @Composable ColumnScope.() -> Unit = {
+        val recent: @Composable ColumnScope.() -> Unit = {
             ContinueListeningSection(
                 tracks = continueListening,
                 columns = columns,
                 onPlayTracks = onPlayTracks,
                 trackActions = trackActions,
             )
+        }
+        val mixes: @Composable ColumnScope.() -> Unit = {
             if (ui.mixes.isNotEmpty() && continueListening.isNotEmpty()) Spacer(Modifier.height(20.dp))
             SmartMixShelf(
                 mixes = ui.mixes,
@@ -220,106 +228,112 @@ internal fun HomeContent(
                 onPlay = { presenter.playMix(it, onPlayTracks) },
                 onSave = presenter::saveMix,
             )
-            ui.shelves.forEachIndexed { index, shelf ->
-                if (index > 0 || continueListening.isNotEmpty() || ui.mixes.isNotEmpty()) Spacer(Modifier.height(20.dp))
-                HistoryShelf(shelf, columns, onPlayTracks, trackActions = trackActions)
-            }
+        }
+        val shelf: @Composable ColumnScope.(Int) -> Unit = { index ->
+            if (index > 0 || continueListening.isNotEmpty() || ui.mixes.isNotEmpty()) Spacer(Modifier.height(20.dp))
+            HistoryShelf(ui.shelves[index], columns, onPlayTracks, trackActions = trackActions)
+        }
+        val startSection: @Composable ColumnScope.() -> Unit = {
+            cards()
+            pins()
+        }
+        val historySection: @Composable ColumnScope.() -> Unit = {
+            recent()
+            mixes()
+            ui.shelves.indices.forEach { shelf(it) }
         }
 
-        if (isNyx()) {
-            Column(Modifier.fillMaxSize()) {
-                if (ui.empty) {
-                    if (ui.ready) {
-                        Box(Modifier.fillMaxSize().background(NyxLightTokens.slab)) {
-                            Column(
-                                Modifier
-                                    .widthIn(max = layout.maxWidth)
-                                    .fillMaxWidth()
-                                    .align(Alignment.TopCenter)
-                                    .verticalScroll(rememberTabScrollState())
-                                    .padding(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
-                            ) {
-                                FirstRun(ui.sources, act, Modifier.padding(top = firstRunTop))
-                            }
-                        }
-                    }
-                    return@Column
-                }
-                Box(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier
-                            .widthIn(max = layout.maxWidth)
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .padding(horizontal = layout.sidePad, vertical = 20.dp),
-                    ) {
-                        DisplayHero(
-                            title = "Home",
-                            eyebrow = homeEyebrow(ui.favorites.count, ui.localTrackCount),
-                            ghost = ui.favorites.count.takeIf { it > 0 }?.toString(),
-                            accent = Accents.home,
-                        )
-                    }
-                }
-                HorizontalDivider(color = NyxLightTokens.hair)
-                Box(Modifier.weight(1f).fillMaxWidth().background(NyxLightTokens.slab)) {
-                    Column(
-                        Modifier
-                            .widthIn(max = layout.maxWidth)
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .verticalScroll(rememberTabScrollState())
-                            .padding(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
-                    ) {
-                        if (layout.end == null) {
-                            startSection()
-                            Spacer(Modifier.height(20.dp))
-                            historySection()
-                        } else {
-                            Row(horizontalArrangement = Arrangement.spacedBy(HomeSpreadGutter)) {
-                                Column(Modifier.weight(HomeStartWeight)) { startSection() }
-                                Column(Modifier.weight(1f).padding(top = 16.dp)) { historySection() }
-                            }
-                        }
-                    }
-                }
-            }
-            return@BoxWithConstraints
-        }
-
-        Column(
-            Modifier
-                .widthIn(max = layout.maxWidth)
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .verticalScroll(rememberTabScrollState())
-                .padding(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
-        ) {
-            // Until saved data loads, an empty Home could still be a returning listener's.
-            if (ui.empty) {
-                if (ui.ready) FirstRun(ui.sources, act, Modifier.padding(top = firstRunTop))
-                return@Column
-            }
-
+        val nyx = isNyx()
+        val hero: @Composable () -> Unit = {
             DisplayHero(
                 title = "Home",
                 eyebrow = homeEyebrow(ui.favorites.count, ui.localTrackCount),
                 ghost = ui.favorites.count.takeIf { it > 0 }?.toString(),
                 accent = Accents.home,
-                modifier = Modifier.padding(top = 20.dp),
+                modifier = if (nyx) Modifier else Modifier.padding(top = 20.dp),
             )
-
-            if (layout.end == null) {
-                startSection()
-                Spacer(Modifier.height(20.dp))
-                historySection()
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(HomeSpreadGutter)) {
-                    Column(Modifier.weight(HomeStartWeight)) { startSection() }
-                    // Its first heading lines up with the top of the first card on the left.
-                    Column(Modifier.weight(1f).padding(top = 16.dp)) { historySection() }
+        }
+        // On narrow layouts the history shelves can extend several screens below
+        // the cards. Keep their text, artwork and actions out of the tab transition.
+        val narrow: @Composable () -> Unit = {
+            val list = rememberLazyListState()
+            OnTabReselected { list.requestScrollToItem(0) }
+            LazyColumn(
+                state = list,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
+            ) {
+                if (!nyx) item("hero") { hero() }
+                item("cards") { Column(content = cards) }
+                item("pins") { Column(content = pins) }
+                item("recent") {
+                    Column {
+                        Spacer(Modifier.height(20.dp))
+                        recent()
+                    }
+                }
+                item("mixes") { Column(content = mixes) }
+                items(ui.shelves.size, key = { ui.shelves[it].kind }) { index ->
+                    Column { shelf(index) }
                 }
             }
+        }
+
+        val body: @Composable BoxScope.() -> Unit = body@{
+            if (!ui.empty && !layout.cardsInRow && layout.end == null) {
+                narrow()
+                return@body
+            }
+            Column(
+                Modifier
+                    .widthIn(max = layout.maxWidth)
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .verticalScroll(rememberTabScrollState())
+                    .padding(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
+            ) {
+                // Until saved data loads, an empty Home could still be a returning listener's.
+                if (ui.empty) {
+                    if (ui.ready) FirstRun(ui.sources, act, Modifier.padding(top = firstRunTop))
+                    return@Column
+                }
+
+                if (!nyx) hero()
+
+                if (layout.end == null) {
+                    startSection()
+                    Spacer(Modifier.height(20.dp))
+                    historySection()
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(HomeSpreadGutter)) {
+                        Column(Modifier.weight(HomeStartWeight)) { startSection() }
+                        // Its first heading lines up with the top of the first card on the left.
+                        Column(Modifier.weight(1f).padding(top = 16.dp)) { historySection() }
+                    }
+                }
+            }
+        }
+
+        if (nyx) {
+            Column(Modifier.fillMaxSize()) {
+                if (!ui.empty) {
+                    Box(Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier
+                                .widthIn(max = layout.maxWidth)
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = layout.sidePad, vertical = 20.dp),
+                        ) { hero() }
+                    }
+                    HorizontalDivider(color = NyxLightTokens.hair)
+                }
+                if (!ui.empty || ui.ready) {
+                    Box(Modifier.weight(1f).fillMaxWidth().background(NyxLightTokens.slab), content = body)
+                }
+            }
+        } else {
+            body()
         }
     }
 }

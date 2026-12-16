@@ -126,9 +126,6 @@ internal fun TrackActionsMenuButton(
     extras: List<TrackMenuExtra> = emptyList(),
     editable: Boolean = false,
 ) {
-    val favorites by actions.favorites.collectAsState()
-    val playlists by actions.playlists.collectAsState()
-    var page by remember(expanded) { mutableStateOf(TrackMenuPage.Actions) }
     var newPlaylistDraft by remember { mutableStateOf<String?>(null) }
     fun close() = onExpandedChange(false)
     Box {
@@ -140,9 +137,12 @@ internal fun TrackActionsMenuButton(
         }
         // The page already open is not offered again: Go to album on its own album does nothing.
         val here = LocalCollectionKey.current
-        val favorite = actions.isFavorite(track, favorites)
-        val toggleFavorite = playerAction({ close(); actions.toggleFavorite(track) }, favorite)
         DropdownMenu(expanded = expanded, onDismissRequest = ::close) {
+            val favorites by actions.favorites.collectAsState()
+            val playlists by actions.playlists.collectAsState()
+            var page by remember(expanded) { mutableStateOf(TrackMenuPage.Actions) }
+            val favorite = actions.isFavorite(track, favorites)
+            val toggleFavorite = playerAction({ close(); actions.toggleFavorite(track) }, favorite)
             TrackActionsMenuItems(
                 track = track,
                 page = page,

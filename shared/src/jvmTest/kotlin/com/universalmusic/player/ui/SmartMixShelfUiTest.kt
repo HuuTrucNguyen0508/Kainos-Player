@@ -29,6 +29,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.toSize
 import com.universalmusic.player.app.SourceTools
@@ -180,6 +184,17 @@ private class MixHome(mixes: List<SmartMix>, private val listened: Boolean = tru
 @OptIn(ExperimentalTestApi::class, ExperimentalCoroutinesApi::class, ExperimentalComposeUiApi::class)
 class SmartMixShelfUiTest {
     private fun ComposeUiTest.show(home: MixHome) = setContent { TestTheme { home.Content() } }
+
+    @Test fun phoneHomeLoadsOffscreenMixesOnlyWhenScrolledIntoView() =
+        runDesktopComposeUiTest(width = 384, height = 580) {
+            val home = MixHome(listOf(circle, genre))
+            show(home)
+            onNodeWithText("Smart mixes", useUnmergedTree = true).assertDoesNotExist()
+            onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Smart mixes"))
+            onNodeWithText("Smart mixes", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithContentDescription("Play Ada mix.", substring = true).performScrollTo().performClick()
+            assertEquals(circle.tracks to 0, home.played)
+        }
 
     @Test fun tappingAMixPlaysItsSongsFromTheTop() = runComposeUiTest {
         val home = MixHome(listOf(circle, genre))

@@ -43,6 +43,22 @@ class TrackActionsMenuUiTest {
 
     private fun ComposeUiTest.text(value: String) = onNodeWithText(value, useUnmergedTree = true)
 
+    @Test fun closedRowsDoNotSubscribeToMenuData() = runDesktopComposeUiTest(width = 600, height = 600) {
+        val actions = RecordedTrackActions()
+        show(actions)
+        waitForIdle()
+        assertEquals(0, actions.favorites.subscriptionCount.value)
+        assertEquals(0, actions.playlists.subscriptionCount.value)
+        onNodeWithContentDescription("More actions for Glass Harbour").performClick()
+        text("Heart").assertIsDisplayed()
+        actions.favorites.value = setOf(song.canonicalId)
+        text("Remove heart").assertIsDisplayed()
+        text("Play next").performClick()
+        waitForIdle()
+        assertEquals(0, actions.favorites.subscriptionCount.value)
+        assertEquals(0, actions.playlists.subscriptionCount.value)
+    }
+
     @Test fun theOverflowButtonOpensTheMenuAndHeartsTheRow() = runDesktopComposeUiTest(width = 600, height = 600) {
         val actions = RecordedTrackActions()
         show(actions)
