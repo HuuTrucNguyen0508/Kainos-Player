@@ -72,6 +72,8 @@ internal sealed interface CollectionSource {
 
 /** Changes a Kainos playlist page can make. */
 internal class PlaylistEditor(
+    /** Sync can change the stored order before the page receives its next emission. */
+    val currentIds: () -> List<String>?,
     /** Removes the entry and returns it with its position, or null when it was already gone. */
     val remove: (entryId: String) -> Pair<PersistedPlaylistEntry, Int>?,
     val restore: (PersistedPlaylistEntry, Int) -> Unit,
@@ -178,12 +180,13 @@ internal class CollectionPresenter(
         }
     }
 
-    /** Takes the song at [index] out of a Kainos playlist; [undoRemove] puts it back. */
-    fun remove(index: Int) {
-        val editor = editor ?: return
-        val current = state.value
-        val entryId = current.entryIds?.getOrNull(index) ?: return
-        val title = current.tracks.getOrNull(index)?.title.orEmpty()
+    private fun editorFor(ids: List<String>): PlaylistEditor? =
+        editor?.takeIf { state.value.entryIds == ids && it.currentIds() == ids }
+
+    fun remove(ids: List<String>, index: Int) {
+        val entryId = ids.getOrNull(index) ?: return
+        val editor = editorFor(ids) ?: return
+        val title = state.value.tracks[index].title
         val (entry, at) = editor.remove(entryId) ?: return
         mutableState.update { it.copy(removed = RemovedEntry(entry, at, title)) }
     }
@@ -195,24 +198,19 @@ internal class CollectionPresenter(
         mutableState.update { it.copy(removed = null) }
     }
 
-    fun dismissUndo() {
-        mutableState.update { it.copy(removed = null) }
-    }
-
-    /** Moves the song at [index] by [steps] rows; false when it cannot move that way. */
-    fun move(index: Int, steps: Int): Boolean {
-        val editor = editor ?: return false
-        val ids = state.value.entryIds ?: return false
-        if (index !in ids.indices) return false
-        val target = (index + steps).coerceIn(0, ids.lastIndex)
-        if (target == index) return false
-        val reordered = ids.toMutableList().apply { add(target, removeAt(index)) }
-        // Shown at once so a drag in progress follows the row; the playlist's own update agrees.
-        mutableState.update { state ->
-            val tracks = state.tracks.toMutableList().apply { add(target, removeAt(index)) }
-            state.copy(entryIds = reordered, tracks = tracks)
-        }
+    /** Preview belongs to the list. Only a changed drop or a menu action writes the playlist. */
+    fun move(ids: List<String>, from: Int, to: Int): Boolean {
+        if (from !in ids.indices || to !in ids.indices || from == to) return false
+        val editor = editorFor(ids) ?: return false
+        val reordered = ids.toMutableList().apply { add(to, removeAt(from)) }
         editor.reorder(reordered)
+        // Keep the drop in place until the live source publishes the new order.
+        mutableState.update { current ->
+            if (current.entryIds != ids) current else current.copy(
+                entryIds = reordered,
+                tracks = current.tracks.toMutableList().apply { add(to, removeAt(from)) },
+            )
+        }
         return true
     }
 

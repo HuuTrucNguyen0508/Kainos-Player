@@ -293,7 +293,8 @@ class CollectionPagesUiTest {
         text("Kainos playlist").assertIsDisplayed()
         text("3 songs, 11 min").assertIsDisplayed()
 
-        onNodeWithContentDescription("Remove Song B from playlist").performClick()
+        onNodeWithContentDescription("More actions for Song B").performClick()
+        text("Remove from playlist").performClick()
         waitForIdle()
         assertEquals(listOf("Song A", "Song C"), order())
         text("Song B").assertDoesNotExist()

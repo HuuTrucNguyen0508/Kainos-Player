@@ -283,6 +283,7 @@ internal fun albumsOf(tracks: List<Track>): List<Album> = tracks
 
 /** The editor a Kainos playlist page uses; [queue] reads the songs Add the current queue adds. */
 internal fun KainosPlaylistRepository.editor(playlistId: String, queue: () -> List<Track>): PlaylistEditor = PlaylistEditor(
+    currentIds = { get(playlistId)?.entries?.map { it.entryId } },
     remove = { entryId ->
         val entries = get(playlistId)?.entries.orEmpty()
         val index = entries.indexOfFirst { it.entryId == entryId }

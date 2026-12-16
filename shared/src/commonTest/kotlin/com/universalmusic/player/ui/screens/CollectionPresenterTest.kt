@@ -74,10 +74,35 @@ class CollectionPresenterTest {
             playlistEditor = { repository.editor(it) { emptyList() } })
         val page = catalog.open(CollectionRef.KainosPlaylist(playlist.id, playlist.title), backgroundScope)
         runCurrent()
-        page.remove(0)
+        val ids = playlist.entries.map { it.entryId }
+        page.remove(ids, 0)
         runCurrent()
-        assertFalse(page.move(0, 1))
+        assertFalse(page.move(ids, 0, 1))
         assertTrue(repository.get(playlist.id)!!.entries.isEmpty())
+    }
+
+    @Test fun staleEditsCannotOverwriteSyncEvenBeforeThePageCollectsIt() = runTest {
+        val repository = com.universalmusic.player.data.playlist.KainosPlaylistRepository(clock = { 1L })
+        val created = repository.create("Train", songs("One", "Two", "One"))
+        val catalog = testCollectionCatalog(StandardTestDispatcher(testScheduler), playlists = repository.playlists,
+            playlistEditor = { repository.editor(it) { emptyList() } })
+        val ref = CollectionRef.KainosPlaylist(created.id, created.title)
+        val page = catalog.open(ref, backgroundScope)
+        runCurrent()
+        val ids = created.entries.map { it.entryId }
+        val synced = repository.reorderEntries(created.id, ids.reversed())!!
+        assertEquals(ids, page.state.value.entryIds)
+        assertFalse(page.move(ids, 0, 1))
+        page.remove(ids, 0)
+        assertEquals(synced, repository.get(created.id))
+        runCurrent()
+        assertFalse(page.move(ids, 0, 1))
+        assertFalse(page.move(ids.reversed(), 1, 1))
+        assertTrue(page.move(ids.reversed(), 2, 0))
+        assertEquals(synced.revision + 1, repository.get(created.id)!!.revision)
+        val reopened = catalog.open(ref, backgroundScope)
+        runCurrent()
+        assertEquals(listOf(ids[0], ids[2], ids[1]), reopened.state.value.entryIds)
     }
 
     @Test

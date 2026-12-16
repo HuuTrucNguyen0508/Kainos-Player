@@ -1,7 +1,6 @@
 package com.universalmusic.player.ui.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
@@ -43,7 +40,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,10 +49,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -64,13 +58,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.cache.DownloadItemState
+import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.data.playlist.PlaylistEntryAvailability
 import com.universalmusic.player.data.playlist.playlistEntryAvailability
@@ -80,20 +72,22 @@ import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.platform.encodeUrl
 import com.universalmusic.player.ui.PageRoute
 import com.universalmusic.player.ui.components.ArtworkImage
+import com.universalmusic.player.ui.components.EditTarget
 import com.universalmusic.player.ui.components.IconTile
 import com.universalmusic.player.ui.components.LocalTrackTable
 import com.universalmusic.player.ui.components.SectionRule
 import com.universalmusic.player.ui.components.Slip
 import com.universalmusic.player.ui.components.SourceKind
 import com.universalmusic.player.ui.components.SourceMark
+import com.universalmusic.player.ui.components.SwipeToRemove
 import com.universalmusic.player.ui.components.albumLightStrip
 import com.universalmusic.player.ui.components.namesAlbums
 import com.universalmusic.player.ui.components.rememberAlbumLight
+import com.universalmusic.player.ui.components.rememberEditableTrackList
 import com.universalmusic.player.ui.components.trackTableColumns
 import com.universalmusic.player.ui.pageKey
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
-import kotlin.math.roundToInt
 
 /** Rows left below the last visible one when the next page starts loading. */
 private const val PREFETCH_ROWS = 8
@@ -219,7 +213,7 @@ internal fun CollectionScreen(
     listWidth: Dp = 0.dp,
 ) {
     val pageState = presenter.state.collectAsState()
-    val state by pageState
+    val state = pageState.value
     val header = state.header
 
     LaunchedEffect(presenter, listState) {
@@ -243,7 +237,12 @@ internal fun CollectionScreen(
         if (header.kind == CollectionKind.Album) state.tracks.mapNotNull { it.discNumber }.distinct().size else 0
     }
     val tableWidth = minOf(listWidth, SingleTrackTableMaxWidth)
-    val table = trackTableColumns(tableWidth, showAlbums, trailingWidth = if (state.editable) 120.dp else 40.dp)
+    val ids = state.entryIds
+    val table = trackTableColumns(tableWidth, showAlbums, trailingWidth = if (ids != null) EditTarget * 2 else 40.dp)
+    val edits = if (ids != null) rememberEditableTrackList(listState, ids.size) else null
+    val gestures = if (edits != null && ids != null) {
+        edits.gestures(ids) { from, to -> presenter.move(ids, from, to) }
+    } else Modifier
     Column(Modifier.widthIn(max = SingleTrackTableMaxWidth).fillMaxSize()) {
         CollectionTopBar(state, backLabel, onBack, openLink, presenter)
         state.removed?.let { removed ->
@@ -262,7 +261,7 @@ internal fun CollectionScreen(
             }
         }
         CompositionLocalProvider(LocalTrackTable provides table) {
-            LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).then(gestures), contentPadding = PaddingValues(bottom = 8.dp)) {
                 item(key = "header") {
                     CollectionHeaderSlip(
                         state = state,
@@ -295,25 +294,29 @@ internal fun CollectionScreen(
                         )
                     }
                 }
-                itemsIndexed(
-                    state.tracks,
-                    key = { index, track -> state.entryIds?.getOrNull(index) ?: "track:$index:${track.canonicalId}" },
-                ) { index, track ->
+                items(state.tracks.size, key = { slot ->
+                    if (ids != null && edits != null) ids[edits.previewIndex(slot)]
+                    else "track:$slot:${state.tracks[slot].canonicalId}"
+                }) { slot ->
+                    val index = edits?.previewIndex(slot) ?: slot
+                    val track = state.tracks[index]
                     val disc = track.discNumber
                     if (discs > 1 && disc != null && disc != state.tracks.getOrNull(index - 1)?.discNumber) {
                         SectionRule("Disc $disc", Modifier.padding(horizontal = 20.dp).padding(top = if (index == 0) 0.dp else 8.dp))
                     }
-                    CollectionTrackRow(
-                        track = track,
-                        index = index,
-                        state = state,
-                        presenter = presenter,
-                        trackActions = trackActions,
-                        availability = remember(track, downloads) { availability(track) },
-                        onPlay = onPlay,
-                        openLink = openLink,
-                        modifier = if (state.editable) Modifier.animateItem() else Modifier,
-                    )
+                    val info = remember(track, downloads) { availability(track) }
+                    if (edits != null && ids != null) {
+                        val id = ids[index]
+                        Box(edits.placement(this, id)) {
+                            SwipeToRemove(ids, { presenter.remove(ids, index) }) { controls ->
+                                CollectionTrackRow(track, index, presenter, trackActions, info, onPlay, openLink, ids, controls) {
+                                    edits.Handle(id, track.title)
+                                }
+                            }
+                        }
+                    } else {
+                        CollectionTrackRow(track, index, presenter, trackActions, info, onPlay, openLink)
+                    }
                 }
                 item(key = "footer") {
                     CollectionFooter(state, onRetry = presenter::loadMore)
@@ -327,97 +330,45 @@ internal fun CollectionScreen(
 private fun CollectionTrackRow(
     track: Track,
     index: Int,
-    state: CollectionState,
     presenter: CollectionPresenter,
     trackActions: TrackActionsPresenter,
     availability: TrackAvailabilityInfo,
     onPlay: (List<Track>, Int, Boolean) -> Unit,
     openLink: (String) -> Unit,
-    modifier: Modifier = Modifier,
+    ids: List<String>? = null,
+    controls: Modifier = Modifier,
+    dragHandle: @Composable (() -> Unit)? = null,
 ) {
     val youtubeSource = track.sourceFor(ProviderId.YOUTUBE_MUSIC)
     fun openYouTube() {
         youtubeSource?.let { openLink("https://www.youtube.com/watch?v=${encodeUrl(it.providerTrackId)}") }
     }
-    // The row keeps its pointer handler while it moves, so read the position it has now.
-    val currentIndex by rememberUpdatedState(index)
-    val density = LocalDensity.current
-    var rowHeightPx by remember { mutableFloatStateOf(with(density) { 64.dp.toPx() }) }
     val extras = buildList {
         if (youtubeSource != null) add(TrackMenuExtra("Open YouTube", Icons.AutoMirrored.Filled.OpenInNew, ::openYouTube))
-        if (state.editable) {
-            if (index > 0) add(TrackMenuExtra("Move up", Icons.Default.KeyboardArrowUp) { presenter.move(currentIndex, -1) })
-            if (index < state.tracks.lastIndex) add(TrackMenuExtra("Move down", Icons.Default.KeyboardArrowDown) { presenter.move(currentIndex, 1) })
-            add(TrackMenuExtra("Remove from playlist", Icons.Default.Clear) { presenter.remove(currentIndex) })
+        if (ids != null) {
+            if (index > 0) add(TrackMenuExtra("Move up", Icons.Default.KeyboardArrowUp) { presenter.move(ids, index, index - 1) })
+            if (index < ids.lastIndex) add(TrackMenuExtra("Move down", Icons.Default.KeyboardArrowDown) { presenter.move(ids, index, index + 1) })
+            add(TrackMenuExtra("Remove from playlist", Icons.Default.Clear) { presenter.remove(ids, index) })
         }
     }
-    val editControls: (@Composable () -> Unit)? = if (!state.editable) null else {
-        { PlaylistEditControls(track, { currentIndex }, { rowHeightPx }, presenter) }
-    }
+    val missing = ids != null && playlistEntryAvailability(track) == PlaylistEntryAvailability.MISSING_LOCAL
     ActionTrackRow(
         track = track,
         actions = trackActions,
-        availability = availability,
+        availability = if (missing) availability.copy(status = TrackAvailability.UNAVAILABLE, label = "Missing file") else availability,
         onClick = {
             if (youtubeSource != null && track.sources.none { it.isPlayable }) {
                 openYouTube()
             } else {
-                presenter.play(currentIndex, shuffle = false, onPlay)
+                presenter.play(index, shuffle = false, onPlay)
             }
         },
-        modifier = modifier
-            .padding(horizontal = 8.dp)
-            .onSizeChanged { if (it.height > 0) rowHeightPx = it.height.toFloat() },
+        modifier = Modifier.padding(horizontal = 8.dp),
+        compact = ids != null,
         extras = extras,
-        trailing = editControls,
+        controlsModifier = controls,
+        dragHandle = dragHandle,
     )
-}
-
-/** A drag handle that moves the row a whole row at a time, and Remove. */
-@Composable
-private fun PlaylistEditControls(track: Track, index: () -> Int, rowHeightPx: () -> Float, presenter: CollectionPresenter) {
-    var dragDy by remember { mutableFloatStateOf(0f) }
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // A synced entry whose file is not on this device stays listed, and says so.
-            if (playlistEntryAvailability(track) == PlaylistEntryAvailability.MISSING_LOCAL) {
-                Text(
-                    "Missing file",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 4.dp),
-                )
-            }
-            Box(
-                Modifier
-                    .size(40.dp)
-                    .pointerInput(track.canonicalId) {
-                        detectDragGestures(
-                            onDragEnd = { dragDy = 0f },
-                            onDragCancel = { dragDy = 0f },
-                        ) { change, amount ->
-                            change.consume()
-                            dragDy += amount.y
-                            // The row swaps once it is dragged past half of its neighbour.
-                            val height = rowHeightPx()
-                            val steps = (dragDy / height).roundToInt()
-                            if (steps != 0 && presenter.move(index(), steps)) dragDy -= steps * height
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Default.DragHandle,
-                    contentDescription = "Drag to reorder ${track.title}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            IconButton(onClick = { presenter.remove(index()) }, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Clear, contentDescription = "Remove ${track.title} from playlist", modifier = Modifier.size(20.dp))
-            }
-        }
-    }
 }
 
 @Composable
