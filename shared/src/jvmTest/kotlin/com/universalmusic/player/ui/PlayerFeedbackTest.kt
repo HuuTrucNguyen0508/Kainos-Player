@@ -12,6 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -131,14 +133,15 @@ class PlayerFeedbackTest {
     }
 
     @Test fun miniButtonsAndCommittedSwipesPulseOnce() = runComposeUiTest {
+        val skips = mutableListOf<String>()
         var enabled by mutableStateOf(false)
         setContent {
             val scope = rememberCoroutineScope()
             val sheet = remember { PlayerSheetState(800f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO), PredictiveBackState()) }
             CompositionLocalProvider(LocalHapticFeedback provides recorder) {
                 TestTheme {
-                    MiniPlayerBar("Song", "Artist", null, true, null, {}, {}, {}, canSkipNext = enabled,
-                        sheet = sheet, onPrevious = {}, modifier = Modifier.testTag("mini"))
+                    MiniPlayerBar("Song", "Artist", null, true, null, {}, {}, { skips += "next" }, canSkipNext = enabled,
+                        sheet = sheet, onPrevious = { skips += "previous" }, modifier = Modifier.testTag("mini"))
                 }
             }
         }
@@ -146,12 +149,22 @@ class PlayerFeedbackTest {
         mini.performTouchInput { swipe(center, centerLeft) }
         onNodeWithContentDescription("Next").performTouchInput { click() }
         runOnIdle { enabled = true }
-        mini.performTouchInput { down(center); moveTo(centerLeft); cancel() }
+        mini.performTouchInput { swipe(center, center.copy(x = center.x * 0.8f), durationMillis = 600) }
+        mini.performTouchInput {
+            down(0, center)
+            moveTo(0, centerLeft)
+            down(1, center)
+            up(1)
+            up(0)
+        }
+        waitForIdle()
+        assertEquals(emptyList(), skips)
         expect()
         mini.performTouchInput { swipe(center, centerLeft) }
         expect(HapticFeedbackType.Confirm)
         mini.performTouchInput { swipe(center, centerRight) }
         expect(HapticFeedbackType.Confirm)
+        assertEquals(listOf("next", "previous"), skips)
         for (label in listOf("Pause", "Next")) {
             onNodeWithContentDescription(label).performClick()
             expect(HapticFeedbackType.Confirm)
@@ -162,15 +175,26 @@ class PlayerFeedbackTest {
         val now = MutableStateFlow(NowPlayingState(
             track = song, resolved = ResolvedPlayback(song, song.sources.single(), emptyList(), "Local"),
         ))
+        var intercept = false
         val seeks = mutableListOf<Long>()
         setContent {
             CompositionLocalProvider(LocalHapticFeedback provides recorder) {
-                Column { NowPlayingProgress(now) { seeks += it } }
+                Column(Modifier.pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (intercept) event.changes.forEach { it.consume() }
+                        }
+                    }
+                }) { NowPlayingProgress(now) { seeks += it } }
             }
         }
         val slider = onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
-        slider.performTouchInput { down(center); moveTo(centerRight); moveTo(center); cancel() }
-        waitForIdle()
+        slider.performTouchInput { down(center); moveTo(centerRight) }
+        runOnIdle { intercept = true }
+        slider.performTouchInput { moveTo(center); up() }
+        runOnIdle { intercept = false }
+        assertEquals(emptyList(), seeks)
         expect()
         slider.performTouchInput { down(center); moveTo(centerLeft); moveTo(center) }
         waitForIdle()
