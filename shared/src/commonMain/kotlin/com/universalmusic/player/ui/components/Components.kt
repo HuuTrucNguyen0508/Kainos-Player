@@ -1,11 +1,14 @@
 package com.universalmusic.player.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -30,14 +33,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,54 +90,96 @@ fun ArtworkImage(
     precision: Precision? = null,
     retainWhileLoading: Boolean = false,
 ) {
-    // Failed Coil loads used to leave a blank area; letter tile is only for null Artwork.
-    // Treat load errors like missing art so Now Playing never shows an empty square.
+    if (retainWhileLoading) {
+        PlayerArtwork(artwork?.url, contentDescription, seed, modifier.clip(shape), precision)
+        return
+    }
     var loadFailed by remember(artwork?.url) { mutableStateOf(false) }
-    if (artwork != null && !loadFailed) {
-        val context = LocalPlatformContext.current
-        val model = if (precision == null) artwork.url else remember(artwork.url, context, precision) {
-            ImageRequest.Builder(context).data(artwork.url).precision(precision).build()
+    if (artwork == null || loadFailed) {
+        PlaceholderArt(seed, modifier.clip(shape))
+    } else {
+        AsyncImage(
+            model = artworkModel(artwork.url, precision),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(shape),
+            onError = { loadFailed = true },
+        )
+    }
+}
+
+@Composable
+private fun artworkModel(url: String, precision: Precision?): Any {
+    if (precision == null) return url
+    val context = LocalPlatformContext.current
+    return remember(url, context, precision) {
+        ImageRequest.Builder(context).data(url).precision(precision).build()
+    }
+}
+
+@Composable
+private fun PlayerArtwork(url: String?, label: String, seed: String, modifier: Modifier, precision: Precision?) {
+    Box(modifier.clearAndSetSemantics { contentDescription = label }) {
+        var retained by remember { mutableStateOf<Painter?>(null) }
+        var result by remember(url) { mutableStateOf<Painter?>(null) }
+        var failed by remember(url) { mutableStateOf(false) }
+        if (url == null || failed) {
+            SideEffect { retained = null }
+            PlaceholderArt(seed, Modifier.matchParentSize())
+            return@Box
         }
-        if (retainWhileLoading) {
-            var previous by remember { mutableStateOf<Painter?>(null) }
-            var loaded by remember(artwork.url) { mutableStateOf(false) }
-            Box(modifier.clip(shape)) {
-                if (!loaded) {
-                    val cover = previous
-                    if (cover != null) {
-                        LaunchedEffect(cover) {
-                            delay(400)
-                            previous = null
-                        }
-                        Image(cover, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-                    } else {
-                        PlaceholderArt(seed, Modifier.matchParentSize())
-                    }
-                }
-                AsyncImage(
-                    model = model,
-                    contentDescription = contentDescription,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                    onSuccess = {
-                        previous = it.painter
-                        loaded = true
-                    },
-                    onError = { loadFailed = true },
-                )
-            }
-        } else {
+
+        // Coil resolves the measured size. Only the blend below draws its painter.
+        key(url) {
             AsyncImage(
-                model = model,
-                contentDescription = contentDescription,
+                model = artworkModel(url, precision),
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = modifier.clip(shape),
-                onError = { loadFailed = true },
+                modifier = Modifier.matchParentSize().drawWithContent {},
+                onSuccess = { result = it.painter },
+                onError = { failed = true },
             )
         }
-    } else {
-        PlaceholderArt(seed, modifier.clip(shape))
+        if (result != null) {
+            SideEffect { retained = result }
+        } else if (retained != null) {
+            // Further skips must not extend the lifetime of the same cover.
+            LaunchedEffect(retained) {
+                delay(400)
+                retained = null
+            }
+        }
+        CoverBlend(result ?: retained, seed)
     }
+}
+
+// A layer with no painter is the seeded tile. No outgoing layer means the fade is over.
+private class CoverLayer(val painter: Painter?)
+
+@Composable
+private fun BoxScope.CoverBlend(target: Painter?, seed: String) {
+    val motion = LocalSkinTokens.current.motion.effects
+    var last by remember { mutableStateOf(CoverLayer(null)) }
+    var outgoing by remember(target) {
+        mutableStateOf(last.takeIf { it.painter != target && motion.durationMs > 0 })
+    }
+    SideEffect { if (last.painter != target) last = CoverLayer(target) }
+
+    CoverImage(target, seed, Modifier.matchParentSize())
+    outgoing?.let { layer ->
+        val opacity = remember(target) { Animatable(1f) }
+        LaunchedEffect(opacity) {
+            opacity.animateTo(0f, tween(motion.durationMs, easing = motion.easing))
+            outgoing = null
+        }
+        CoverImage(layer.painter, seed, Modifier.matchParentSize().graphicsLayer { alpha = opacity.value })
+    }
+}
+
+@Composable
+private fun CoverImage(painter: Painter?, seed: String, modifier: Modifier) {
+    if (painter == null) PlaceholderArt(seed, modifier)
+    else Image(painter, null, modifier, contentScale = ContentScale.Crop)
 }
 
 @Composable
@@ -407,7 +458,11 @@ fun MiniPlayerBar(
                 Modifier.padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ArtworkImage(artwork, title, Modifier.size(44.dp), title, shape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal))
+                ArtworkImage(
+                    artwork, title, Modifier.size(44.dp),
+                    shape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal),
+                    retainWhileLoading = true,
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

@@ -99,7 +99,8 @@ class NowPlayingArtworkTest {
         }.build()
         SingletonImageLoader.setUnsafe(loader)
         val scene = ImageComposeScene(120, 120)
-        fun center() = scene.render(0).use { image ->
+        var frameTime = 0L
+        fun center() = scene.render(frameTime.also { frameTime += 16_000_000L }).use { image ->
             Bitmap.makeFromImage(image).use { it.getColor(60, 60) and 0xffffff }
         }
         suspend fun renderUntil(condition: () -> Boolean) = withTimeout(5_000) {
@@ -122,7 +123,7 @@ class NowPlayingArtworkTest {
             renderUntil { loading.isCompleted }
             assertEquals(0xff0000, center())
             delay(550)
-            center()
+            renderUntil { center() == placeholder }
             assertEquals(placeholder, center(), "slow replacement")
             release.complete(Unit)
             renderUntil { center() == 0x0000ff }
