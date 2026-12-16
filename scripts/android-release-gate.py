@@ -99,6 +99,7 @@ class Artifact:
     signers: set[str]
     version: str
     size: int
+    mapping_digest: str | None
 
 
 class Gate:
@@ -239,6 +240,11 @@ def check_apk(gate: Gate, source: Path) -> set[str]:
     saved = gate.logs / source.name
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     shutil.copy2(source, saved)
+    mapping_digest = None
+    if source == APK:
+        mapping = gate.logs / "mapping.txt"
+        shutil.copy2(ROOT / "androidApp/build/outputs/mapping/optimized/mapping.txt", mapping)
+        mapping_digest = hashlib.sha256(mapping.read_bytes()).hexdigest()
     aapt2 = gate.tool("aapt2")
     badging = subprocess.run([aapt2, "dump", "badging", str(saved)], capture_output=True, text=True).stdout
     version = parse_badging(badging)
@@ -262,7 +268,7 @@ def check_apk(gate: Gate, source: Path) -> set[str]:
     if "assets/dexopt/baseline.prof" not in entries:
         problems.append("no baseline profile")
     label = f"{version.get('versionName')} ({version.get('versionCode')})"
-    gate.artifact = Artifact(saved, digest, certs, label, saved.stat().st_size)
+    gate.artifact = Artifact(saved, digest, certs, label, saved.stat().st_size, mapping_digest)
     gate.record("Verify APK", "FAIL" if problems else "PASS", started, "; ".join(problems) or label)
     return certs
 
@@ -364,6 +370,8 @@ def report(gate: Gate, summary: Path) -> bool:
         identity.extend([f"Saved APK: {artifact.path}", f"SHA-256: {artifact.digest}",
                          f"Signer SHA-256: {', '.join(sorted(artifact.signers))}",
                          f"Version: {artifact.version}", f"Bytes: {artifact.size}"])
+        if artifact.mapping_digest:
+            identity.append(f"Mapping SHA-256: {artifact.mapping_digest}")
         try:
             if hashlib.sha256(artifact.path.read_bytes()).hexdigest() != artifact.digest:
                 raise ValueError("saved APK SHA-256 mismatch")
