@@ -7,7 +7,7 @@ import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.Composable
 
 @Composable
-actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
+internal actual fun RegisterBackHandler(enabled: Boolean, onBack: () -> Unit) {
     BackHandler(enabled = enabled, onBack = onBack)
 }
 

@@ -230,8 +230,8 @@ private fun AppContent(
     val downloads by container.heartedAudio.downloads.collectAsState()
     val currentTrack by playbackChromeTrack(container.player.nowPlaying)
     val queue by container.player.queueState.collectAsState()
-    DisposableEffect(sheet, currentTrack != null) {
-        onDispose { sheet?.mini = null }
+    LaunchedEffect(sheet, currentTrack != null) {
+        if (currentTrack == null) sheet?.mini = null
     }
     val appReady by container.ready.collectAsState()
     val recentlyPlayed by container.library.recentlyPlayed.collectAsState()
@@ -721,9 +721,10 @@ internal fun rememberPlayerSheet(width: Dp, height: Dp, playerOpen: MutableState
     val tokens = LocalSkinTokens.current
     val pixels = with(LocalDensity.current) { height.toPx().coerceAtLeast(1f) }
     val safeTop = WindowInsets.safeDrawing.getTop(LocalDensity.current)
-    val sheet = remember(width, pixels, tokens.skin, safeTop) {
+    val bar = remember(width, pixels) { PlayerBarMeasurements() }
+    val sheet = remember(width, height, pixels, tokens, safeTop) {
         PlayerSheetState(
-            pixels, playerOpen, scope, tokens, safeTop,
+            pixels, playerOpen, scope, tokens, safeTop, bar,
             shortWindow = width >= DesktopNarrowMaxWidth && height < 600.dp,
         )
     }

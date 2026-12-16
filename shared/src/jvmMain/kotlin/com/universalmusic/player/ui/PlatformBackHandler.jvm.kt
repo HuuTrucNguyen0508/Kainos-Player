@@ -12,7 +12,7 @@ internal interface BackHost {
 internal val LocalBackHost = compositionLocalOf<BackHost?> { null }
 
 @Composable
-actual fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) {
+internal actual fun RegisterBackHandler(enabled: Boolean, onBack: () -> Unit) {
     LocalBackHost.current?.plain(enabled, onBack)
 }
 

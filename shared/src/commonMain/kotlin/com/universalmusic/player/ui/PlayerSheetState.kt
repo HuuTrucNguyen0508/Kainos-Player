@@ -19,6 +19,11 @@ import kotlinx.coroutines.launch
 internal fun playerLayoutBand(width: Dp, android: Boolean) =
     if (android && width < DesktopWideMinWidth) DesktopLayoutBand.Narrow else desktopLayoutBand(width)
 
+internal class PlayerBarMeasurements {
+    var cover by mutableStateOf<Rect?>(null)
+    var height by mutableIntStateOf(0)
+}
+
 /** Offsets and velocities are positive downwards. Only a committed destination survives resize. */
 internal class PlayerSheetState(
     private val height: Float,
@@ -26,6 +31,7 @@ internal class PlayerSheetState(
     private val scope: CoroutineScope,
     private val tokens: SkinTokens,
     private val safeTop: Int = 0,
+    val bar: PlayerBarMeasurements = PlayerBarMeasurements(),
     val shortWindow: Boolean = false,
 ) {
     private val back = PredictiveBackState<String>()
@@ -33,20 +39,19 @@ internal class PlayerSheetState(
         true at 0f
         false at travel
     }
-    private val drag = AnchoredDraggableState(open.value, anchors(height))
+    private fun distance(cover: Rect?) = cover?.top?.minus(safeTop)?.takeIf { it > 0f } ?: height
+    private val drag = AnchoredDraggableState(open.value, anchors(distance(bar.cover)))
     private val travel get() = drag.anchors.positionOf(false)
     private var settling by mutableStateOf<Job?>(null)
     var intent = 0L
         private set
     var dragging = false
         private set
-    var barHeight by mutableIntStateOf(0)
-    private var cover by mutableStateOf<Rect?>(null)
     var mini: Rect?
-        get() = cover
+        get() = bar.cover
         set(value) {
-            cover = value
-            val distance = value?.top?.minus(safeTop)?.takeIf { it > 0f } ?: height
+            bar.cover = value
+            val distance = distance(value)
             if (travel == distance) return
             val progress = fraction
             drag.updateAnchors(anchors(distance), open.value)

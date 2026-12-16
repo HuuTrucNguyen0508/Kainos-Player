@@ -90,7 +90,7 @@ internal class PlayerSheetLayout(val state: PlayerSheetState) {
     }
 }
 
-internal fun Modifier.slideBar(sheet: PlayerSheetState?) = if (sheet == null) this else onSizeChanged { sheet.barHeight = it.height }.drawWithContent {
+internal fun Modifier.slideBar(sheet: PlayerSheetState?) = if (sheet == null) this else onSizeChanged { sheet.bar.height = it.height }.drawWithContent {
     // Keep the pointer coordinate space and Scaffold's measured bottom inset fixed.
     translate(top = size.height * sheet.fraction) { this@drawWithContent.drawContent() }
 }
@@ -129,7 +129,9 @@ internal fun PlayerLayers(
         val background = if (sheet == null) Modifier else Modifier
             .layerAccess(!sheet.visible && !queueOpen)
             .graphicsLayer { alpha = if (queueOpen) 0f else 1f - sheet.fraction }
-        scaffold(background)
+        CompositionLocalProvider(LocalBackEnabled provides (sheet == null || (!sheet.visible && !queueOpen))) {
+            scaffold(background)
+        }
         if (sheet == null) return@Box
         val focus = LocalFocusManager.current
         LaunchedEffect(sheet.visible, queueOpen) {
@@ -146,7 +148,7 @@ internal fun PlayerLayers(
             val safeBottom = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
             Box(
                 Modifier.matchParentSize().offset {
-                    val lift = if (queueOpen) 0f else (sheet.barHeight - safeBottom).coerceAtLeast(0) * (1f - sheet.fraction)
+                    val lift = if (queueOpen) 0f else (sheet.bar.height - safeBottom).coerceAtLeast(0) * (1f - sheet.fraction)
                     IntOffset(0, -lift.roundToInt())
                 },
                 content = notice,
