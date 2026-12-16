@@ -45,12 +45,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,9 +61,6 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import coil3.size.Precision
-import kotlinx.coroutines.delay
-import com.universalmusic.player.platform.isNetworkAvailable
-import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.data.library.requiresNetworkToPlay
@@ -69,12 +69,17 @@ import com.universalmusic.player.domain.model.Artwork
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.platform.isNetworkAvailable
+import com.universalmusic.player.ui.PlayerSheetState
+import com.universalmusic.player.ui.miniGestures
+import com.universalmusic.player.ui.screens.legendStateWord
 import com.universalmusic.player.ui.theme.AccentUse
 import com.universalmusic.player.ui.theme.Accents
+import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.Skin
-import com.universalmusic.player.ui.screens.legendStateWord
 import com.universalmusic.player.ui.theme.providerColor
+import kotlinx.coroutines.delay
 
 @Composable
 private fun rowShape(): Shape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal)
@@ -457,7 +462,7 @@ fun AlbumRow(
  * a round play button, and the skin's compact seek drawing along the top edge.
  */
 @Composable
-fun MiniPlayerBar(
+internal fun MiniPlayerBar(
     title: String,
     artist: String,
     artwork: Artwork?,
@@ -471,10 +476,16 @@ fun MiniPlayerBar(
     buffering: Boolean = false,
     modifier: Modifier = Modifier,
     durationMs: Long? = null,
+    sheet: PlayerSheetState? = null,
+    onPrevious: (() -> Unit)? = null,
+    onCoverBounds: (Rect) -> Unit = {},
 ) {
+    var buttons by remember { mutableStateOf<Rect?>(null) }
+    val card = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
+    val gestures = if (sheet == null) card else card.miniGestures(sheet, { buttons }, onPrevious, onNext.takeIf { canSkipNext })
     val palette = LocalKainosPalette.current
     val scheme = MaterialTheme.colorScheme
-    Slip(modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), onClick = onOpen) {
+    Slip(modifier = gestures, onClick = onOpen) {
         // Same album light as Now Playing, as a quiet wash under the cover.
         val light by rememberAlbumLight(artwork?.url)
         Column(Modifier.fillMaxWidth().albumLightStrip(light, palette.isDark)) {
@@ -483,7 +494,7 @@ fun MiniPlayerBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ArtworkImage(
-                    artwork, title, Modifier.size(44.dp),
+                    artwork, title, Modifier.size(44.dp).onGloballyPositioned { onCoverBounds(it.boundsInRoot()) },
                     shape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal),
                     retainWhileLoading = true,
                 )
@@ -503,25 +514,30 @@ fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Surface(
-                    onClick = onToggle,
-                    shape = LocalSkinTokens.current.rounding.full,
-                    color = scheme.primaryContainer,
-                    contentColor = scheme.onPrimaryContainer,
-                    border = BorderStroke(1.dp, palette.rule),
-                    modifier = Modifier.size(40.dp),
+                Row(
+                    Modifier.onGloballyPositioned { buttons = it.boundsInRoot() },
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val showPause = isPlaying || buffering
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            if (showPause) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (showPause) "Pause" else "Play",
-                            modifier = Modifier.size(20.dp),
-                        )
+                    Surface(
+                        onClick = onToggle,
+                        shape = LocalSkinTokens.current.rounding.full,
+                        color = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer,
+                        border = BorderStroke(1.dp, palette.rule),
+                        modifier = Modifier.size(if (sheet == null) 40.dp else 48.dp),
+                    ) {
+                        val showPause = isPlaying || buffering
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                if (showPause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (showPause) "Pause" else "Play",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
-                }
-                IconButton(onClick = onNext, enabled = canSkipNext) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next")
+                    IconButton(onClick = onNext, enabled = canSkipNext) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Next")
+                    }
                 }
             }
             if (buffering) {

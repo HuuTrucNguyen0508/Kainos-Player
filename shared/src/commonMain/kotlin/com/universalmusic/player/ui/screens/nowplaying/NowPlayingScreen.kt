@@ -1,33 +1,22 @@
 package com.universalmusic.player.ui.screens
 
-import androidx.compose.ui.text.AnnotatedString
-import kotlinx.coroutines.launch
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
-import com.universalmusic.player.domain.model.Track
-import com.universalmusic.player.ui.components.skinGround
-import com.universalmusic.player.ui.components.skinAlbumLight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,20 +37,37 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
-import com.universalmusic.player.ui.theme.LocalKainosPalette
+import androidx.compose.ui.unit.toSize
 import com.universalmusic.player.app.AppContainer
+import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.SleepTimerMode
 import com.universalmusic.player.domain.playback.friendlyPlaybackMessage
-import com.universalmusic.player.ui.components.albumLight
+import com.universalmusic.player.ui.LocalPlayerSheet
 import com.universalmusic.player.ui.components.rememberAlbumLight
+import com.universalmusic.player.ui.components.skinAlbumLight
+import com.universalmusic.player.ui.components.skinGround
+import com.universalmusic.player.ui.theme.LocalKainosPalette
+import com.universalmusic.player.ui.theme.LocalSkinTokens
+import com.universalmusic.player.ui.theme.Skin
+import kotlinx.coroutines.launch
 
 @Composable
 fun NowPlayingScreen(
@@ -75,6 +81,8 @@ fun NowPlayingScreen(
     closeIcon: ImageVector = Icons.Default.KeyboardArrowDown,
 ) {
     // The shared song menu, and the album and artist links; without it the title is plain.
+    val sheet = LocalPlayerSheet.current
+    val detailsReady = sheet?.detailsReady ?: true
     val trackActions = LocalTrackActions.current
     val scope = rememberCoroutineScope()
     val presenter = remember(container) { NowPlayingPresenter.from(container, scope) }
@@ -97,7 +105,6 @@ fun NowPlayingScreen(
     // The glow is centred on wherever the cover actually sits (phone, desktop pane, scrolled details).
     var screenBounds by remember { mutableStateOf<Rect?>(null) }
     var artBounds by remember { mutableStateOf<Rect?>(null) }
-    val lightCenter = albumLightCenter(screenBounds, artBounds)
     val horizontalPad = if (compact) 16.dp else 20.dp
     val availability = visibleAvailability(ui.availability)
 
@@ -105,11 +112,12 @@ fun NowPlayingScreen(
         Modifier
             .fillMaxSize()
             .skinGround()
-            .onGloballyPositioned { screenBounds = it.boundsInRoot() }
-            .skinAlbumLight(albumLight, lightCenter.x, lightCenter.y)
-            .safeDrawingPadding(),
+            .onGloballyPositioned {
+                screenBounds = if (sheet == null) it.boundsInRoot() else Rect(Offset.Zero, it.size.toSize())
+            },
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        PlayerLight(albumLight, screenBounds, artBounds)
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val shortScreen = maxHeight < 640.dp
             // Tall enough: the first screen holds artwork, transport, secondary actions, and the
             // provider/quality footer, with artwork absorbing spare height. Availability, audio
@@ -130,6 +138,9 @@ fun NowPlayingScreen(
             }
 
             val scrollState = rememberScrollState()
+            LaunchedEffect(sheet?.state?.visible) {
+                if (sheet != null && !sheet.state.visible) scrollState.scrollTo(0)
+            }
             // Expanded details and diagnostics live below the first screen; bring them into view.
             LaunchedEffect(showAudioDetails, showErrorDiagnostics) {
                 if (showAudioDetails || showErrorDiagnostics) {
@@ -202,7 +213,7 @@ fun NowPlayingScreen(
                     onToggleShuffle = presenter::toggleShuffle,
                     onOpenQueue = onOpenQueue,
                     onOpenSleepTimer = { showSleepTimerDialog = true },
-                    equalizerAvailable = ui.equalizerLocation != null,
+                    equalizerAvailable = detailsReady && ui.equalizerLocation != null,
                     equalizerOn = settings.perTrackEqualizer,
                     onOpenEqualizer = { showEqualizer = true },
                     primaryModifier = primary,
@@ -428,7 +439,7 @@ fun NowPlayingScreen(
                                 expand = pinControls,
                                 compact = compact,
                                 light = albumLight,
-                                onArtPositioned = { artBounds = it },
+                                onArtPositioned = { if (sheet == null) artBounds = it },
                                 onSend = container.remoteControl::send,
                                 onPlayHere = { container.remoteControl.playHere() },
                             )
@@ -441,7 +452,7 @@ fun NowPlayingScreen(
                             expand = pinControls,
                             compact = compact,
                             light = albumLight,
-                            onPositioned = { artBounds = it },
+                            onPositioned = { if (sheet == null) artBounds = it },
                         )
 
                         Spacer(Modifier.height(if (compact) 18.dp else 24.dp))
@@ -450,13 +461,13 @@ fun NowPlayingScreen(
                     }
                 }
 
-                if (remoteDevice != null) {
+                if (detailsReady && remoteDevice != null) {
                     RemoteQueue(
                         device = remoteDevice,
                         enabled = remoteDevice.connected && remoteDevice.hasPlayer && !remote.transferring,
                         onSend = container.remoteControl::send,
                     )
-                } else {
+                } else if (detailsReady) {
                     detailSection()
                 }
 
@@ -487,7 +498,7 @@ fun NowPlayingScreen(
             )
         }
 
-        if (showEqualizer && equalizerLocation != null) {
+        if (detailsReady && showEqualizer && equalizerLocation != null) {
             EqualizerDialog(
                 location = equalizerLocation,
                 title = track?.title.orEmpty(),
@@ -528,6 +539,29 @@ private val BandTransportMaxWidth = 880.dp
 private val BandPrimaryTransportWidth = 360.dp
 private val BandSecondaryActionsWidth = 480.dp
 private val BandDetailColumnWidth = 360.dp
+
+@Composable
+internal fun PlayerLight(light: Color, screen: Rect?, art: Rect?) {
+    val sheet = LocalPlayerSheet.current
+    if (sheet == null) {
+        val center = albumLightCenter(screen, art)
+        Box(Modifier.fillMaxSize().skinAlbumLight(light, center.x, center.y))
+    } else if (LocalSkinTokens.current.skin == Skin.FOLIO) {
+        val dark = LocalKainosPalette.current.isDark
+        Box(Modifier.fillMaxSize().movingAlbumLight(light, dark) { albumLightCenter(screen, sheet.cover()) })
+    }
+}
+
+// Match Folio's albumLight falloff while moving only the shader origin during a drag.
+private fun Modifier.movingAlbumLight(light: Color, dark: Boolean, center: () -> Offset) = drawWithCache {
+    val opacity = if (dark) .55f else .45f
+    val colors = listOf(1f, .844f, .5f, .156f, 0f).map { light.copy(alpha = opacity * it) }
+    val radius = size.maxDimension * .75f
+    onDrawBehind {
+        val point = center()
+        drawRect(Brush.radialGradient(colors, Offset(size.width * point.x, size.height * point.y), radius))
+    }
+}
 
 private fun albumLightCenter(screen: Rect?, art: Rect?): Offset {
     if (screen == null || art == null || screen.width <= 0f || screen.height <= 0f) {
