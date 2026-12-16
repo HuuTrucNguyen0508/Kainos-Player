@@ -3,6 +3,7 @@ package com.universalmusic.player.ui.components
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -31,6 +32,7 @@ import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.imageio.ImageIO
+import org.jetbrains.skia.Bitmap
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -78,7 +80,6 @@ class PlayerArtworkTest {
                     }
                 }
                 repeat(24) { render() }
-                println("skip $index ${results.map { it.dataSource }}")
                 assertEquals(count, results.size)
                 results.clear()
             }
@@ -90,11 +91,60 @@ class PlayerArtworkTest {
         }
     }
 
+    @Test fun cachedCoverIsVisibleOnFirstFrameAfterReopen() = redCoverScene { visible, _, frame ->
+        withTimeout(5000) { while (frame(true) != 0xff0000) delay(10) }
+        visible.value = false
+        frame(true)
+        visible.value = true
+        repeat(16) { assertEquals(0xff0000, frame(true), "Reopened frame $it") }
+    }
+
+    @Test fun fadingTileKeepsItsSeed() = redCoverScene { _, label, frame ->
+        val tile = frame(true)
+        withTimeout(5000) { while (frame(true) == tile) delay(10) }
+        val blend = frame(false)
+        assertTrue(blend != 0xff0000)
+        label.value = "Track B"
+        assertEquals(blend, frame(false), "Label changed the outgoing tile")
+    }
+
+    private fun redCoverScene(
+        check: suspend (MutableState<Boolean>, MutableState<String>, (Boolean) -> Int) -> Unit,
+    ) = runBlocking {
+        val red = cover(0xff0000)
+        val context = PlatformContext.INSTANCE
+        val previous = SingletonImageLoader.get(context)
+        val loader = ImageLoader.Builder(context).build()
+        SingletonImageLoader.setUnsafe(loader)
+        val scene = ImageComposeScene(160, 160)
+        val visible = mutableStateOf(true)
+        var time = 0L
+        val label = mutableStateOf("Track")
+        fun frame(advance: Boolean) = scene.render(if (advance) time.also { time += 16_000_000 } else time - 16_000_000).use { image ->
+            Bitmap.makeFromImage(image).use { it.getColor(40, 40) and 0xffffff }
+        }
+        try {
+            val art = Artwork(red.toURI().toString())
+            scene.setContent {
+                if (visible.value) ArtworkImage(art, label.value, Modifier.size(160.dp),
+                    precision = Precision.EXACT, retainWhileLoading = true)
+            }
+            check(visible, label, ::frame)
+        } finally {
+            scene.close()
+            SingletonImageLoader.setUnsafe(previous)
+            loader.shutdown()
+            red.delete()
+        }
+    }
+
+    @Test fun interruptedFadeKeepsBothColors() = transitions(Precision.EXACT, 160, interrupt = true)
+
     @Test fun fullCover() = transitions(Precision.EXACT, 160)
     @Test fun miniCover() = transitions(null, 44)
     @Test fun zeroDuration() = transitions(Precision.EXACT, 160, snap = true)
 
-    private fun transitions(precision: Precision?, size: Int, snap: Boolean = false) {
+    private fun transitions(precision: Precision?, size: Int, snap: Boolean = false, interrupt: Boolean = false) {
         val red = cover(0xff0000)
         val blue = cover(0x0000ff)
         val green = cover(0x00ff00)
@@ -170,6 +220,16 @@ class PlayerArtworkTest {
                     val blend = pixel()
                     assertTrue(blend and 0xff > 0 && blend shr 16 > 0, "Warm skip must blend red and blue")
                 }
+                if (interrupt) {
+                    show(blue.toURI().toString())
+                    repeat(3) {
+                        frame()
+                        val color = pixel()
+                        assertTrue(color and 0xff > 0 && color shr 16 > 0, "Skip dropped a layer at frame $it")
+                    }
+                    settle(0x0000ff)
+                    return@runDesktopComposeUiTest
+                }
                 settle(0xff0000)
                 stale.complete(Unit)
                 label.value = "Repeated"
@@ -178,10 +238,16 @@ class PlayerArtworkTest {
                 assertEquals(4, requests.size)
                 show(null)
                 val missing = pixel()
+                assertTrue(missing != 0xff0000, "Missing art must clear the cover immediately")
                 show(red.toURI().toString())
                 settle(0xff0000)
                 show(red.toURI().toString() + ".missing")
-                settle(missing)
+                val deadline = mainClock.currentTime + 400
+                waitUntil(timeoutMillis = 5000) {
+                    if (pixel() != missing && mainClock.currentTime + 16 < deadline) frame()
+                    pixel() == missing || mainClock.currentTime + 16 >= deadline
+                }
+                assertEquals(missing, pixel(), "Failed art must clear before retention expires")
             }
         } finally {
             SingletonImageLoader.setUnsafe(previous)
