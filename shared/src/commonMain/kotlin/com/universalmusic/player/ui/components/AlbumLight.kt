@@ -108,7 +108,8 @@ fun rememberAlbumLight(artworkUrl: String?): State<Color> {
     val tint = rememberArtworkTint(artworkUrl)
     val dark = LocalKainosPalette.current.isDark
     val target = remember(tint, scheme, dark) { albumLightColor(tint ?: scheme.primary, scheme, dark) }
-    return animateColorAsState(target, animationSpec = tween(durationMillis = 700), label = "albumLight")
+    val motion = LocalSkinTokens.current.motion.slowEffects
+    return animateColorAsState(target, tween(motion.durationMs, easing = motion.easing), label = "albumLight")
 }
 
 /** Soft pool of [light] centered behind the cover at ([centerX], [centerY]) fractions of the area. */
