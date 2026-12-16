@@ -207,7 +207,7 @@ class QueueGesturesTest {
             val ids = listOf("small", "large")
             setContent {
                 val list = rememberLazyListState()
-                val edits = rememberEditableTrackList(list)
+                val edits = rememberEditableTrackList(list, ids.size)
                 val modifier = edits.gestures(ids) { from, to -> commands += "move $from $to" }
                 LazyColumn(modifier, state = list) {
                     items(2, key = { ids[edits.previewIndex(it)] }) { slot ->
@@ -243,6 +243,16 @@ class QueueGesturesTest {
         show()
         handle(4).performTouchInput { down(center); moveBy(Offset(0f, -150f)) }
         runOnIdle { queue.clearUpcoming() }
+        waitForIdle()
+        onRoot().performTouchInput { up() }
+        waitForIdle()
+        assertTrue(commands.isEmpty())
+    }
+
+    @Test fun removingOneEarlierSongWhileHoldingTheLastRowDoesNotPreviewPastTheEnd() = runDesktopComposeUiTest(width = 400, height = 850) {
+        show()
+        handle(4).performTouchInput { down(center); moveBy(Offset(0f, -150f)) }
+        runOnIdle { queue.remove("entry-0") }
         waitForIdle()
         onRoot().performTouchInput { up() }
         waitForIdle()

@@ -236,9 +236,10 @@ internal class EditableTrackList(
 }
 
 @Composable
-internal fun rememberEditableTrackList(list: LazyListState): EditableTrackList {
+internal fun rememberEditableTrackList(list: LazyListState, itemCount: Int): EditableTrackList {
     val feedback = LocalHapticFeedback.current
-    return remember(list, feedback) { EditableTrackList(list, feedback) }
+    // Lazy keys are evaluated before pointer cancellation. Never preview old slots in a shorter list.
+    return remember(list, feedback, itemCount) { EditableTrackList(list, feedback) }
 }
 
 @Composable

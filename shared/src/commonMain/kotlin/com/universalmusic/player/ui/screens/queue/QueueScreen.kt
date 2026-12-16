@@ -192,7 +192,7 @@ internal fun QueueContent(
                 "Play a track or add one from Search or Library.",
             )
         } else {
-            val edits = rememberEditableTrackList(listState)
+            val edits = rememberEditableTrackList(listState, state.ids.size)
             val gestures = edits.gestures(state.ids) { from, to ->
                 if (presenter.drop(state.ids, from, to)) undo = null
             }
