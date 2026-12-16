@@ -512,7 +512,7 @@ internal fun MiniPlayerBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        listOfNotNull(artist, providerLabel).joinToString(", "),
+                        listOfNotNull(artist, providerLabel).filter { it.isNotBlank() }.joinToString(", "),
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,

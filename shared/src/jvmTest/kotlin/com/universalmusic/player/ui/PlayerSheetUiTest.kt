@@ -32,6 +32,7 @@ import androidx.compose.runtime.tooling.ObservableComposition
 import androidx.compose.runtime.tooling.setObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -473,6 +474,31 @@ class PlayerSheetUiTest {
                 }
             }
         }
+    }
+
+    @Test fun draggingTheSheetDoesNotRedrawStaticLibraryContent() = runDesktopComposeUiTest(width = 400, height = 500) {
+        lateinit var sheet: PlayerSheetState
+        var draws = 0
+        setContent {
+            sheet = rememberPlayerSheet(400.dp, 500.dp, remember { mutableStateOf(false) })
+            PlayerLayers(sheet, false, {}, {}, {}) { modifier ->
+                Box(modifier.fillMaxSize().drawBehind { draws++ })
+            }
+        }
+        runOnIdle { sheet.move(-150f) }
+        onRoot().captureToImage()
+        val initial = draws
+        assertTrue(initial > 0)
+        repeat(4) {
+            runOnIdle { sheet.move(-35f) }
+            onRoot().captureToImage()
+        }
+        assertEquals(initial, draws)
+    }
+
+    @Test fun missingArtistLeavesOnlyTheSourceInTheMiniPlayer() = runComposeUiTest {
+        setContent { MiniPlayerBar("Song", "", null, false, "Local library", {}, {}, {}) }
+        onNodeWithText("Local library", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun halfwayDragClipsLibraryAndFadesMiniOnce() = runDesktopComposeUiTest(width = 400, height = 500) {

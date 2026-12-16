@@ -139,6 +139,8 @@ internal fun PlayerLayers(
                     else clipRect(bottom = sheet.translation) { this@drawWithContent.drawContent() }
                 }
             }
+            // Only the clip changes on each drag frame. Reuse the screen underneath it.
+            .graphicsLayer()
         CompositionLocalProvider(LocalBackEnabled provides (sheet == null || (!sheet.handlesBack && !queueOpen))) {
             scaffold(background)
         }
