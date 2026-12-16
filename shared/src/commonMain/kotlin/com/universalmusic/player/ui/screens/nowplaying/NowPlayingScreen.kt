@@ -183,10 +183,12 @@ fun NowPlayingScreen(
                 }
             }
             val progressBlock: @Composable ColumnScope.() -> Unit = {
-                NowPlayingProgress(
-                    nowPlaying = presenter.nowPlaying,
-                    onSeek = presenter::seekTo,
-                )
+                WhilePlayerVisible {
+                    NowPlayingProgress(
+                        nowPlaying = presenter.nowPlaying,
+                        onSeek = presenter::seekTo,
+                    )
+                }
             }
             val transportBlock: @Composable (primary: Modifier, secondary: Modifier) -> Unit = { primary, secondary ->
                 NowPlayingTransport(
@@ -428,17 +430,19 @@ fun NowPlayingScreen(
 
                     if (remoteDevice != null) {
                         key(remoteDevice.deviceId) {
-                            RemoteNowPlaying(
-                                device = remoteDevice,
-                                transferring = remote.transferring,
-                                artMax = artMax,
-                                expand = pinControls,
-                                compact = compact,
-                                light = albumLight,
-                                onArtPositioned = { if (sheet == null) artBounds = it },
-                                onSend = container.remoteControl::send,
-                                onPlayHere = { container.remoteControl.playHere() },
-                            )
+                            WhilePlayerVisible {
+                                RemoteNowPlaying(
+                                    device = remoteDevice,
+                                    transferring = remote.transferring,
+                                    artMax = artMax,
+                                    expand = pinControls,
+                                    compact = compact,
+                                    light = albumLight,
+                                    onArtPositioned = { if (sheet == null) artBounds = it },
+                                    onSend = container.remoteControl::send,
+                                    onPlayHere = { container.remoteControl.playHere() },
+                                )
+                            }
                         }
                     } else {
                         NowPlayingArtwork(
@@ -537,7 +541,12 @@ private val BandSecondaryActionsWidth = 480.dp
 private val BandDetailColumnWidth = 360.dp
 
 @Composable
-private fun PlayerLight(light: Color, screen: Rect?, art: Rect?) {
+internal fun WhilePlayerVisible(content: @Composable () -> Unit) {
+    content()
+}
+
+@Composable
+internal fun PlayerLight(light: Color, screen: Rect?, art: Rect?) {
     val center = albumLightCenter(screen, LocalPlayerSheet.current?.cover() ?: art)
     Box(Modifier.fillMaxSize().skinAlbumLight(light, center.x, center.y))
 }

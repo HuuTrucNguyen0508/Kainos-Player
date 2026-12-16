@@ -15,10 +15,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.ExperimentalComposeRuntimeApi
+import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.RecomposeScope
+import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.tooling.CompositionObserver
+import androidx.compose.runtime.tooling.ObservableComposition
+import androidx.compose.runtime.tooling.setObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -56,12 +63,16 @@ import com.universalmusic.player.domain.matching.track
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.playback.DefaultSourceResolver
+import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.domain.playback.PlayerSession
 import com.universalmusic.player.ui.components.MiniPlayerBar
 import com.universalmusic.player.ui.navigation.AppDestination
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.NowPlayingArtworkFrame
+import com.universalmusic.player.ui.screens.NowPlayingProgress
+import com.universalmusic.player.ui.screens.PlayerLight
+import com.universalmusic.player.ui.screens.WhilePlayerVisible
 import com.universalmusic.player.ui.theme.KainosTheme
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.skinTokens
@@ -237,6 +248,69 @@ class PlayerSheetUiTest {
             events.plain.single().invoke()
             assertTrue(!scanning)
         }
+    }
+
+    @Test fun closedSheetStopsProgressUntilVisible() = runComposeUiTest {
+        val playback = MutableStateFlow(NowPlayingState())
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) })
+            PlayerLayers(sheet, false, player = {
+                WhilePlayerVisible { NowPlayingProgress(playback) {} }
+            }, queue = {}, notice = {}, scaffold = {})
+        }
+        runOnIdle {
+            assertEquals(0, playback.subscriptionCount.value)
+            sheet.move(-200f)
+        }
+        runOnIdle {
+            assertEquals(1, playback.subscriptionCount.value)
+            sheet.release(2000f)
+        }
+        runOnIdle { assertEquals(0, playback.subscriptionCount.value) }
+    }
+
+    @OptIn(ExperimentalComposeRuntimeApi::class, InternalComposeApi::class)
+    @Test fun albumLightMovesWithoutRecomposingDuringDrag() = runComposeUiTest {
+        var compositions = 0
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            val composition = currentComposer.composition
+            DisposableEffect(composition) {
+                val handle = composition.setObserver(object : CompositionObserver {
+                    override fun onBeginComposition(composition: ObservableComposition) { compositions++ }
+                    override fun onScopeEnter(scope: RecomposeScope) {}
+                    override fun onReadInScope(scope: RecomposeScope, value: Any) {}
+                    override fun onScopeExit(scope: RecomposeScope) {}
+                    override fun onEndComposition(composition: ObservableComposition) {}
+                    override fun onScopeInvalidated(scope: RecomposeScope, value: Any?) {}
+                    override fun onScopeDisposed(scope: RecomposeScope) {}
+                })
+                onDispose { handle?.dispose() }
+            }
+            sheet = rememberPlayerSheet(500.dp, 500.dp, remember { mutableStateOf(false) })
+            Box(Modifier.size(500.dp)) {
+                PlayerLayers(sheet, false, player = {
+                    PlayerLight(Color.Blue, Rect(0f, 0f, 500f, 500f), null)
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        NowPlayingArtworkFrame("Cover", null, Color.Blue, Modifier.size(200.dp))
+                    }
+                }, queue = {}, notice = {}, scaffold = {})
+            }
+        }
+        runOnIdle {
+            sheet.mini = Rect(20f, 400f, 60f, 440f)
+            sheet.move(-100f)
+        }
+        waitForIdle()
+        val before = compositions
+        repeat(5) {
+            runOnIdle { sheet.move(-40f) }
+            mainClock.advanceTimeByFrame()
+        }
+        waitForIdle()
+        assertTrue(before > 0)
+        assertEquals(0, compositions - before)
     }
 
     @Test fun glassShowsOnlyTheTopLayer() = runComposeUiTest {
