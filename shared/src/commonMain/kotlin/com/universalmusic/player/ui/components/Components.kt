@@ -397,10 +397,11 @@ fun MiniPlayerBar(
                     border = BorderStroke(1.dp, palette.rule),
                     modifier = Modifier.size(40.dp),
                 ) {
+                    val showPause = isPlaying || buffering
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            if (showPause) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (showPause) "Pause" else "Play",
                             modifier = Modifier.size(20.dp),
                         )
                     }
