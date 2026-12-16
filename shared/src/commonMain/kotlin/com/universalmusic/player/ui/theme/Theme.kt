@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -17,6 +18,7 @@ import com.universalmusic.player.data.settings.FolioTint
 import com.universalmusic.player.data.settings.SkinChoice
 import com.universalmusic.player.data.settings.ThemeMode
 import com.universalmusic.player.platform.platformLabel
+import com.universalmusic.player.ui.DesktopWideMinWidth
 
 val LocalKainosPalette = staticCompositionLocalOf { folioPalette(FolioTint.FOLIO, false) }
 val LocalSkinTokens = staticCompositionLocalOf { skinTokens(Skin.FOLIO) }
@@ -62,16 +64,25 @@ fun resolveTheme(
 
 @Composable
 fun KainosTheme(settings: AppSettings, content: @Composable () -> Unit) {
+    KainosTheme(settings, platformLabel(), content)
+}
+
+@Composable
+internal fun KainosTheme(settings: AppSettings, platform: String, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
     val source = remember(scope) { watchCaelestiaScheme(scope) }
     val scheme by source.collectAsState()
     val desktopSource = remember(scope) { watchDesktopLook(scope) }
     val desktop by desktopSource.collectAsState()
-    val resolved = resolveTheme(settings, isSystemInDarkTheme(), scheme, desktopEnv = desktop.skin)
+    val resolved = resolveTheme(settings, isSystemInDarkTheme(), scheme, platform, desktop.skin)
     val density = LocalDensity.current
     val spacing = remember(density) { nyxSpacing(density) }
-    val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val phone = usesPhoneTypography(width)
+    val phone = if (platform == "Android") {
+        val window = LocalWindowInfo.current
+        remember(window, density) {
+            derivedStateOf { with(density) { window.containerSize.width.toDp() < DesktopWideMinWidth } }
+        }.value
+    } else false
     val tokens = remember(resolved.skin, spacing.cell, phone) { skinTokens(resolved.skin, spacing.cell, phone) }
     CompositionLocalProvider(LocalDesktopWallpaper provides desktop.wallpaper) {
         KainosTheme(resolved.palette, tokens, resolved.followsCaelestia, content)
