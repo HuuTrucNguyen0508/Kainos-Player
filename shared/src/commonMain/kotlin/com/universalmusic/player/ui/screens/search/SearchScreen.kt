@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.OnTabReselected
 import com.universalmusic.player.ui.components.SectionRule
 import com.universalmusic.player.ui.reportsTextInputFocus
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -66,6 +69,8 @@ internal fun SearchScreen(
     /** Album, artist and playlist pages opened from Search, over the results or beside them. */
     pages: CollectionStack,
     requestFocus: Boolean = false,
+    hosted: Boolean = false,
+    onFocused: () -> Unit = {},
     onOpenSettings: (SettingsTarget) -> Unit = {},
     openLink: (String) -> Unit = ::openUrl,
 ) {
@@ -75,18 +80,14 @@ internal fun SearchScreen(
     val result = state.result
     val error = state.error
     val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    OnTabReselected { listState.requestScrollToItem(0) }
     val focusRequester = remember { FocusRequester() }
     val spotify = state.spotify
     val youtube = state.youtube
     val downloads = state.downloads
-    val openPages by pages.stack.collectAsState()
+    val openPages = if (hosted) emptyList() else pages.stack.collectAsState().value
 
-    LaunchedEffect(requestFocus) {
-        if (requestFocus) {
-            runCatching { focusRequester.requestFocus() }
-        }
-    }
-
+    var focusPending by remember(requestFocus) { mutableStateOf(requestFocus && openPages.isEmpty()) }
     val playlists = state.playlists
     val albums = state.albums
     val artists = state.artists
@@ -116,6 +117,13 @@ internal fun SearchScreen(
         if (open && !split) {
             collectionPage(width)
         } else Column(Modifier.fillMaxSize()) {
+            LaunchedEffect(focusPending) {
+                if (focusPending) {
+                    focusPending = false
+                    focusRequester.requestFocus()
+                    onFocused()
+                }
+            }
             val statuses = result?.providerStatuses?.mapValues { it.value.state }
                 ?: mapOf(
                     ProviderId.SPOTIFY to spotify,
