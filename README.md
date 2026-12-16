@@ -110,11 +110,13 @@ Playback uses a foreground media service. System pause, seek, skip, and Bluetoot
 
 ### Android releases
 
-Published releases are `kainos-player-linux-*.tar.gz` plus an Android debug APK, tagged `linux-android-YYYY-MM-DD`, and only when the owner asks. The debug APK stays the default until the owner has accepted the optimized build on the phone. Check a candidate with the release gate on an emulator:
+Published releases are `kainos-player-linux-*.tar.gz` plus an Android debug APK, tagged `linux-android-YYYY-MM-DD`, and only when the owner asks. The debug APK stays the default until the owner has accepted the optimized build on the phone. Check a candidate with the release gate on a disposable emulator. The gate clears app data.
 
 ```bash
 scripts/android-release-gate.py --serial emulator-5554
 ```
+
+For an optimized release, require a complete gate and phone acceptance of the same SHA-256. Use the saved APK beside the gate summary because instrumentation overwrites the build output.
 
 The app's version is in **Settings → Advanced**. An older version can't be installed over a newer one with a plain `install -r`, and a build signed by a different key can't update the app at all. See [androidApp/README.md](androidApp/README.md) for rollback and for adopting a release key without uninstalling.
 

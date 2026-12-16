@@ -7,14 +7,14 @@ idle RSS and is about 80% smaller. No release or physical-phone install was made
 
 ## Version
 
-`versionCode` is the commit count and `versionName` is the commit date, so
-`2026-11-01` matches the tag `linux-android-2026-11-01`. Both appear in
-**Settings → Advanced**. Override them with `-PkainosVersionCode` and
-`-PkainosVersionName`, for example for a second release on one day.
+Android uses `versionCode = schemaVersion * 100000 + commitCount`. The schema is
+one above the largest numbered SQLDelight migration. The low part must be 1 to
+99999. `-PkainosVersionCode` overrides **only the low part**. A shallow clone
+requires this override. Use full-history main for releases and verify the actual
+code because a rebase or squash can lower the count.
 
-A shallow clone counts only its fetched commits and yields a low code, so CI passes
-the override and the release gate rejects a code of 1. The count falls after a
-rebase or squash, so build shipped APKs from `main`.
+`versionName` defaults to the commit date and accepts `-PkainosVersionName`.
+Both values appear in **Settings → Advanced**.
 
 ## Rolling back
 
@@ -28,17 +28,23 @@ reinstalled with `-r`. Every row was run on the emulator (API 37).
 | Optimized | Debug or optimized rebuilt with a higher code | `adb install -r` | Works |
 | Rotated key | Debug certificate, same or higher code | `adb install -r` | Works only with rollback capability in the lineage |
 
-To leave an optimized build, build the known-good commit with a code above the
-installed one, then update normally. Debug and optimized both work:
+For recovery, check out a known-good commit with the **same database schema**
+and use the installed signing key. Read the full installed code from
+`adb -s "$serial" shell dumpsys package com.universalmusic.player` as `V`.
+Confirm the checkout schema equals `V / 100000` using integer division.
+Stop if the schema differs or there is no low part left.
 
 ```bash
-./gradlew :androidApp:assembleDebug -PkainosVersionCode=<installed + 1>
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+n=$((V % 100000 + 1))
+if [ "$n" -lt 100000 ]; then
+    ./gradlew :androidApp:assembleOptimized -PkainosVersionCode="$n"
+fi
 ```
 
-Commits before this scheme have no override, so edit their `versionCode` by hand.
-An older database schema still fails at launch with "Can't downgrade database";
-no data is lost, and installing a newer build recovers it. Never uninstall.
+Check the output with `aapt2 dump badging` and `apksigner verify --print-certs`.
+Require the installed package name, the same full signing certificate digest,
+and a full version code of `V + 1`. Only then update in place with
+`adb -s "$serial" install -r "$apk"`. Never uninstall or clear app data for recovery.
 
 ## Signing
 
@@ -145,10 +151,21 @@ app ops for one stage, then put all of it back. To run only them, in about two m
 ```bash
 scripts/android-release-gate.py --serial emulator-5554 --phone-paths androidApp/build/outputs/apk/optimized/androidApp-optimized.apk
 ```
-Commit regenerated profiles. Instrumented classes use `-PandroidTestTarget=optimized`,
-whose APK has extra test-only keep rules; only the smoke stage proves the shipped APK.
-Those runs overwrite `androidApp-optimized.apk`, so ship the verified copy the gate
-keeps beside its summary, or rebuild without `androidTestTarget`.
+
+Regenerate profiles on a disposable emulator as described in the
+[benchmark guide](../androidMacrobenchmark/README.md). Commit any changes before
+freezing the candidate. A repeat with `--skip-profile` requires separate evidence
+that the committed profiles match the generated files. Keep the report, mapping,
+APK and logs together. Instrumentation uses `-PandroidTestTarget=optimized`,
+which adds test keeps and overwrites the build output.
+
+For a requested optimized release, repeat the complete gate on clean, full-history
+main. Verify the SHA-256 of **the saved APK beside the summary** and record phone
+acceptance against that same digest. A changed digest requires fresh acceptance.
+Install-only and phone-path runs are partial. While checks remain open, debug
+stays the published default. Once accepted and explicitly requested, copy the
+saved file to `release/`, verify its digest again and publish it alongside the
+Linux archive as the official Latest release.
 
 ## Measured results, 2026-10-31
 

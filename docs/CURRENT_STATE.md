@@ -2,6 +2,19 @@
 
 What the app does today, what it does not do, and how each claim was checked. Updated 2026-11-28 for `main` at `d003e46` (release `linux-android-2026-11-28`); the per-track equalizer entries were added 2026-12-07 on branch `t3/per-track-equalizer`. This page is also the handover: owner decisions, logs and the checks are at the end. Dated history lives in git, review reports in `docs/reviews/`, and old handovers in `docs/handovers/`.
 
+## Android polish candidate · 2026-12-16
+
+The local candidate adds a draggable Now Playing sheet, swipe-to-skip, predictive
+Back previews, tab reselection, touch feedback, cover transitions and phone type
+sizes. Queue and editable Kainos playlists preview a drag until release and
+support swipe removal with Undo. Removing the playing Queue entry requires its
+menu. Provider playlists remain read-only. The playlist editor checks stored
+entry IDs before applying a move so a pending sync update can cancel the edit.
+
+Phone acceptance, release profiling and the complete emulator gate remain open.
+Debug remains the published default. See the [verification plan](plans/ios-polish.md)
+and [release instructions](../androidApp/README.md#release-gate).
+
 ## What works
 
 **First run.** Home asks where the listener's music lives and shows each source's real state, with one action that goes to the fix. Local files lead because they need no account. The screen leaves once music exists. Nothing blocks the rest of the app. There is no sample content.
