@@ -108,6 +108,7 @@ internal fun NowPlayingArtworkFrame(
                     shape = corner,
                     // INEXACT may reuse an unsampled thumbnail regardless of these larger bounds.
                     precision = Precision.EXACT,
+                    retainWhileLoading = true,
                 )
             }
         }

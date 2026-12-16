@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,11 +76,13 @@ fun ArtworkImage(
     seed: String = contentDescription,
     shape: Shape = artShape(),
     precision: Precision? = null,
+    retainWhileLoading: Boolean = false,
 ) {
     // Failed Coil loads used to leave a blank area; letter tile is only for null Artwork.
     // Treat load errors like missing art so Now Playing never shows an empty square.
     var loadFailed by remember(artwork?.url) { mutableStateOf(false) }
     if (artwork != null && !loadFailed) {
+        val previous = if (retainWhileLoading) remember { mutableStateOf<Painter?>(null) } else null
         val context = LocalPlatformContext.current
         val model = if (precision == null) artwork.url else remember(artwork.url, context, precision) {
             ImageRequest.Builder(context).data(artwork.url).precision(precision).build()
@@ -89,6 +92,8 @@ fun ArtworkImage(
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = modifier.clip(shape),
+            placeholder = previous?.value,
+            onSuccess = { previous?.value = it.painter },
             onError = { loadFailed = true },
         )
     } else {

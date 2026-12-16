@@ -320,18 +320,16 @@ fun NowPlayingScreen(
                 val bandArtMax = minOf(maxWidth * .3f, 360.dp)
                 val zoned = maxWidth >= NowPlayingBandZonesMinWidth
                 val bandArtwork: @Composable () -> Unit = {
-                    key(trackIdentity) {
-                        NowPlayingArtworkFrame(
-                            title = track?.title,
-                            artwork = track?.artwork,
-                            light = albumLight,
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .widthIn(max = bandArtMax)
-                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                                .onGloballyPositioned { artBounds = it.boundsInRoot() },
-                        )
-                    }
+                    NowPlayingArtworkFrame(
+                        title = track?.title,
+                        artwork = track?.artwork,
+                        light = albumLight,
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .widthIn(max = bandArtMax)
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            .onGloballyPositioned { artBounds = it.boundsInRoot() },
+                    )
                 }
                 Box(Modifier.fillMaxSize()) {
                     if (zoned) {
@@ -436,17 +434,15 @@ fun NowPlayingScreen(
                             )
                         }
                     } else {
-                        key(trackIdentity) {
-                            NowPlayingArtwork(
-                                title = track?.title,
-                                artwork = track?.artwork,
-                                artMax = artMax,
-                                expand = pinControls,
-                                compact = compact,
-                                light = albumLight,
-                                onPositioned = { artBounds = it },
-                            )
-                        }
+                        NowPlayingArtwork(
+                            title = track?.title,
+                            artwork = track?.artwork,
+                            artMax = artMax,
+                            expand = pinControls,
+                            compact = compact,
+                            light = albumLight,
+                            onPositioned = { artBounds = it },
+                        )
 
                         Spacer(Modifier.height(if (compact) 18.dp else 24.dp))
 

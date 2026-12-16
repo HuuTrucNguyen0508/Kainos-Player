@@ -2,6 +2,7 @@ package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -10,6 +11,7 @@ import coil3.EventListener
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
@@ -20,8 +22,13 @@ import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.imageio.ImageIO
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.jetbrains.skia.Bitmap
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class NowPlayingArtworkTest {
@@ -64,6 +71,61 @@ class NowPlayingArtworkTest {
             SingletonImageLoader.setUnsafe(previous)
             loader.shutdown()
             file.delete()
+        }
+    }
+
+    @Test fun previousCoverStaysVisibleWhileItsReplacementLoads() = runBlocking {
+        fun cover(rgb: Int) = Files.createTempFile("kainos-cover", ".png").toFile().also {
+            val image = BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB)
+            image.setRGB(0, 0, rgb)
+            ImageIO.write(image, "png", it)
+        }
+        val red = cover(0xff0000)
+        val blue = cover(0x0000ff)
+        val current = mutableStateOf(red)
+        val loading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val context = PlatformContext.INSTANCE
+        val previous = SingletonImageLoader.get(context)
+        val loader = ImageLoader.Builder(context).components {
+            add(Interceptor { chain ->
+                if (chain.request.data == blue.toURI().toString()) {
+                    loading.complete(Unit)
+                    release.await()
+                }
+                chain.proceed()
+            })
+        }.build()
+        SingletonImageLoader.setUnsafe(loader)
+        val scene = ImageComposeScene(120, 120)
+        fun center() = scene.render(0).use { image ->
+            Bitmap.makeFromImage(image).use { it.getColor(60, 60) and 0xffffff }
+        }
+        suspend fun renderUntil(condition: () -> Boolean) = withTimeout(5_000) {
+            do {
+                center()
+                delay(10)
+            } while (!condition())
+        }
+        try {
+            scene.setContent {
+                val file = current.value
+                Column {
+                    NowPlayingArtwork(file.name, Artwork(file.toURI().toString()), 120.dp, false, false, Color.Black) {}
+                }
+            }
+            renderUntil { center() == 0xff0000 }
+            current.value = blue
+            renderUntil { loading.isCompleted }
+            assertEquals(0xff0000, center())
+            release.complete(Unit)
+            renderUntil { center() == 0x0000ff }
+        } finally {
+            scene.close()
+            SingletonImageLoader.setUnsafe(previous)
+            loader.shutdown()
+            red.delete()
+            blue.delete()
         }
     }
 }
