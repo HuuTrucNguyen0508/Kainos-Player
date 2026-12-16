@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.Dp
 import com.universalmusic.player.ui.theme.SkinTokens
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -32,7 +33,7 @@ internal class PlayerSheetState(
     }
     private val drag = AnchoredDraggableState(open.value, anchors(height))
     private val travel get() = drag.anchors.positionOf(false)
-    private var settling: Job? = null
+    private var settling by mutableStateOf<Job?>(null)
     var intent = 0L
         private set
     var dragging = false
@@ -46,20 +47,24 @@ internal class PlayerSheetState(
             if (travel == distance) return
             val progress = fraction
             drag.updateAnchors(anchors(distance), open.value)
-            if (dragging || settling?.isActive == true) {
-                drag.dispatchRawDelta(distance * (1f - progress) - drag.requireOffset())
-                if (!dragging) settle(open.value)
-            }
+            drag.dispatchRawDelta(distance * (1f - progress) - drag.requireOffset())
         }
     val fraction get() = 1f - drag.requireOffset() / travel
-    val translation get() = if (fraction == 0f) height else drag.requireOffset()
-    val visible by derivedStateOf { open.value || fraction > 0f }
+    val translation get() = if (visible) drag.requireOffset() else height
+    val visible by derivedStateOf { open.value || settling != null || fraction > 0f }
 
     fun move(delta: Float): Float {
         if (!dragging) invalidateBack()
         settling?.cancel()
+        settling = null
         dragging = true
         return drag.dispatchRawDelta(delta)
+    }
+
+    fun moveFromDetails(delta: Float): Float {
+        val consumed = move(delta)
+        if (fraction == 1f) dragging = false
+        return consumed
     }
 
     fun release(velocity: Float, cancelled: Boolean = false) {
@@ -73,12 +78,13 @@ internal class PlayerSheetState(
         intent++
         dragging = false
         settling?.cancel()
-        val distance = travel * fraction
+        settling = null
+        val start = fraction
         return back.start(
             target,
-            onProgress = { drag.dispatchRawDelta(travel - distance * (1f - it) - drag.requireOffset()) },
-            onCancel = { settle(true, it * distance) },
-            onCommit = { settle(false, it * distance) },
+            onProgress = { drag.dispatchRawDelta(travel * (1f - start * (1f - it)) - drag.requireOffset()) },
+            onCancel = { settle(true, it * start * travel) },
+            onCommit = { settle(false, it * start * travel) },
         )
     }
 
@@ -86,19 +92,26 @@ internal class PlayerSheetState(
         intent++
         dragging = false
         settling?.cancel()
+        settling = null
         open.value = expanded
         val goal = drag.anchors.positionOf(expanded)
-        if (goal == drag.requireOffset() && (velocity == null || velocity == 0f)) return
-        settling = scope.launch {
-            tokens.settleGesture(drag.requireOffset(), goal, velocity) { offset ->
-                drag.dispatchRawDelta(offset - drag.requireOffset())
+        val from = drag.requireOffset()
+        if (goal == from) return
+        // Keep the original spring clock and scale its trajectory to the latest measurement.
+        val distance = travel
+        settling = scope.launch(start = CoroutineStart.LAZY) {
+            tokens.settleGesture(from, goal, velocity, bounce = false) { offset ->
+                drag.dispatchRawDelta(offset / distance * travel - drag.requireOffset())
             }
+            settling = null
         }
+        settling?.start()
     }
 
     fun dispose() {
         intent++
         dragging = false
         settling?.cancel()
+        settling = null
     }
 }

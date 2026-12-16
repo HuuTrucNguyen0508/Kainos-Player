@@ -14,6 +14,7 @@ internal suspend fun SkinTokens.settleGesture(
     from: Float,
     to: Float,
     velocity: Float?,
+    bounce: Boolean = skin == Skin.CAELESTIA,
     move: (Float) -> Unit,
 ) {
     val duration = motion.fastSpatial.durationMs
@@ -27,6 +28,6 @@ internal suspend fun SkinTokens.settleGesture(
         return
     }
     val frequency = 5800f / duration
-    val damping = if (skin == Skin.CAELESTIA) Spring.DampingRatioLowBouncy else Spring.DampingRatioNoBouncy
+    val damping = if (bounce) Spring.DampingRatioLowBouncy else Spring.DampingRatioNoBouncy
     animate(from, to, velocity, spring(damping, frequency * frequency)) { value, _ -> move(value) }
 }

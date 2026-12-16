@@ -93,16 +93,16 @@ internal fun Modifier.slideBar(sheet: PlayerSheetState?) = if (sheet == null) th
 internal class PlayerScroll(private val state: PlayerSheetState) : NestedScrollConnection {
     override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
         if (source != NestedScrollSource.UserInput || available.y >= 0 || state.fraction >= 1f) return Offset.Zero
-        return Offset(0f, state.move(available.y))
+        return Offset(0f, state.moveFromDetails(available.y))
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         if (source != NestedScrollSource.UserInput || available.y <= 0) return Offset.Zero
-        return Offset(0f, state.move(available.y))
+        return Offset(0f, state.moveFromDetails(available.y))
     }
 
     override suspend fun onPreFling(available: Velocity): Velocity {
-        if (!state.dragging) return Velocity.Zero
+        if (!state.dragging || state.fraction >= 1f) return Velocity.Zero
         state.release(available.y)
         return Velocity(0f, available.y)
     }
@@ -168,7 +168,7 @@ private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composa
 internal fun Modifier.miniGestures(
     sheet: PlayerSheetState,
     buttons: () -> Rect?,
-    onPrevious: () -> Unit,
+    onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     edges: WindowInsets = WindowInsets.systemGestures,
 ): Modifier {
@@ -184,7 +184,7 @@ internal fun Modifier.miniGestures(
     var returning by remember(sheet) { mutableStateOf<Job?>(null) }
     return semantics {
         customActions = buildList {
-            add(CustomAccessibilityAction("Previous") { previous(); true })
+            if (previous != null) add(CustomAccessibilityAction("Previous") { previous?.invoke(); true })
             if (next != null) add(CustomAccessibilityAction("Next") { next?.invoke(); true })
         }
     }.onGloballyPositioned { origin = it.positionInRoot() }
@@ -193,7 +193,8 @@ internal fun Modifier.miniGestures(
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 val intent = sheet.intent
                 val point = origin + down.position
-                val excluded = point.x < left || point.x >= width - right || buttons()?.contains(point) == true
+                if (buttons()?.contains(point) == true) return@awaitEachGesture
+                val excluded = point.x < left || point.x >= width - right
                 val tracker = VelocityTracker()
                 tracker.addPosition(down.uptimeMillis, down.position)
                 var horizontal: Boolean? = null
@@ -218,7 +219,12 @@ internal fun Modifier.miniGestures(
                         change.consume()
                         if (excluded) break
                         tracker.addPosition(change.uptimeMillis, change.position)
-                        if (horizontal) swipe = delta.x else sheet.move(change.position.y - change.previousPosition.y)
+                        if (horizontal) {
+                            val enabled = if (delta.x < 0f) next != null else previous != null
+                            swipe = if (enabled) delta.x else delta.x / 4f
+                        } else {
+                            sheet.move(change.position.y - change.previousPosition.y)
+                        }
                         if (!change.pressed) {
                             released = true
                             break
@@ -228,8 +234,9 @@ internal fun Modifier.miniGestures(
                     if (!excluded && horizontal != null) {
                         val velocity = tracker.calculateVelocity()
                         if (horizontal) {
-                            if (released && abs(swipe) > size.width / 4f) {
-                                if (swipe < 0f) next?.invoke() else previous()
+                            val flick = swipe * velocity.x > 0 && abs(velocity.x) > size.width
+                            if (released && (abs(swipe) > size.width / 4f || flick)) {
+                                if (swipe < 0f) next?.invoke() else previous?.invoke()
                             }
                             returning = scope.launch { tokens.settleGesture(swipe, 0f, velocity.x) { swipe = it } }
                         } else {
@@ -238,8 +245,8 @@ internal fun Modifier.miniGestures(
                     }
                 }
             }
-        }.graphicsLayer {
-            translationX = swipe
-            alpha = 1f - sheet.fraction
+        }.graphicsLayer { alpha = 1f - sheet.fraction }
+        .drawWithContent {
+            translate(left = swipe) { this@drawWithContent.drawContent() }
         }
 }

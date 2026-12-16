@@ -477,7 +477,7 @@ internal fun MiniPlayerBar(
     modifier: Modifier = Modifier,
     durationMs: Long? = null,
     sheet: PlayerSheetState? = null,
-    onPrevious: () -> Unit = {},
+    onPrevious: (() -> Unit)? = null,
     onCoverBounds: (Rect) -> Unit = {},
 ) {
     var buttons by remember { mutableStateOf<Rect?>(null) }
