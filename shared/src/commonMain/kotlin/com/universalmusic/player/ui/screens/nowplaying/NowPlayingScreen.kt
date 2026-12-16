@@ -34,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -177,15 +176,6 @@ fun NowPlayingScreen(
                 }
             }
             val progressBlock: @Composable ColumnScope.() -> Unit = {
-                if (ui.now.buffering) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(
-                        "Loading audio…",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
                 NowPlayingProgress(
                     nowPlaying = presenter.nowPlaying,
                     onSeek = presenter::seekTo,

@@ -1,6 +1,7 @@
 package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
@@ -68,5 +69,21 @@ class NowPlayingProgressUiTest {
         val narrow = onNodeWithText("1:11").getBoundsInRoot().let { it.right - it.left }
         now.value = now.value.copy(positionMs = 228_000)
         assertEquals(narrow, onNodeWithText("3:48").getBoundsInRoot().let { it.right - it.left })
+    }
+
+    @Test fun bufferingLeavesTheControlsBelowTheSliderInPlace() = runComposeUiTest {
+        setContent {
+            Column {
+                NowPlayingProgress(now) {}
+                Text("Transport")
+            }
+        }
+        val resting = onNodeWithText("Transport").getBoundsInRoot()
+        now.value = now.value.copy(buffering = true)
+        onNodeWithText("Loading audio…").assertExists()
+        assertEquals(resting, onNodeWithText("Transport").getBoundsInRoot())
+        now.value = now.value.copy(buffering = false)
+        onNodeWithText("Loading audio…").assertDoesNotExist()
+        assertEquals(resting, onNodeWithText("Transport").getBoundsInRoot())
     }
 }
