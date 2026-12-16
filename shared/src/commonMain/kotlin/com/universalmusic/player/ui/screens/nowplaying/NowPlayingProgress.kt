@@ -1,5 +1,8 @@
 package com.universalmusic.player.ui.screens
 
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.universalmusic.player.ui.LocalPlayerSheet
@@ -29,6 +32,23 @@ import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.playback.NowPlayingState
 import kotlinx.coroutines.flow.StateFlow
 
+// Material also finishes a cancelled drag. Clear its preview synchronously before that callback.
+private class ScrubInteractionSource(
+    private val source: MutableInteractionSource = MutableInteractionSource(),
+) : MutableInteractionSource by source {
+    var position by mutableStateOf<Float?>(null)
+
+    override suspend fun emit(interaction: Interaction) {
+        if (interaction is DragInteraction.Cancel) position = null
+        source.emit(interaction)
+    }
+
+    override fun tryEmit(interaction: Interaction): Boolean {
+        if (interaction is DragInteraction.Cancel) position = null
+        return source.tryEmit(interaction)
+    }
+}
+
 @Composable
 internal fun NowPlayingProgress(
     nowPlaying: StateFlow<NowPlayingState>,
@@ -38,7 +58,7 @@ internal fun NowPlayingProgress(
     val visible = LocalPlayerSheet.current?.state?.visible != false
     val now = if (visible) nowPlaying.collectAsState().value else nowPlaying.value
     val trackIdentity = now.queueItemId ?: now.track?.canonicalId
-    var scrubPosition by remember(trackIdentity) { mutableStateOf<Float?>(null) }
+    val scrub = remember(trackIdentity) { ScrubInteractionSource() }
     val positionMs = now.positionMs
     val knownDurationMs = knownDurationMs(now.durationMs, now.track?.durationMs)
     val progress = playbackProgress(positionMs, knownDurationMs)
@@ -59,14 +79,15 @@ internal fun NowPlayingProgress(
         }
     } else {
         SkinSlider(
+            interaction = scrub,
             durationMs = knownDurationMs,
             isPlaying = visible && now.isPlaying,
-            value = scrubPosition ?: progress,
-            onValueChange = { scrubPosition = it },
+            value = scrub.position ?: progress,
+            onValueChange = { scrub.position = it },
             onValueChangeFinished = {
-                scrubPosition?.let { fraction ->
+                scrub.position?.let { fraction ->
                     val target = (fraction * knownDurationMs).toLong()
-                    scrubPosition = null
+                    scrub.position = null
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onSeek(target)
                 }
@@ -83,7 +104,7 @@ internal fun NowPlayingProgress(
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            formatTime(displayedPositionMs(scrubPosition, knownDurationMs, positionMs)),
+            formatTime(displayedPositionMs(scrub.position, knownDurationMs, positionMs)),
             style = timeStyle,
             color = if (nyx) scheme.onSurfaceVariant else scheme.onSurface,
         )
