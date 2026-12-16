@@ -1,5 +1,7 @@
 """Check the gate's safety decisions without a device or a build."""
+import hashlib
 import importlib.util
+from types import SimpleNamespace
 import os
 from pathlib import Path
 import stat
@@ -76,15 +78,6 @@ class GateTest(unittest.TestCase):
                 with patch.object(run, "execute", return_value=(True, "test.log")), patch.object(gate, "junit_counts", return_value=(total, 0, skipped)), patch.object(gate.shutil, "rmtree"):
                     self.assertEqual(run.connected("stage", "PlaybackTest"), expected)
 
-    def test_only_a_clean_run_passes(self):
-        def outcome(*statuses):
-            run = type("Run", (), {"rows": [gate.Row("x", status, 0, "") for status in statuses]})
-            with tempfile.TemporaryDirectory() as temporary:
-                return gate.report(run, Path(temporary) / "summary.txt")
-        self.assertTrue(outcome("PASS", "SKIP"))
-        self.assertFalse(outcome("PASS", "FAIL"))
-        self.assertFalse(outcome("SKIP"))
-
     def test_badging_reads_version(self):
         self.assertEqual(gate.parse_badging("package: name='x' versionCode='362' versionName='2026-11-01' platformBuildVersionName='16'"),
                          {"versionCode": "362", "versionName": "2026-11-01"})
@@ -96,55 +89,115 @@ class GateTest(unittest.TestCase):
         for command in ("install", "pm clear", "push", "device_config", "appops"):
             self.assertNotIn(command, calls)
 
-    def run_main(self, *args):
-        """Runs main() on a fake emulator with every stage replaced by a recorder."""
+    def run_main(self, *args, omit=None, tamper=None, fail=None, serial="emulator-5554"):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        apk = root / "optimized.apk"
+        apk.write_bytes(b"normal")
         order = []
-        sdk = tempfile.TemporaryDirectory()
-        self.addCleanup(sdk.cleanup)
-        def adb(_, *command):
-            stdout = {"get-state": "device", "getprop": "1"}.get(command[0] if command[0] != "shell" else command[1], "")
-            return subprocess.CompletedProcess(command, 0, stdout, "")
-        def record(name, result=True):
-            def stage(run, *rest):
-                order.append((name, *[str(r) for r in rest]))
-                run.record(name, "PASS", 0, "")
-                return result
-            return stage
-        with patch.object(gate.Gate, "adb", adb), patch.object(gate, "ROOT", Path(sdk.name)), \
-                patch.object(gate.Gate, "run", lambda run, name, *_: record(name)(run)), \
-                patch.object(gate, "check_apk", record("check apk")), \
-                patch.object(gate, "install_emulator", record("install")), \
-                patch.object(gate, "smoke_shipped_apk", record("smoke")), \
-                patch.object(gate, "phone_paths", record("phone paths")), \
-                patch.object(gate.Gate, "connected", lambda run, name, *_: record(name)(run)), \
-                patch.object(gate, "first_run", record("first run")), \
-                patch.object(sys, "argv", ["gate", "--serial", "emulator-5554", *args]):
+
+        def adb(run, *command):
+            order.append(command)
+            out = {"get-state": "device", "install": "Success", "shell": "1"}.get(command[0], "")
+            return subprocess.CompletedProcess(command, 0, out, "")
+
+        def stage(run, name, *_):
+            order.append(name)
+            if name.startswith("Instrumented"):
+                apk.write_bytes(b"test target")
+                if tamper == "digest":
+                    run.artifact.path.write_bytes(b"changed")
+            if name != omit:
+                run.record(name, "FAIL" if name == fail else "PASS", 0, "")
+            return name != fail
+
+        def paths(run):
+            for name, _ in phone_paths.PhonePaths(None, None).stages():
+                stage(run, name)
+            return stage(run, "Phone: no crash or ANR")
+
+        def tools(command, **kwargs):
+            output = ""
+            if "badging" in command:
+                output = f"package: name='{gate.APP}' versionCode='100123' versionName='1.2'"
+            elif "xmltree" in command:
+                output = "networkSecurityConfig"
+            elif command[0] == "unzip":
+                output = "assets/dexopt/baseline.prof"
+            elif "--print-certs" in command:
+                signer = "e" if tamper == "signer" and apk.read_bytes() != b"normal" else "f"
+                output = "Signer #1 certificate SHA-256 digest: " + signer * 64
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        with patch.object(gate, "ROOT", root), patch.object(gate, "APK", apk), \
+                patch.object(gate.subprocess, "check_output", return_value="abc123"), \
+                patch.object(gate.Gate, "adb", adb), patch.object(gate.Gate, "run", stage), \
+                patch.object(gate.Gate, "tool", lambda _, name: name), patch.object(gate, "phone_paths", paths), \
+                patch.object(gate.subprocess, "run", tools), \
+                patch.object(gate.Gate, "connected", stage), patch.object(gate, "installed_certs", return_value=None), \
+                patch.object(sys, "argv", ["gate", "--serial", serial, *[str(apk) if a == "APK" else a for a in args]]):
             status = gate.main()
-        return status, [step[0] for step in order], order
+        summary = next(root.glob("logs/*/summary.txt"))
+        return status, summary.read_text(), order, summary.parent / apk.name
 
-    def test_full_gate_drives_the_shipped_apk_before_test_builds_replace_it(self):
-        status, order, _ = self.run_main("--skip-profile")
+    def test_full_gate_keeps_normal_bytes_and_reports_skipped_profile(self):
+        status, text, order, saved = self.run_main("--skip-profile")
         self.assertEqual(status, 0)
-        self.assertEqual(order, ["Build optimized", "check apk", "install", "smoke", "phone paths",
-                                 *[f"Instrumented: {name}" for name in gate.INSTRUMENTED], "first run"])
+        self.assertEqual(saved.read_bytes(), b"normal")
+        self.assertIn(("install", "-r", str(saved)), order)
+        self.assertLess(order.index("Phone: no crash or ANR"), order.index("Instrumented: PlaybackTest"))
+        for part in ("Gate: PASS", "abc123", "1.2 (100123)", "Bytes: 6", str(saved),
+                     hashlib.sha256(b"normal").hexdigest(), "f" * 64, "Owner checks outstanding"):
+            self.assertIn(part, text)
+        self.assertRegex(text, r"Baseline profile +SKIP")
 
-    def test_phone_paths_mode_installs_the_given_apk_and_builds_nothing(self):
-        status, order, calls = self.run_main("--phone-paths", "some/app.apk")
+    def test_missing_stage_or_changed_copy_fails(self):
+        for name in ("Phone: play from Library", "Instrumented: PlaybackTest", "First run: restore",
+                     "Shipped APK: seed library"):
+            status, text, *_ = self.run_main("--skip-profile", omit=name)
+            self.assertEqual(status, 1)
+            self.assertIn("Gate: FAIL", text)
+        for change in ("signer", "digest"):
+            status, text, *_ = self.run_main("--skip-profile", tamper=change)
+            self.assertEqual(status, 1)
+            self.assertIn("mismatch", text)
+
+    def test_instrumentation_failure_keeps_first_run_evidence(self):
+        status, text, *_ = self.run_main("--skip-profile", fail="Instrumented: PlaybackTest")
+        self.assertEqual(status, 1)
+        self.assertRegex(text, r"Instrumented: PlaybackTest +FAIL")
+        self.assertRegex(text, r"First run: version +PASS")
+
+    def test_partial_modes(self):
+        status, text, order, saved = self.run_main("--phone-paths", "APK")
         self.assertEqual(status, 0)
-        self.assertEqual(order, ["install", "phone paths"])
-        self.assertEqual(calls[0], ("install", "some/app.apk"))
+        self.assertIn("Gate: PARTIAL (phone paths only", text)
+        self.assertNotIn("Build optimized", order)
+        self.assertIn(("install", "-r", str(saved)), order)
+        status, text, order, _ = self.run_main("--allow-physical", serial="ABC123")
+        self.assertEqual(status, 0)
+        self.assertIn("Gate: PARTIAL (install only", text)
+        self.assertNotIn("Phone: no crash or ANR", order)
+
+    def test_signer_mismatch_blocks_update(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = gate.Gate(SimpleNamespace(serial="ABC123"), Path(d), Path(d))
+            with patch.object(gate, "installed_certs", return_value={"a", "b"}), patch.object(run, "run") as install:
+                self.assertFalse(gate.update_physical(run, {"a"}))
+                install.assert_not_called()
 
     def test_a_failed_phone_stage_fails_the_gate_skips_the_rest_and_cleans_up(self):
         class FakePaths:
             def __init__(self, phone, push):
-                pass
+                self.phone = phone
             def stages(self):
                 def broken():
                     raise phone_paths.StageFailed("notification stuck on Gate track 00")
                 return [("Phone: one", lambda: "fine"), ("Phone: two", broken), ("Phone: three", lambda: "never")]
         cleaned = []
         with tempfile.TemporaryDirectory() as temporary:
-            run = gate.Gate(type("Args", (), {"serial": "emulator-5554"})(), Path(temporary), Path(temporary))
+            run = gate.Gate(SimpleNamespace(serial="emulator-5554", skip_profile=True), Path(temporary), Path(temporary))
             with patch.object(gate.Gate, "adb", lambda *_: subprocess.CompletedProcess([], 0, "", "")), \
                     patch.object(gate.subprocess, "run"), \
                     patch.object(phone_paths, "PhonePaths", FakePaths), \
@@ -160,11 +213,11 @@ class GateTest(unittest.TestCase):
 
     def test_report_lists_every_manual_check_unticked(self):
         with tempfile.TemporaryDirectory() as temporary:
-            run = type("Run", (), {"rows": [gate.Row("x", "PASS", 0, "")]})
+            run = gate.Gate(SimpleNamespace(serial="test", skip_profile=True), Path(temporary), Path(temporary))
             gate.report(run, Path(temporary) / "summary.txt")
             text = (Path(temporary) / "summary.txt").read_text()
         self.assertEqual(text.count("- [ ] "), len(gate.MANUAL))
-        for topic in ("Bluetooth", "Spotify reconnect", "Foreground denial", "lock screen", "Rapid skips"):
+        for topic in ("Bluetooth", "Spotify reconnect", "Foreground denial", "lock screen", "Rapid skips", "ZXing", "unity", "CameraX"):
             self.assertIn(topic, text)
 
 
