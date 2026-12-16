@@ -52,6 +52,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
@@ -432,6 +433,11 @@ class PlayerSheetUiTest {
             row.performTouchInput { click() }
         }
         tapSong("Song 000")
+        list.performTouchInput { swipeDown() }
+        mainClock.advanceTimeBy(600)
+        onNodeWithText("Favorites only").assertIsDisplayed()
+        onRoot().performTouchInput { swipe(Offset(400f, 200f), Offset(400f, 25f)) }
+        mainClock.advanceTimeBy(600)
         list.performTouchInput { swipeUp() }
         mainClock.advanceTimeBy(800)
         list.performScrollToIndex(30)
