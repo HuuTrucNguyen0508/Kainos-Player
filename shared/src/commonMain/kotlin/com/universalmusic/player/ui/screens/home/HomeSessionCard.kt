@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -99,7 +100,7 @@ internal fun SessionCard(
                 Spacer(Modifier.width(10.dp))
                 FilledIconButton(onClick = onPlayClick, modifier = Modifier.size(48.dp)) {
                     Icon(
-                        Icons.Filled.PlayArrow,
+                        if (focus is SessionFocus.Restored && focus.isPlaying) Icons.Filled.KeyboardArrowUp else Icons.Filled.PlayArrow,
                         contentDescription = when (focus) {
                             is SessionFocus.Restored -> if (focus.isPlaying) "Open now playing" else "Resume"
                             is SessionFocus.LastPlayed -> "Play"
