@@ -150,7 +150,6 @@ internal fun PlayerLayers(
             if (sheet.visible || queueOpen) focus.clearFocus(force = true)
         }
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-            if (sheet.visible) Box(Modifier.matchParentSize().pointerInput(Unit) {})
             PlayerSheet(sheet, !queueOpen, player)
             if (queueOpen) {
                 SkinPane(Modifier.fillMaxSize().pointerInput(Unit) {}) {
@@ -180,6 +179,9 @@ private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composa
     Box(
         Modifier.fillMaxSize()
             .layerAccess(top && sheet.visible)
+            // Block taps behind the sheet and keep a stationary input target in its hit path.
+            // Otherwise equal finger and sheet deltas look like duplicate local pointer events.
+            .then(if (sheet.visible) Modifier.pointerInput(Unit) {} else Modifier)
             .graphicsLayer {
                 translationY = sheet.translation
                 alpha = if (!top) 0f else sheet.sheetAlpha

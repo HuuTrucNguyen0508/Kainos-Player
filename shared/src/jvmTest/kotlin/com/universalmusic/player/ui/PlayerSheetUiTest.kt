@@ -476,6 +476,40 @@ class PlayerSheetUiTest {
         }
     }
 
+    @Test fun steadyDownwardDragTracksEveryFingerStep() = runDesktopComposeUiTest(width = 400, height = 500) {
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            sheet = rememberPlayerSheet(400.dp, 500.dp, remember { mutableStateOf(true) })
+            PlayerLayers(sheet, false, player = {
+                Column(Modifier.fillMaxSize().background(Color.Red).verticalScroll(rememberScrollState())) {
+                    Box(Modifier.height(800.dp))
+                }
+            }, queue = {}, notice = {}) { modifier -> Box(modifier.fillMaxSize().background(Color.Blue)) }
+        }
+        val root = onRoot()
+        root.performTouchInput { down(Offset(180f, 60f)); moveBy(Offset(0f, 60f)) }
+        waitForIdle()
+        val start = sheet.translation
+        assertTrue(start > 0f)
+        repeat(8) { step ->
+            root.performTouchInput { moveBy(Offset(0f, 24f)) }
+            waitForIdle()
+            assertEquals(start + (step + 1) * 24f, sheet.translation, .1f, "Step $step")
+        }
+        val edge = sheet.translation.toInt()
+        val pixels = root.captureToImage().toPixelMap()
+        assertEquals(Color.Blue, pixels[180, edge - 2])
+        assertEquals(Color.Red, pixels[180, edge + 2])
+        repeat(4) { step ->
+            root.performTouchInput { moveBy(Offset(0f, -24f)) }
+            waitForIdle()
+            assertEquals(start + (7 - step) * 24f, sheet.translation, .1f)
+        }
+        root.performTouchInput { up() }
+        waitForIdle()
+        assertEquals(1f, sheet.fraction)
+    }
+
     @Test fun draggingTheSheetDoesNotRedrawStaticLibraryContent() = runDesktopComposeUiTest(width = 400, height = 500) {
         lateinit var sheet: PlayerSheetState
         var draws = 0
