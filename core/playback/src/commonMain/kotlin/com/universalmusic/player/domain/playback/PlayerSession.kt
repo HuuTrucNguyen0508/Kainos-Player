@@ -404,6 +404,7 @@ class PlayerSession(
         failedItemIds.clear()
         ledger.markPausedInstall()
         if (restored.items.isEmpty()) {
+            pendingSeek = null
             pendingResumePositionMs = null
             queue.restore(restored)
             _nowPlaying.value = NowPlayingState()
@@ -715,10 +716,13 @@ class PlayerSession(
         seek.timeout = scope.launch(sessionContext) {
             delay(1_500)
             if (pendingSeek !== seek || generation != turn.generation) return@launch
+            seek.timeout = null
             pendingSeek = null
             val state = engine.state.value
             if (state.playGeneration != generation || startupTarget != null) return@launch
+            if (_nowPlaying.value.positionMs == state.positionMs) return@launch
             _nowPlaying.update { it.copy(positionMs = state.positionMs) }
+            if (!_nowPlaying.value.isPlaying) ledger.record(ListeningChange.AUTOMATIC)
         }
     }
 
