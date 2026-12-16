@@ -885,6 +885,42 @@ class NowPlayingRecorderTest {
     }
 
     @Test
+    fun shortBackwardSeekAcceptsProgressBeforeTheOldPosition() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.seekTo(59_600)
+        rig.engine.report(positionMs = 59_600)
+        runCurrent()
+        rig.engine.report(positionMs = 59_700)
+        runCurrent()
+        assertEquals(59_700, rig.session.nowPlaying.value.positionMs)
+    }
+
+    @Test
+    fun rapidSeeksIgnoreTicksFromBeforeTheFirstSeek() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.seekTo(120_000)
+        rig.engine.report(positionMs = 120_000)
+        runCurrent()
+        rig.session.seekTo(60_400)
+        rig.engine.report(positionMs = 60_100)
+        runCurrent()
+        assertEquals(60_400, rig.session.nowPlaying.value.positionMs)
+    }
+
+    @Test
+    fun pausedSeekExpiryUpdatesRestoreAndHandoffWithoutAFlush() = runTest {
+        val rig = playWithDelayedSeeks()
+        rig.session.seekTo(120_000)
+        rig.session.pauseTransport()
+        rig.engine.report(EngineStatus.PAUSED, positionMs = 60_100)
+        runCurrent()
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(60_100, rig.store.latest.state.positionMs)
+        assertEquals(60_100, rig.store.readRestore().snapshot.positionMs)
+    }
+
+    @Test
     fun smallBackwardSeekIgnoresTheOldPositionAfterAnOptimisticEcho() = runTest {
         val rig = playWithDelayedSeeks()
         rig.session.seekTo(59_600)
