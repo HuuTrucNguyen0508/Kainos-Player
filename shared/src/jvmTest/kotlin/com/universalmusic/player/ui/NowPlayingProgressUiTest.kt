@@ -1,0 +1,55 @@
+package com.universalmusic.player.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.runComposeUiTest
+import com.universalmusic.player.domain.matching.track
+import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.ResolvedPlayback
+import com.universalmusic.player.domain.playback.NowPlayingState
+import com.universalmusic.player.ui.screens.NowPlayingProgress
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+@OptIn(ExperimentalTestApi::class)
+class NowPlayingProgressUiTest {
+    private val song = track("Glass Harbour", "Mira", provider = ProviderId.LOCAL)
+    private val now = MutableStateFlow(NowPlayingState(
+        track = song, positionMs = 10_000,
+        resolved = ResolvedPlayback(song, song.sources.single(), emptyList(), "Local"),
+    ))
+
+    @Test fun seekHoldsThroughStaleTicksThenFollowsPlayback() = runComposeUiTest {
+        var target = 0L
+        setContent { Column { NowPlayingProgress(now) { target = it } } }
+        onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(.5f) }
+        assertEquals(120_000L, target)
+        now.value = now.value.copy(positionMs = 11_000)
+        onNodeWithText("2:00").assertExists()
+        now.value = now.value.copy(positionMs = target)
+        waitForIdle()
+        now.value = now.value.copy(positionMs = target + 1_000)
+        onNodeWithText("2:01").assertExists()
+    }
+
+    @Test fun unconfirmedSeekExpiresAndNeverCarriesIntoAnotherQueueEntry() = runComposeUiTest {
+        setContent { Column { NowPlayingProgress(now) {} } }
+        fun seek() = onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.SetProgress))
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(.5f) }
+        seek()
+        onNodeWithText("2:00").assertExists()
+        waitUntil(timeoutMillis = 3_000) { onAllNodesWithText("0:10").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("0:10").assertExists()
+        seek()
+        onNodeWithText("2:00").assertExists()
+        now.value = now.value.copy(queueItemId = "encore", positionMs = 0)
+        onNodeWithText("0:00").assertExists()
+    }
+}

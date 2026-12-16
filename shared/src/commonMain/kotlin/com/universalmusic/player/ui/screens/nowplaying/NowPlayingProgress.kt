@@ -3,17 +3,15 @@ package com.universalmusic.player.ui.screens
 import com.universalmusic.player.ui.components.QuietSeekRail
 import com.universalmusic.player.ui.components.SkinSlider
 import com.universalmusic.player.ui.theme.LocalSkinTokens
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,7 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.playback.NowPlayingState
+import kotlin.math.abs
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun NowPlayingProgress(
@@ -33,8 +34,17 @@ internal fun NowPlayingProgress(
     val now by nowPlaying.collectAsState()
     val trackIdentity = now.queueItemId ?: now.track?.canonicalId
     var scrubPosition by remember(trackIdentity) { mutableStateOf<Float?>(null) }
+    var pendingSeekMs by remember(trackIdentity) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(trackIdentity, pendingSeekMs) {
+        val target = pendingSeekMs ?: return@LaunchedEffect
+        withTimeoutOrNull(1_500) {
+            nowPlaying.first { abs(it.positionMs - target) <= 500 }
+        }
+        pendingSeekMs = null
+    }
+    val positionMs = pendingSeekMs ?: now.positionMs
     val knownDurationMs = knownDurationMs(now.durationMs, now.track?.durationMs)
-    val progress = playbackProgress(now.positionMs, knownDurationMs)
+    val progress = playbackProgress(positionMs, knownDurationMs)
     val scheme = MaterialTheme.colorScheme
     if (knownDurationMs == null) {
         // No length yet (e.g. a restored Android folder track before it plays): a bar
@@ -52,13 +62,17 @@ internal fun NowPlayingProgress(
             durationMs = knownDurationMs,
             isPlaying = now.isPlaying,
             value = scrubPosition ?: progress,
-            onValueChange = { scrubPosition = it },
+            onValueChange = {
+                pendingSeekMs = null
+                scrubPosition = it
+            },
             onValueChangeFinished = {
-                val position = scrubPosition
-                if (position != null) {
-                    onSeek((position * knownDurationMs).toLong())
+                scrubPosition?.let { fraction ->
+                    val target = (fraction * knownDurationMs).toLong()
+                    pendingSeekMs = target
+                    scrubPosition = null
+                    onSeek(target)
                 }
-                scrubPosition = null
             },
             enabled = now.resolved != null && !now.buffering,
             modifier = Modifier.fillMaxWidth(),
@@ -72,7 +86,7 @@ internal fun NowPlayingProgress(
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(
-            formatTime(displayedPositionMs(scrubPosition, knownDurationMs, now.positionMs)),
+            formatTime(displayedPositionMs(scrubPosition, knownDurationMs, positionMs)),
             style = timeStyle,
             color = if (nyx) scheme.onSurfaceVariant else scheme.onSurface,
         )
