@@ -112,10 +112,13 @@ class NowPlayingProgressUiTest {
         }
         val resting = onNodeWithText("Transport").getBoundsInRoot()
         now.value = now.value.copy(buffering = true)
-        onNodeWithText("Loading audio…").assertExists()
+        val loading = onNodeWithText("Loading audio…").getBoundsInRoot()
+        val elapsed = onNodeWithText("0:10").getBoundsInRoot()
+        assertEquals(elapsed.top, loading.top)
         assertEquals(resting, onNodeWithText("Transport").getBoundsInRoot())
         now.value = now.value.copy(buffering = false)
         onNodeWithText("Loading audio…").assertDoesNotExist()
+        onNodeWithText("").assertDoesNotExist()
         assertEquals(resting, onNodeWithText("Transport").getBoundsInRoot())
     }
 }
