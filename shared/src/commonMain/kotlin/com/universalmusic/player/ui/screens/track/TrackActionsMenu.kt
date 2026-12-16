@@ -1,7 +1,7 @@
 package com.universalmusic.player.ui.screens
 
-import com.universalmusic.player.ui.components.playerAction
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -14,12 +14,12 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,8 +39,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -49,12 +49,17 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.data.playlist.PersistedKainosPlaylist
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.ui.components.EditTarget
 import com.universalmusic.player.ui.components.TrackRow
+import com.universalmusic.player.ui.components.playerAction
 import com.universalmusic.player.ui.reportsTextInputFocus
 import com.universalmusic.player.ui.theme.AccentUse
 import com.universalmusic.player.ui.theme.Accents
@@ -78,19 +83,35 @@ internal fun ActionTrackRow(
     trailing: @Composable (() -> Unit)? = null,
     extras: List<TrackMenuExtra> = emptyList(),
     highlighted: Boolean = false,
+    controlsModifier: Modifier = Modifier,
+    dragHandle: @Composable (() -> Unit)? = null,
 ) {
     var menuOpen by remember(track.canonicalId) { mutableStateOf(false) }
     TrackRow(
         track = track,
         onClick = onClick,
-        modifier = modifier.onSecondaryClick { menuOpen = true },
+        modifier = modifier.onSecondaryClick { menuOpen = true }.semantics {
+            if (dragHandle != null) {
+                customActions = extras.map { extra ->
+                    CustomAccessibilityAction(extra.label) { extra.onClick(); true }
+                }
+            }
+        },
         compact = compact,
         availability = availability,
         highlighted = highlighted,
         onLongClick = { menuOpen = true },
         trailing = {
-            trailing?.invoke()
-            TrackActionsMenuButton(track, actions, menuOpen, { menuOpen = it }, extras)
+            if (dragHandle == null) {
+                trailing?.invoke()
+                TrackActionsMenuButton(track, actions, menuOpen, { menuOpen = it }, extras)
+            } else {
+                Row(controlsModifier) {
+                    trailing?.invoke()
+                    TrackActionsMenuButton(track, actions, menuOpen, { menuOpen = it }, extras, editable = true)
+                    dragHandle()
+                }
+            }
         },
     )
 }
@@ -103,6 +124,7 @@ internal fun TrackActionsMenuButton(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     extras: List<TrackMenuExtra> = emptyList(),
+    editable: Boolean = false,
 ) {
     val favorites by actions.favorites.collectAsState()
     val playlists by actions.playlists.collectAsState()
@@ -110,9 +132,9 @@ internal fun TrackActionsMenuButton(
     var newPlaylistDraft by remember { mutableStateOf<String?>(null) }
     fun close() = onExpandedChange(false)
     Box {
-        // 40dp keeps compact rows at their old height; the whole row also opens the menu on long press.
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
-            IconButton(onClick = { onExpandedChange(true) }, modifier = Modifier.size(40.dp)) {
+        val target = if (editable) EditTarget else 40.dp
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides target) {
+            IconButton(onClick = { onExpandedChange(true) }, modifier = Modifier.size(target)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${track.title}", modifier = Modifier.size(20.dp))
             }
         }

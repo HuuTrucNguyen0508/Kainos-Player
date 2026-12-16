@@ -1,26 +1,20 @@
 package com.universalmusic.player.ui.screens
 
-import com.universalmusic.player.ui.components.AccentBadge
-import com.universalmusic.player.ui.components.SectionRule
-import com.universalmusic.player.ui.components.skinGround
-import com.universalmusic.player.ui.theme.Accents
-import androidx.compose.material.icons.filled.Shuffle
-import com.universalmusic.player.ui.reportsTextInputFocus
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -29,29 +23,33 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.app.AppContainer
-import com.universalmusic.player.ui.components.EmptyState
 import com.universalmusic.player.domain.model.QueueItem
+import com.universalmusic.player.ui.components.AccentBadge
+import com.universalmusic.player.ui.components.EditableTrackList
+import com.universalmusic.player.ui.components.EmptyState
+import com.universalmusic.player.ui.components.SectionRule
+import com.universalmusic.player.ui.components.SwipeToRemove
+import com.universalmusic.player.ui.components.rememberEditableTrackList
+import com.universalmusic.player.ui.components.skinGround
+import com.universalmusic.player.ui.reportsTextInputFocus
 import com.universalmusic.player.ui.theme.AccentSlot
+import com.universalmusic.player.ui.theme.Accents
 
 @Composable
 fun QueueScreen(
     container: AppContainer,
-    /** Wide windows: one line per song, with Move up and Move down in the song's menu. */
+    /** Desktop keeps its direct remove button beside the shared menu and handle. */
     dense: Boolean = false,
     onClose: () -> Unit,
 ) {
@@ -61,6 +59,8 @@ fun QueueScreen(
     QueueContent(presenter, trackActions, dense, onClose)
 }
 
+private data class UndoNotice(val message: String, val ids: List<String>)
+
 @Composable
 internal fun QueueContent(
     presenter: QueuePresenter,
@@ -68,20 +68,25 @@ internal fun QueueContent(
     dense: Boolean,
     onClose: () -> Unit,
 ) {
-    val state by presenter.state.collectAsState()
+    val state = presenter.state.collectAsState().value
     val queue = state.queue
     val orderedItems = state.orderedItems
-    val currentOrderPos = state.currentOrderPosition
     val listState = rememberLazyListState()
     var confirmClear by remember { mutableStateOf(false) }
     var savePlaylistDraft by remember { mutableStateOf<String?>(null) }
     var saveMessage by remember { mutableStateOf<String?>(null) }
-    var undoMessage by remember { mutableStateOf<String?>(null) }
+    var undo by remember { mutableStateOf<UndoNotice?>(null) }
+    fun notice(message: String?) {
+        undo = message?.let { UndoNotice(it, presenter.effectiveIds()) }
+    }
+    LaunchedEffect(state.ids) {
+        val previous = undo?.ids ?: return@LaunchedEffect
+        val radioAppend = state.radio != null && state.ids.take(previous.size) == previous
+        if (!radioAppend && state.ids != previous) undo = null
+    }
     val playing = queue.current != null
-    LaunchedEffect(Unit) {
-        if (currentOrderPos > 0) {
-            listState.scrollToItem(currentOrderPos.coerceAtMost(orderedItems.lastIndex))
-        }
+    LaunchedEffect(orderedItems.isNotEmpty()) {
+        if (state.currentRow >= 0) listState.scrollToItem(state.currentRow)
     }
     Column(Modifier.fillMaxSize().skinGround().padding(16.dp)) {
         Row(
@@ -108,7 +113,7 @@ internal fun QueueContent(
                 onClick = {
                     if (playing) confirmClear = true else {
                         presenter.clear()
-                        undoMessage = "Queue cleared"
+                        notice("Queue cleared")
                     }
                 },
                 enabled = orderedItems.isNotEmpty(),
@@ -149,16 +154,17 @@ internal fun QueueContent(
                 },
             )
         }
-        undoMessage?.let { message ->
+        undo?.message?.let { message ->
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(message, style = MaterialTheme.typography.bodyMedium)
+                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2)
                 TextButton(
                     onClick = {
-                        if (presenter.undo()) undoMessage = null
+                        presenter.undo()
+                        notice(null)
                     },
                 ) { Text("Undo") }
             }
@@ -173,7 +179,7 @@ internal fun QueueContent(
                         onClick = {
                             confirmClear = false
                             presenter.clear()
-                            undoMessage = "Queue cleared"
+                            notice("Queue cleared")
                         },
                     ) { Text("Clear queue") }
                 },
@@ -188,38 +194,41 @@ internal fun QueueContent(
                 "Play a track or add one from Search or Library.",
             )
         } else {
-            LazyColumn(state = listState) {
-                itemsIndexed(orderedItems, key = { _, pair -> pair.second.id }) { orderPos, (_, item) ->
-                    val isCurrent = orderPos == currentOrderPos
-                    when {
-                        isCurrent -> SectionRule("Now playing", Modifier.padding(top = 8.dp))
-                        orderPos == 0 && currentOrderPos > 0 -> SectionRule("Played", Modifier.padding(top = 8.dp))
-                        orderPos == currentOrderPos + 1 -> SectionRule("Up next", Modifier.padding(top = 8.dp)) {
+            val edits = rememberEditableTrackList(listState)
+            val gestures = edits.gestures(state.ids) { from, to ->
+                if (presenter.drop(state.ids, from, to)) notice(null)
+            }
+            fun preview(row: QueueRow.Song) = orderedItems[edits.previewIndex(row.position)].second
+            LazyColumn(modifier = gestures, state = listState) {
+                items(state.rows.size, key = { index ->
+                    when (val row = state.rows[index]) {
+                        is QueueRow.Section -> row
+                        is QueueRow.Song -> preview(row).id
+                    }
+                }) { index ->
+                    val header = Modifier.padding(top = 8.dp)
+                    when (val row = state.rows[index]) {
+                        QueueRow.Section.Played -> SectionRule("Played", header)
+                        QueueRow.Section.NowPlaying -> SectionRule("Now playing", header)
+                        QueueRow.Section.UpNext -> SectionRule("Up next", header) {
                             TextButton(onClick = {
                                 val removed = presenter.clearUpcoming()
-                                if (removed > 0) undoMessage = "Cleared ${countNoun(removed, "upcoming song", "upcoming songs")}"
+                                if (removed > 0) notice("Cleared ${countNoun(removed, "upcoming song", "upcoming songs")}")
                             }) { Text("Clear upcoming") }
                         }
-                    }
-                    QueueEntry(
-                        item = item,
-                        orderPos = orderPos,
-                        lastOrderPos = orderedItems.lastIndex,
-                        isCurrent = isCurrent,
-                        dense = dense,
-                        presenter = presenter,
-                        trackActions = trackActions,
-                        onRemoved = { undoMessage = "Removed ${item.track.title}" },
-                    )
-                }
-                state.radio?.let { radio ->
-                    item(key = "radio-footer") {
-                        SectionRule(
-                            radioFooterLabel(radio, state.upcomingCount),
+                        QueueRow.Section.Radio -> SectionRule(
+                            radioFooterLabel(requireNotNull(state.radio), state.upcomingCount),
                             Modifier.padding(top = 12.dp),
                             accent = AccentSlot.Purple,
                         ) {
                             TextButton(onClick = presenter::stopRadio) { Text("Stop radio") }
+                        }
+                        is QueueRow.Song -> {
+                            val item = preview(row)
+                            QueueEntry(
+                                item, row.position, state, edits, dense, presenter, trackActions,
+                                onEdited = ::notice,
+                            )
                         }
                     }
                 }
@@ -228,89 +237,51 @@ internal fun QueueContent(
     }
 }
 
-/** One queued song: the shared song menu, remove, and reordering by drag, arrows or menu. */
 @Composable
-private fun QueueEntry(
+private fun LazyItemScope.QueueEntry(
     item: QueueItem,
-    orderPos: Int,
-    lastOrderPos: Int,
-    isCurrent: Boolean,
-    dense: Boolean,
+    position: Int,
+    state: QueueUiState,
+    edits: EditableTrackList,
+    desktop: Boolean,
     presenter: QueuePresenter,
     trackActions: TrackActionsPresenter,
-    onRemoved: () -> Unit,
+    onEdited: (String?) -> Unit,
 ) {
-    val density = LocalDensity.current
-    var rowHeightPx by remember(item.id) { mutableFloatStateOf(with(density) { (if (dense) 56.dp else 112.dp).toPx() }) }
-    var dragDy by remember(item.id) { mutableFloatStateOf(0f) }
+    val current = item.id == state.queue.current?.id
     val title = item.track.title
-    val dragHandle = @Composable {
-        Icon(
-            Icons.Default.DragHandle,
-            contentDescription = "Drag to reorder $title",
-            modifier = Modifier
-                .padding(horizontal = 8.dp)
-                .pointerInput(item.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragEnd = { dragDy = 0f },
-                        onDragCancel = { dragDy = 0f },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragDy += dragAmount.y
-                            val steps = (dragDy / rowHeightPx).toInt()
-                            if (steps == 0) return@detectDragGesturesAfterLongPress
-                            if (presenter.move(item.id, steps)) dragDy = 0f
-                        },
-                    )
+    fun move(steps: Int) {
+        if (presenter.move(item.id, steps)) onEdited(null)
+    }
+    fun remove() {
+        presenter.remove(item.id)
+        onEdited("Removed $title")
+    }
+    fun swipe() {
+        if (presenter.swipeRemove(state.ids, item.id)) onEdited("Removed $title")
+    }
+
+    Box(edits.placement(this, item.id)) {
+        SwipeToRemove(state.ids, onRemove = if (current) null else ::swipe) { controls ->
+            ActionTrackRow(
+                track = item.track,
+                actions = trackActions,
+                onClick = { presenter.play(item.id) },
+                compact = true,
+                highlighted = current,
+                controlsModifier = controls,
+                trailing = if (desktop && !current) {
+                    { IconButton(onClick = ::remove) { Icon(Icons.Default.Close, "Remove $title") } }
+                } else null,
+                dragHandle = { edits.Handle(item.id, title) },
+                extras = buildList {
+                    if (position > 0) add(TrackMenuExtra("Move up", Icons.Default.KeyboardArrowUp) { move(-1) })
+                    if (position < state.ids.lastIndex) {
+                        add(TrackMenuExtra("Move down", Icons.Default.KeyboardArrowDown) { move(1) })
+                    }
+                    add(TrackMenuExtra("Remove", Icons.Default.Close, ::remove))
                 },
-        )
-    }
-    val remove = @Composable {
-        IconButton(onClick = {
-            presenter.remove(item.id)
-            onRemoved()
-        }) {
-            Icon(Icons.Default.Close, contentDescription = "Remove $title")
-        }
-    }
-    Column(Modifier.onSizeChanged { rowHeightPx = it.height.toFloat() }) {
-        ActionTrackRow(
-            track = item.track,
-            actions = trackActions,
-            onClick = { presenter.play(item.id) },
-            compact = dense,
-            highlighted = isCurrent,
-            trailing = if (dense) {
-                {
-                    dragHandle()
-                    remove()
-                }
-            } else {
-                null
-            },
-            // Dense rows have no arrow buttons, so the arrows' moves live in the menu.
-            extras = if (dense) {
-                listOfNotNull(
-                    TrackMenuExtra("Move up", Icons.Default.KeyboardArrowUp) { presenter.move(item.id, -1) }
-                        .takeIf { orderPos > 0 },
-                    TrackMenuExtra("Move down", Icons.Default.KeyboardArrowDown) { presenter.move(item.id, 1) }
-                        .takeIf { orderPos < lastOrderPos },
-                )
-            } else {
-                emptyList()
-            },
-        )
-        if (!dense) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                dragHandle()
-                IconButton(onClick = { presenter.move(item.id, -1) }, enabled = orderPos > 0) {
-                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move up")
-                }
-                IconButton(onClick = { presenter.move(item.id, 1) }, enabled = orderPos < lastOrderPos) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move down")
-                }
-                remove()
-            }
+            )
         }
     }
 }

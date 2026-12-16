@@ -7,9 +7,9 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.QueueItem
 import com.universalmusic.player.domain.model.Track
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
@@ -99,7 +99,7 @@ internal class QueuePresenter(
         return move(ids[from], to - from)
     }
 
-    private fun effectiveIds(): List<String> {
+    fun effectiveIds(): List<String> {
         val current = queue.value
         return current.playbackOrder().map { current.items[it].id }
     }
