@@ -82,7 +82,7 @@ internal fun NowPlayingProgress(
     val timeStyle = if (nyx) {
         MaterialTheme.typography.labelSmall
     } else {
-        MaterialTheme.typography.titleSmall.copy(fontFamily = LocalSkinTokens.current.display)
+        MaterialTheme.typography.titleSmall.copy(fontFamily = LocalSkinTokens.current.display, fontFeatureSettings = "tnum")
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(

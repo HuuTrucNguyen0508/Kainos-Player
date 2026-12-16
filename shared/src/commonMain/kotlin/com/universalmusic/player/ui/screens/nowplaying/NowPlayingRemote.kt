@@ -437,7 +437,7 @@ private fun RemoteProgress(status: RemoteStatus?, statusAtMs: Long, ticking: Boo
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    val timeStyle = MaterialTheme.typography.titleSmall.copy(fontFamily = LocalSkinTokens.current.display)
+    val timeStyle = MaterialTheme.typography.titleSmall.copy(fontFamily = LocalSkinTokens.current.display, fontFeatureSettings = "tnum")
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(formatTime(displayedPositionMs(scrub, duration, position)), style = timeStyle)
         Text(duration?.let(::formatTime) ?: "", style = timeStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)

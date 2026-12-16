@@ -3,6 +3,7 @@ package com.universalmusic.player.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +14,10 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ResolvedPlayback
 import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.ui.screens.NowPlayingProgress
+import com.universalmusic.player.ui.theme.KainosTheme
+import com.universalmusic.player.ui.theme.Skin
+import com.universalmusic.player.ui.theme.frostPalette
+import com.universalmusic.player.ui.theme.skinTokens
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,5 +56,17 @@ class NowPlayingProgressUiTest {
         onNodeWithText("2:00").assertExists()
         now.value = now.value.copy(queueItemId = "encore", positionMs = 0)
         onNodeWithText("0:00").assertExists()
+    }
+
+    @Test fun elapsedTimeKeepsItsWidthAsDigitsChange() = runComposeUiTest {
+        now.value = now.value.copy(positionMs = 71_000)
+        setContent {
+            KainosTheme(frostPalette(false), skinTokens(Skin.FROST)) {
+                Column { NowPlayingProgress(now) {} }
+            }
+        }
+        val narrow = onNodeWithText("1:11").getBoundsInRoot().let { it.right - it.left }
+        now.value = now.value.copy(positionMs = 228_000)
+        assertEquals(narrow, onNodeWithText("3:48").getBoundsInRoot().let { it.right - it.left })
     }
 }
