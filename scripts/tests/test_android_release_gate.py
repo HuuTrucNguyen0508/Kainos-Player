@@ -95,6 +95,9 @@ class GateTest(unittest.TestCase):
         root = Path(temp.name)
         apk = root / "optimized.apk"
         apk.write_bytes(b"normal")
+        mapping = root / "androidApp/build/outputs/mapping/optimized/mapping.txt"
+        mapping.parent.mkdir(parents=True)
+        mapping.write_bytes(b"original mapping")
         order = []
 
         def adb(run, *command):
@@ -106,6 +109,7 @@ class GateTest(unittest.TestCase):
             order.append(name)
             if name.startswith("Instrumented"):
                 apk.write_bytes(b"test target")
+                mapping.write_bytes(b"instrumented mapping")
                 if tamper == "digest":
                     run.artifact.path.write_bytes(b"changed")
             if name != omit:
@@ -151,6 +155,12 @@ class GateTest(unittest.TestCase):
                      hashlib.sha256(b"normal").hexdigest(), "f" * 64, "Owner checks outstanding"):
             self.assertIn(part, text)
         self.assertRegex(text, r"Baseline profile +SKIP")
+
+    def test_keeps_mapping_from_before_instrumentation(self):
+        status, text, _, saved = self.run_main("--skip-profile")
+        self.assertEqual(status, 0)
+        self.assertEqual(saved.with_name("mapping.txt").read_bytes(), b"original mapping")
+        self.assertIn("Mapping SHA-256: " + hashlib.sha256(b"original mapping").hexdigest(), text)
 
     def test_missing_stage_or_changed_copy_fails(self):
         for name in ("Phone: play from Library", "Instrumented: PlaybackTest", "First run: restore",

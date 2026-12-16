@@ -61,9 +61,10 @@ class FrameQueryTest(unittest.TestCase):
         self.sample(200)
         frames.validate(self.result(), False)
         for label in (None, ""):
-            self.sample(200, label)
+            self.sample(201, label)
             with self.assertRaisesRegex(ValueError, "classification"):
                 frames.validate(self.result(), False)
+            self.db.execute("DELETE FROM actual_frame_timeline_slice WHERE surface_frame_token = 201")
 
     def test_idle_capture_and_unmatched_layers(self):
         for i in range(1, 210):
@@ -112,36 +113,94 @@ class DriverTest(unittest.TestCase):
                 frames.replay(self.args, 10)
             self.assertEqual(shell.call_count, 2)
 
-    def test_ready_then_ten_round_trips_then_pull(self):
-        events = []
-        recorder = MagicMock()
-        recorder.stdout.read.side_effect = lambda _: events.append("ready") or b"\0"
-        recorder.poll.return_value = None
-        recorder.wait.side_effect = lambda **kw: events.append("finish") or 0
-        def output(cmd, **kwargs):
-            if cmd[0] == "trace_processor":
-                events.append("query")
-                return "frames,janky,loss,unclassified\n200,8,[NULL],0\n"
-            self.assertEqual(cmd[:3], ["adb", "-s", "emulator-5564"])
-            if "input" in cmd:
-                events.append(cmd[-5])
-                return ""
-            return "mCurrentFocus=Window{u0 com.universalmusic.player/.MainActivity}"
-        with tempfile.TemporaryDirectory() as d, patch.object(frames.select, "select", return_value=([1], [], [])), \
-                patch.object(subprocess, "Popen") as start, patch.object(subprocess, "check_output", output), \
-                patch.object(subprocess, "run", side_effect=lambda cmd, **kw: events.append(cmd[3])):
-            start.return_value.__enter__.return_value = recorder
-            self.assertEqual(frames.capture(self.args, Path(d) / "trace"), 4)
-            self.assertIn("--notify-fd", start.call_args.args[0])
-            self.assertEqual(events, ["ready", *(["1", "3"] * 10), "finish", "pull", "query"])
+    def capture_setup(self):
+        self.stem = Path(self.enterContext(tempfile.TemporaryDirectory())) / "trace"
+        self.remote = "/data/misc/perfetto-traces/trace.pftrace"
+        self.events = []
+        self.display = iter(["mActiveModeId=1"] * 2)
+        self.thermal = iter(["Thermal Status: 0"] * 2)
+        self.ready = self.enterContext(patch.object(frames.select, "select", return_value=([1], [], [])))
+        self.start = self.enterContext(patch.object(subprocess, "Popen"))
+        self.recorder = self.start.return_value.__enter__.return_value
+        self.recorder.stdout.read.side_effect = lambda _: self.events.append("ready") or b"\0"
+        self.recorder.poll.return_value = None
+        self.recorder.wait.side_effect = lambda **kw: self.events.append("finish") or 0
+        self.pull = self.enterContext(patch.object(subprocess, "run", side_effect=self.run_pull))
+        self.enterContext(patch.object(subprocess, "check_output", self.output))
 
-    def test_failed_readiness_never_sends_input(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(frames.select, "select", return_value=([1], [], [])), \
-                patch.object(subprocess, "Popen") as start, patch.object(frames, "shell", return_value="") as shell:
-            start.return_value.__enter__.return_value.stdout.read.return_value = b"\x01"
-            with self.assertRaisesRegex(ValueError, "readiness"):
-                frames.capture(self.args, Path(d) / "trace")
-            self.assertFalse(any("input" in call.args for call in shell.call_args_list))
+    def run_pull(self, cmd, **kwargs):
+        self.assertEqual(cmd[3:], ["pull", self.remote, str(self.stem.with_suffix(".pftrace"))])
+        self.events.append("pull")
+
+    def output(self, cmd, **kwargs):
+        if cmd[0] == "trace_processor":
+            self.events.append("query")
+            return "frames,janky,loss,unclassified,first_three\n200,8,[NULL],0,0\n"
+        self.assertEqual(cmd[:4], ["adb", "-s", "emulator-5564", "shell"])
+        if cmd[4] == "input":
+            self.events.append(cmd[-5])
+            return ""
+        if cmd[4] == "rm":
+            self.assertEqual(cmd[4:], ["rm", "-f", self.remote])
+            self.events.append("rm")
+            return ""
+        if cmd[-1] == "display":
+            return next(self.display)
+        if cmd[-1] == "thermalservice":
+            return next(self.thermal)
+        self.focus = cmd[4:]
+        return "mCurrentFocus=Window{u0 com.universalmusic.player/.MainActivity}"
+
+    def test_ready_then_ten_round_trips_then_pull(self):
+        self.capture_setup()
+        self.assertEqual(frames.capture(self.args, self.stem), 4)
+        self.assertIn("--notify-fd", self.start.call_args.args[0])
+        self.assertEqual(self.events, ["ready", *(["1", "3"] * 10), "finish", "pull", "rm", "query"])
+
+    def test_first_open_focus_and_tail(self):
+        self.capture_setup()
+        self.args.first_open = True
+        self.args.swipe = self.args.swipe[:1]
+        frames.capture(self.args, self.stem)
+        self.assertEqual(self.focus, ["dumpsys", "window", "displays"])
+        self.assertIn(b"duration_ms: 5050", self.recorder.stdin.write.call_args.args[0])
+
+    def test_failed_pull_removes_trace(self):
+        self.capture_setup()
+        self.pull.side_effect = subprocess.CalledProcessError(1, "pull")
+        with self.assertRaises(subprocess.CalledProcessError):
+            frames.capture(self.args, self.stem)
+        self.assertEqual(self.events[-2:], ["finish", "rm"])
+
+    def test_stuck_recorder_on_abort(self):
+        for failure in ("readiness", "replay", "wait"):
+            with self.subTest(failure=failure):
+                self.capture_setup()
+                if failure == "readiness":
+                    self.ready.return_value = ([], [], [])
+                self.recorder.wait.side_effect = subprocess.TimeoutExpired("adb", 2)
+                with patch.object(frames, "replay", side_effect=ValueError("replay") if failure == "replay" else None), \
+                        self.assertRaisesRegex(subprocess.TimeoutExpired if failure == "wait" else ValueError, failure if failure != "wait" else "adb"):
+                    frames.capture(self.args, self.stem)
+                self.recorder.terminate.assert_called_once()
+                self.recorder.kill.assert_called_once()
+                self.assertEqual(self.events, ["rm"] if failure == "readiness" else ["ready", "rm"])
+
+    def test_unparseable_conditions(self):
+        for service in ("display", "thermalservice"):
+            with self.subTest(service=service):
+                self.capture_setup()
+                setattr(self, "thermal" if service == "thermalservice" else service, iter(["unknown\nformat"]))
+                with self.assertRaisesRegex(ValueError, service + ".*2 lines"):
+                    frames.conditions(self.args, self.stem, "before")
+
+    def test_changed_conditions(self):
+        for service, changed in (("display", "mActiveModeId=2"), ("thermal", "Thermal Status: 1")):
+            with self.subTest(service=service):
+                self.capture_setup()
+                setattr(self, service, iter([next(getattr(self, service)), changed]))
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    frames.capture(self.args, self.stem)
 
     def test_dry_run_never_contacts_device(self):
         with patch.object(sys, "argv", ["frames", "--serial", "ABC", "--case", "scroll", "--baseline",
