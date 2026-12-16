@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import com.universalmusic.player.ui.components.SkinPane
+import com.universalmusic.player.ui.components.skinGround
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -117,6 +118,8 @@ internal class PlayerScroll(private val state: PlayerSheetState) : NestedScrollC
 private fun Modifier.layerAccess(active: Boolean) = if (active) this else
     clearAndSetSemantics {}.focusProperties { onEnter = { cancelFocusChange() } }.focusGroup()
 
+private val PlayerSheetState.sheetAlpha get() = (fraction * 4f).coerceIn(0f, 1f)
+
 @Composable
 internal fun PlayerLayers(
     sheet: PlayerSheetState?,
@@ -126,12 +129,14 @@ internal fun PlayerLayers(
     notice: @Composable BoxScope.() -> Unit,
     scaffold: @Composable (Modifier) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        val background = if (sheet == null) Modifier else Modifier
+    val ground = Modifier.skinGround()
+    Box(if (sheet == null) Modifier.fillMaxSize() else ground.fillMaxSize()) {
+        val background = if (sheet == null) ground else Modifier
             .layerAccess(!sheet.visible && !queueOpen)
             .drawWithContent {
                 if (!queueOpen && sheet.fraction < 1f) {
-                    clipRect(bottom = sheet.translation) { this@drawWithContent.drawContent() }
+                    if (!sheet.visible || sheet.sheetAlpha < 1f) drawContent()
+                    else clipRect(bottom = sheet.translation) { this@drawWithContent.drawContent() }
                 }
             }
         CompositionLocalProvider(LocalBackEnabled provides (sheet == null || (!sheet.handlesBack && !queueOpen))) {
@@ -175,7 +180,7 @@ private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composa
             .layerAccess(top && sheet.visible)
             .graphicsLayer {
                 translationY = sheet.translation
-                alpha = if (!top) 0f else (sheet.fraction * 4f).coerceIn(0f, 1f)
+                alpha = if (!top) 0f else sheet.sheetAlpha
             }
             .onGloballyPositioned { layout.root = it }
             .nestedScroll(scroll),

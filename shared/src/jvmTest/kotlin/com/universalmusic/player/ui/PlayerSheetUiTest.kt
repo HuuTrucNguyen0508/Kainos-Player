@@ -369,6 +369,50 @@ class PlayerSheetUiTest {
         runOnIdle { assertEquals(closed, layout.cover()) }
     }
 
+    @Test fun translucentSheetKeepsMeasuredMiniAndTabsOverSkinGround() = runDesktopComposeUiTest(width = 400, height = 500) {
+        val skin = mutableStateOf(SkinChoice.FOLIO)
+        val window = mutableStateOf(Color(0xFFFAFAF1))
+        lateinit var sheet: PlayerSheetState
+        setContent {
+            sheet = rememberPlayerSheet(400.dp, 500.dp, remember { mutableStateOf(false) })
+            KainosTheme(AppSettings(skin = skin.value, themeMode = ThemeMode.DARK), "Android") {
+                Box(Modifier.fillMaxSize().background(window.value)) {
+                    PlayerLayers(sheet, false, {}, {}, {}) { modifier ->
+                        Box(modifier.fillMaxSize()) {
+                            Column(Modifier.align(Alignment.BottomStart).slideBar(sheet).size(160.dp).background(Color.Black)) {
+                                Box(Modifier.size(80.dp).onGloballyPositioned { sheet.mini = it.boundsInRoot() }
+                                    .miniGestures(sheet, { null }, null, null).background(Color.Blue))
+                                Box(Modifier.size(80.dp).background(Color.Green))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (choice in listOf(SkinChoice.FOLIO, SkinChoice.CAELESTIA)) {
+            skin.value = choice
+            val travel = runOnIdle { checkNotNull(sheet.mini).top }
+            runOnIdle { sheet.move(travel) }
+            for (distance in listOf(10f, travel * .05f, travel * .2f, travel * .5f)) {
+                runOnIdle { sheet.move(sheet.fraction * travel - distance) }
+                val fraction = distance / travel
+                val label = "$choice at $fraction"
+                window.value = Color(0xFFFAFAF1)
+                val frame = onRoot().captureToImage().toPixelMap()
+                if (fraction < .25f) {
+                    val remaining = 1f - 4f * fraction
+                    assertEquals(remaining * (1f - fraction), frame[40, 390].blue - frame[120, 390].blue, .01f, "$label mini")
+                    assertEquals(remaining, frame[40, 480].green - frame[120, 480].green, .01f, "$label tabs")
+                }
+                window.value = Color.Black
+                val alternate = onRoot().captureToImage().toPixelMap()
+                for (y in 0 until frame.height) for (x in 0 until frame.width) {
+                    if (frame[x, y] != alternate[x, y]) error("$label window visible at ($x, $y)")
+                }
+            }
+        }
+    }
+
     @Test fun halfwayDragClipsLibraryAndFadesMiniOnce() = runDesktopComposeUiTest(width = 400, height = 500) {
         val skin = mutableStateOf(SkinChoice.FOLIO)
         val below = mutableStateOf(Color.Red)
@@ -386,15 +430,20 @@ class PlayerSheetUiTest {
                 }
             }
         }
-        runOnIdle { sheet.move(-250f) }
         for (choice in listOf(SkinChoice.FOLIO, SkinChoice.CAELESTIA, SkinChoice.FROST, SkinChoice.NYX)) {
             skin.value = choice
-            below.value = Color.Red
-            val pixels = onRoot().captureToImage().toPixelMap()
-            assertEquals(Color.Red, pixels[150, 100], choice.name)
-            assertEquals(.5f, pixels[40, 40].blue, .01f, choice.name)
-            below.value = Color.Green
-            assertEquals(pixels[150, 350], onRoot().captureToImage().toPixelMap()[150, 350], choice.name)
+            runOnIdle { sheet.move(500f) }
+            for (fraction in listOf(.5f, 1f)) {
+                runOnIdle { sheet.move(-250f) }
+                below.value = Color.Red
+                val pixels = onRoot().captureToImage().toPixelMap()
+                if (fraction == .5f) {
+                    assertEquals(Color.Red, pixels[150, 100], choice.name)
+                    assertEquals(.5f, pixels[40, 40].blue, .01f, choice.name)
+                }
+                below.value = Color.Green
+                assertEquals(pixels[150, 350], onRoot().captureToImage().toPixelMap()[150, 350], "$choice at $fraction")
+            }
         }
     }
 

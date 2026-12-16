@@ -107,7 +107,6 @@ import com.universalmusic.player.ui.components.SkinPane
 import com.universalmusic.player.ui.components.isFrost
 import com.universalmusic.player.ui.components.isNyx
 import com.universalmusic.player.ui.components.rememberAlbumLight
-import com.universalmusic.player.ui.components.skinGround
 import com.universalmusic.player.ui.components.warmQueueArtwork
 import com.universalmusic.player.ui.navigation.AppDestination
 import com.universalmusic.player.ui.screens.CollectionCatalog
@@ -761,7 +760,7 @@ internal fun AppScaffold(
         TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
     }) { modifier ->
         Scaffold(
-            modifier = modifier.skinGround(),
+            modifier = modifier,
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = contentInsets,
