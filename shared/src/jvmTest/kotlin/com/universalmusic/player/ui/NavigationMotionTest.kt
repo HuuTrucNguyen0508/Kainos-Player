@@ -1,6 +1,9 @@
 package com.universalmusic.player.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -10,18 +13,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -37,6 +46,7 @@ import com.universalmusic.player.domain.model.ProviderEntityRef
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.ui.navigation.AppDestination.*
+import com.universalmusic.player.ui.screens.CollectionNavigator
 import com.universalmusic.player.ui.screens.CollectionRef
 import com.universalmusic.player.ui.screens.CollectionStack
 import com.universalmusic.player.ui.screens.PagesOverTab
@@ -206,6 +216,153 @@ class NavigationMotionTest {
             assertEquals(artist, stack.top?.ref)
             checkNotNull(preview).invoke().commit()
             assertNull(stack.top)
+        }
+    }
+
+    @Test fun stalePageHandlerAfterClearCommitsPlainBackOnce() = runComposeUiTest {
+        lateinit var captured: () -> PredictiveBackState<*>.Gesture
+        val host = object : BackHost {
+            @Composable override fun plain(enabled: Boolean, onBack: () -> Unit) {}
+            @Composable override fun predictive(enabled: Boolean, start: () -> PredictiveBackState<*>.Gesture) {
+                if (enabled) captured = start
+            }
+        }
+        lateinit var stack: CollectionStack
+        var pops = 0
+        setContent {
+            CompositionLocalProvider(LocalBackHost provides host) {
+                val scope = rememberCoroutineScope()
+                stack = remember { emptyPages(scope).apply { push(artist) } }
+                val pages by stack.stack.collectAsState()
+                val back = remember { PredictiveBackState<String>() }
+                val sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) }, back)
+                val motion = rememberNavigationMotion(sheet, back, PageRoute(Library, stack, pages), false)
+                val holder = rememberSaveableStateHolder()
+                AppScaffold(sheet, false, false, { pops++ }, true, player = {}, queue = {},
+                    actions = remember { RecordedTrackActions().presenter }, navigation = motion, bottomBar = {},
+                ) {
+                    motion.Pages { route, _ -> holder.SaveableStateProvider(route.key) { Text(route.key) } }
+                }
+            }
+        }
+        runOnIdle { stack.clear() }
+        val gesture = runOnIdle { captured().also { it.update(.1f, 20) } }
+        onNodeWithText("Library").assertIsDisplayed()
+        runOnIdle { gesture.commit(); gesture.commit() }
+        assertEquals(1, pops)
+    }
+
+    @Test fun previewDuringTabFadeRevealsTheDestinationRoot() = runComposeUiTest {
+        lateinit var motion: NavigationMotion
+        lateinit var search: CollectionStack
+        setContent {
+            val scope = rememberCoroutineScope()
+            search = remember { emptyPages(scope).apply { push(artist) } }
+            motion = remember {
+                NavigationMotion(PredictiveBackState(), scope, skinTokens(Skin.FOLIO), PageRoute(Home, emptyPages(scope)), false)
+            }
+            motion.Pages { route, _ ->
+                val color = when {
+                    route.tab == Home -> Color.Black
+                    route.page == null -> Color.Green
+                    else -> Color.Red
+                }
+                Box(Modifier.fillMaxSize().background(color))
+            }
+        }
+        mainClock.autoAdvance = false
+        runOnIdle { motion.show(PageRoute(Search, search)) }
+        mainClock.advanceTimeBy(48)
+        val gesture = runOnIdle { motion.previewPage().also { it.update(.1f, 20) } }
+        mainClock.advanceTimeByFrame()
+        val pixels = onRoot().captureToImage().toPixelMap()
+        assertEquals(Color.Green, pixels[pixels.width / 20, 10])
+        runOnIdle { gesture.commit() }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertNull(search.top)
+        assertEquals(Search, motion.current.tab)
+        assertTrue(motion.settled)
+    }
+
+    @Test fun librarySearchDiscardsHiddenPageState() = runComposeUiTest {
+        lateinit var navigator: CollectionNavigator
+        lateinit var holder: SaveableStateHolder
+        val visible = mutableStateOf(true)
+        var initial = "original"
+        setContent {
+            val scope = rememberCoroutineScope()
+            navigator = remember { CollectionNavigator(scope, testCollectionCatalog(Dispatchers.Unconfined)) }
+            holder = rememberSaveableStateHolder()
+            val route = remember { PageRoute(Library, navigator.stack(Library).apply { push(artist); push(album) }) }
+            if (visible.value) {
+                for (page in route.pages) {
+                    holder.SaveableStateProvider(route.keyFor(page)) { Text(rememberSaveable { initial }) }
+                }
+            }
+        }
+        runOnIdle { visible.value = false }
+        runOnIdle {
+            navigator.focusLibrarySearch {}
+            initial = "fresh"
+            visible.value = true
+        }
+        onNodeWithText("original").assertDoesNotExist()
+    }
+
+    @Test fun firstBackProgressKeepsInterruptedPushOpacity() = runComposeUiTest {
+        lateinit var motion: NavigationMotion
+        lateinit var stack: CollectionStack
+        setContent {
+            val scope = rememberCoroutineScope()
+            stack = remember { emptyPages(scope) }
+            motion = remember {
+                NavigationMotion(PredictiveBackState(), scope, skinTokens(Skin.FOLIO), PageRoute(Home, stack), false)
+            }
+            motion.Pages { route, _ ->
+                if (route.page != null) Box(Modifier.fillMaxSize().background(Color.Red))
+            }
+        }
+        mainClock.autoAdvance = false
+        runOnIdle { stack.push(artist); motion.show(PageRoute(Home, stack)) }
+        mainClock.advanceTimeBy(80)
+        fun opacity(): Float {
+            val image = onRoot().captureToImage().toPixelMap()
+            return image[image.width - 1, 10].alpha
+        }
+        val before = opacity()
+        assertTrue(before > 0f && before < 1f)
+        val gesture = runOnIdle { motion.previewPage().also { it.update(0f, 20) } }
+        mainClock.advanceTimeByFrame()
+        assertEquals(before, opacity())
+        runOnIdle { gesture.cancel() }
+        mainClock.autoAdvance = true
+    }
+
+    @Test fun openPageRetainsScrollAcrossTouchBreakpoint() = runComposeUiTest {
+        val width = mutableStateOf(412.dp)
+        setContent {
+            TestTheme {
+                val scope = rememberCoroutineScope()
+                val stack = remember {
+                    val catalog = testCollectionCatalog(Dispatchers.Unconfined, localTracks = MutableStateFlow(localTracks(120)))
+                    testCollectionStack(scope, catalog).apply { push(artist) }
+                }
+                val holder = rememberSaveableStateHolder()
+                val actions = remember { RecordedTrackActions().presenter }
+                Box(Modifier.width(width.value)) {
+                    androidx.compose.runtime.key(width.value) {
+                        PagesOverTab(stack, holder, Library.name, "Return", actions, { available }, emptyMap(),
+                            { _, _, _ -> }, {}, route = PageRoute(Library, stack).takeIf { width.value < 840.dp }) {}
+                    }
+                }
+            }
+        }
+        for ((index, next) in listOf(50 to 900.dp, 70 to 412.dp)) {
+            onNode(hasScrollToIndexAction()).performScrollToIndex(index)
+            val top = onNodeWithText("Song 0$index").getBoundsInRoot().top
+            runOnIdle { width.value = next }
+            assertEquals(top, onNodeWithText("Song 0$index").getBoundsInRoot().top)
         }
     }
 
