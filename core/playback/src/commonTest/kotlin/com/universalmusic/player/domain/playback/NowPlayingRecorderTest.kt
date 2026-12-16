@@ -899,6 +899,24 @@ class NowPlayingRecorderTest {
     }
 
     @Test
+    fun midTrackFallbackPublishesTheNewSourcePositionImmediately() = runTest {
+        val combined = track("Song", "Artist", provider = ProviderId.SPOTIFY).let {
+            it.copy(sources = it.sources + yt("mirror").sources)
+        }
+        val rig = rig()
+        rig.session.initializePersistence()
+        rig.session.play(combined)
+        runCurrent()
+        rig.session.seekTo(50_000)
+        runCurrent()
+        rig.engine.report(EngineStatus.FAILED)
+        runCurrent()
+        assertEquals(ProviderId.YOUTUBE_MUSIC, rig.session.nowPlaying.value.resolved?.source?.provider)
+        assertEquals(0, rig.engine.state.value.positionMs)
+        assertEquals(0, rig.session.nowPlaying.value.positionMs)
+    }
+
+    @Test
     fun immediatePauseThenSeekSurvivesDelayedSamplesAndRestoresTheResumePosition() = runTest {
         val rig = rig()
         rig.session.initializePersistence()

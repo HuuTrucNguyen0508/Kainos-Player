@@ -1007,6 +1007,7 @@ class PlayerSession(
 
     private fun startFallback(current: ResolvedPlayback, reason: String?, generation: Long, hold: String? = null) {
         val target = startupTarget?.let { StartupTarget(it.positionMs) }
+        if (target == null) pendingSeek = null
         playJob?.cancel()
         startupTarget = target
         playJob = scope.launch(sessionContext) {
