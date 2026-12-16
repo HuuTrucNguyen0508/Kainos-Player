@@ -36,9 +36,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,13 +131,21 @@ private fun PlayerArtwork(url: String?, label: String, seed: String, modifier: M
             return@Box
         }
 
-        // Coil resolves the measured size. Only the blend below draws its painter.
+        val history = remember { CoverHistory() }
+        val target = result ?: retained
+        CoverBlend(target, seed, history)
+
+        // Coil can draw a memory hit before onSuccess triggers recomposition.
+        // Hand off to the blend once it has a painter of its own.
         key(url) {
             AsyncImage(
                 model = artworkModel(url, precision),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize().drawWithContent {},
+                modifier = Modifier.matchParentSize().drawWithContent {
+                    if (target == null && !history.tileDrawn) drawContent()
+                    if (target == null && result == null) history.tileDrawn = true
+                },
                 onSuccess = { result = it.painter },
                 onError = { failed = true },
             )
@@ -149,30 +159,44 @@ private fun PlayerArtwork(url: String?, label: String, seed: String, modifier: M
                 retained = null
             }
         }
-        CoverBlend(result ?: retained, seed)
     }
 }
 
-// A layer with no painter is the seeded tile. No outgoing layer means the fade is over.
-private class CoverLayer(val painter: Painter?)
+private class CoverLayer(val painter: Painter?, val seed: String)
+
+private class CoverHistory {
+    var tileDrawn = false
+    var last: CoverLayer? = null
+    var fading = mutableStateListOf<CoverLayer>()
+}
 
 @Composable
-private fun BoxScope.CoverBlend(target: Painter?, seed: String) {
+private fun BoxScope.CoverBlend(target: Painter?, seed: String, history: CoverHistory) {
     val motion = LocalSkinTokens.current.motion.effects
-    var last by remember { mutableStateOf(CoverLayer(null)) }
-    var outgoing by remember(target) {
-        mutableStateOf(last.takeIf { it.painter != target && motion.durationMs > 0 })
+    val current = remember(target, seed) { CoverLayer(target, seed) }
+    val outgoing = remember(target) {
+        val last = history.last
+        val layers = when {
+            motion.durationMs == 0 || last == null -> emptyList()
+            last.painter == null && !history.tileDrawn -> emptyList()
+            else -> listOf(last) + history.fading
+        }
+        layers.toMutableStateList()
     }
-    SideEffect { if (last.painter != target) last = CoverLayer(target) }
+    SideEffect {
+        history.last = current
+        history.fading = outgoing
+    }
 
     CoverImage(target, seed, Modifier.matchParentSize())
-    outgoing?.let { layer ->
-        val opacity = remember(target) { Animatable(1f) }
-        LaunchedEffect(opacity) {
+    // Keep earlier layers at their current opacity and let each finish its own fade.
+    for (layer in outgoing) key(layer) {
+        val opacity = remember { Animatable(1f) }
+        LaunchedEffect(layer) {
             opacity.animateTo(0f, tween(motion.durationMs, easing = motion.easing))
-            outgoing = null
+            history.fading.remove(layer)
         }
-        CoverImage(layer.painter, seed, Modifier.matchParentSize().graphicsLayer { alpha = opacity.value })
+        CoverImage(layer.painter, layer.seed, Modifier.matchParentSize().graphicsLayer { alpha = opacity.value })
     }
 }
 
