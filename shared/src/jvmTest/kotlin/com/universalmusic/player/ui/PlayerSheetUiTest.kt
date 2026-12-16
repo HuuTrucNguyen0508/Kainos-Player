@@ -66,6 +66,52 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalTestApi::class)
 class PlayerSheetUiTest {
+    @Test fun caelestiaCloseNeverRemountsAndRemeasureKeepsMomentum() = runComposeUiTest {
+        lateinit var sheet: PlayerSheetState
+        lateinit var control: PlayerSheetState
+        setContent {
+            val scope = rememberCoroutineScope()
+            fun newSheet() = PlayerSheetState(800f, mutableStateOf(true), scope, skinTokens(Skin.CAELESTIA))
+            sheet = remember { newSheet() }
+            control = remember { newSheet() }
+        }
+        mainClock.autoAdvance = false
+        runOnIdle {
+            for (state in listOf(sheet, control)) {
+                state.move(400f)
+                state.release(3600f)
+            }
+        }
+        mainClock.advanceTimeBy(32)
+        runOnIdle { sheet.mini = Rect(0f, 600f, 44f, 644f) }
+        mainClock.advanceTimeByFrame()
+        val drift = sheet.fraction - control.fraction
+        var closed = false
+        repeat(70) {
+            mainClock.advanceTimeByFrame()
+            runOnIdle {
+                if (closed) assertTrue(!control.visible, "Sheet reappeared after closing")
+                closed = !control.visible
+            }
+        }
+        assertTrue(closed)
+        assertEquals(0f, drift, .001f, "Remeasure changed the spring trajectory")
+        assertEquals(0f, sheet.fraction)
+    }
+
+    @Test fun shortFlickCommitsAndButtonSlipsStillPlay() = runComposeUiTest {
+        val actions = mutableListOf<String>()
+        setContent {
+            val scope = rememberCoroutineScope()
+            val sheet = remember { PlayerSheetState(500f, mutableStateOf(false), scope, skinTokens(Skin.FOLIO)) }
+            MiniPlayerBar("Song", "Artist", null, false, null, {}, { actions += "toggle" }, { actions += "next" },
+                sheet = sheet, modifier = Modifier.testTag("mini"))
+        }
+        onNodeWithTag("mini").performTouchInput { swipe(center, center - Offset(width * .18f, 0f), 64) }
+        onNodeWithContentDescription("Play").performTouchInput { down(center); moveBy(Offset(20f, 0f)); up() }
+        assertEquals(listOf("next", "toggle"), actions)
+    }
+
     @Test fun landscapeKeepsBothBarsAndPlayableRows() = runDesktopComposeUiTest(width = 914, height = 412) {
         val played = mutableListOf<Int>()
         setContent {
