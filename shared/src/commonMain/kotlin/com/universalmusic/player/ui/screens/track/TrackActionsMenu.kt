@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.components.playerAction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -117,11 +118,13 @@ internal fun TrackActionsMenuButton(
         }
         // The page already open is not offered again: Go to album on its own album does nothing.
         val here = LocalCollectionKey.current
+        val favorite = actions.isFavorite(track, favorites)
+        val toggleFavorite = playerAction({ close(); actions.toggleFavorite(track) }, favorite)
         DropdownMenu(expanded = expanded, onDismissRequest = ::close) {
             TrackActionsMenuItems(
                 track = track,
                 page = page,
-                favorite = actions.isFavorite(track, favorites),
+                favorite = favorite,
                 canQueue = actions.canQueue(track),
                 playlists = playlists,
                 extras = extras,
@@ -133,7 +136,7 @@ internal fun TrackActionsMenuButton(
                 onPage = { page = it },
                 onPlayNext = { close(); actions.playNext(track) },
                 onAddToQueue = { close(); actions.addToQueue(track) },
-                onToggleFavorite = { close(); actions.toggleFavorite(track) },
+                onToggleFavorite = toggleFavorite,
                 onAddToPlaylist = { id -> close(); actions.addToPlaylist(id, track) },
                 onNewPlaylist = { close(); newPlaylistDraft = "" },
                 onExtra = { extra -> close(); extra.onClick() },

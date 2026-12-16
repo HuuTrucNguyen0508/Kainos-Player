@@ -1,5 +1,7 @@
 package com.universalmusic.player.ui.components
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -480,9 +482,11 @@ internal fun MiniPlayerBar(
     onPrevious: (() -> Unit)? = null,
     onCoverBounds: (Rect) -> Unit = {},
 ) {
+    val next = playerAction(onNext)
+    val previous = onPrevious?.let { playerAction(it) }
     var buttons by remember { mutableStateOf<Rect?>(null) }
     val card = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-    val gestures = if (sheet == null) card else card.miniGestures(sheet, { buttons }, onPrevious, onNext.takeIf { canSkipNext })
+    val gestures = if (sheet == null) card else card.miniGestures(sheet, { buttons }, previous, next.takeIf { canSkipNext })
     val palette = LocalKainosPalette.current
     val scheme = MaterialTheme.colorScheme
     Slip(modifier = gestures, onClick = onOpen) {
@@ -519,7 +523,7 @@ internal fun MiniPlayerBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        onClick = onToggle,
+                        onClick = playerAction(onToggle),
                         shape = LocalSkinTokens.current.rounding.full,
                         color = scheme.primaryContainer,
                         contentColor = scheme.onPrimaryContainer,
@@ -535,7 +539,7 @@ internal fun MiniPlayerBar(
                             )
                         }
                     }
-                    IconButton(onClick = onNext, enabled = canSkipNext) {
+                    IconButton(onClick = next, enabled = canSkipNext) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Next")
                     }
                 }
@@ -580,5 +584,19 @@ fun EmptyState(title: String, body: String, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+internal fun playerAction(action: () -> Unit, checked: Boolean? = null): () -> Unit {
+    val haptics = LocalHapticFeedback.current
+    val feedback = when (checked) {
+        null -> HapticFeedbackType.Confirm
+        false -> HapticFeedbackType.ToggleOn
+        true -> HapticFeedbackType.ToggleOff
+    }
+    return {
+        haptics.performHapticFeedback(feedback)
+        action()
     }
 }

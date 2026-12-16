@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.components.playerAction
 import com.universalmusic.player.ui.components.AccentToggle
 import com.universalmusic.player.ui.components.PlayButton
 import com.universalmusic.player.ui.components.SeekKind
@@ -99,7 +100,7 @@ internal fun NowPlayingTransport(
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         IconButton(
-            onClick = onPrevious,
+            onClick = playerAction(onPrevious),
             enabled = track != null,
             modifier = Modifier.size(56.dp),
         ) {
@@ -111,11 +112,11 @@ internal fun NowPlayingTransport(
         }
         PlayButton(
             playing = isPlaying || buffering,
-            onClick = onTogglePlayPause,
+            onClick = playerAction(onTogglePlayPause),
             enabled = track != null,
         )
         IconButton(
-            onClick = onNext,
+            onClick = playerAction(onNext),
             enabled = run {
                 queue.shuffle
                 queue.repeat
@@ -142,7 +143,7 @@ internal fun NowPlayingTransport(
         ActionTooltip(if (favorite) "Remove from favorites" else "Add to favorites") {
             AccentToggle(
                 checked = favorite,
-                onClick = onToggleFavorite,
+                onClick = playerAction(onToggleFavorite, favorite),
                 slot = Accents.heart,
                 icon = if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 contentDescription = if (favorite) "Remove from favorites" else "Add to favorites",
@@ -152,7 +153,7 @@ internal fun NowPlayingTransport(
         ActionTooltip(repeat.tooltip) {
             AccentToggle(
                 checked = repeat.active,
-                onClick = onCycleRepeat,
+                onClick = playerAction(onCycleRepeat),
                 slot = Accents.repeat,
                 icon = if (repeat.one) Icons.Default.RepeatOne else Icons.Default.Repeat,
                 contentDescription = repeat.contentDescription,
@@ -161,7 +162,7 @@ internal fun NowPlayingTransport(
         ActionTooltip(shuffle.tooltip) {
             AccentToggle(
                 checked = shuffle.on,
-                onClick = onToggleShuffle,
+                onClick = playerAction(onToggleShuffle, shuffle.on),
                 slot = Accents.shuffle,
                 icon = Icons.Default.Shuffle,
                 contentDescription = shuffle.contentDescription,

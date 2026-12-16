@@ -1,5 +1,10 @@
 package com.universalmusic.player.ui.screens
 
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlin.time.TimeSource
+import kotlin.time.TimeMark
+import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -107,9 +112,22 @@ internal fun EqualizerDialog(
     save: (String, EqCurve?) -> Job,
     onEnabledChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    clock: TimeSource = TimeSource.Monotonic,
 ) {
     val uiScope = rememberCoroutineScope()
-    val presenter = remember(location) { EqualizerPresenter(location, observe(), preview, save, uiScope) }
+    val haptics by rememberUpdatedState(LocalHapticFeedback.current)
+    val presenter = remember(location) {
+        var lastTick: TimeMark? = null
+        // setBand previews only a changed, quantized draft, even before the next composition.
+        EqualizerPresenter(location, observe(), { path, curve ->
+            val previous = lastTick
+            if (previous == null || previous.elapsedNow() >= 80.milliseconds) {
+                lastTick = clock.markNow()
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            }
+            preview(path, curve)
+        }, save, uiScope)
+    }
     val ui by presenter.state.collectAsState()
     DisposableEffect(presenter) { onDispose { presenter.settle() } }
     AlertDialog(

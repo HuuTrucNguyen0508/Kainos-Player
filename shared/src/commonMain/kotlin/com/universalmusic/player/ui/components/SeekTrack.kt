@@ -266,8 +266,8 @@ fun SkinSlider(
     durationMs: Long? = null,
     isPlaying: Boolean = false,
     kind: SeekKind = SeekKind.Progress,
+    interaction: MutableInteractionSource = remember { MutableInteractionSource() },
 ) {
-    val interaction = remember { MutableInteractionSource() }
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
