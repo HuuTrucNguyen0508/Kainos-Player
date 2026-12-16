@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.material3.LocalContentColor
@@ -39,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -48,10 +51,12 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import com.universalmusic.player.ui.components.SkinPane
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -85,7 +90,7 @@ internal class PlayerSheetLayout(val state: PlayerSheetState) {
     }
 }
 
-internal fun Modifier.slideBar(sheet: PlayerSheetState?) = if (sheet == null) this else drawWithContent {
+internal fun Modifier.slideBar(sheet: PlayerSheetState?) = if (sheet == null) this else onSizeChanged { sheet.barHeight = it.height }.drawWithContent {
     // Keep the pointer coordinate space and Scaffold's measured bottom inset fixed.
     translate(top = size.height * sheet.fraction) { this@drawWithContent.drawContent() }
 }
@@ -121,7 +126,10 @@ internal fun PlayerLayers(
     scaffold: @Composable (Modifier) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
-        scaffold(Modifier.layerAccess(sheet == null || (!sheet.visible && !queueOpen)))
+        val background = if (sheet == null) Modifier else Modifier
+            .layerAccess(!sheet.visible && !queueOpen)
+            .graphicsLayer { alpha = if (queueOpen) 0f else 1f - sheet.fraction }
+        scaffold(background)
         if (sheet == null) return@Box
         val focus = LocalFocusManager.current
         LaunchedEffect(sheet.visible, queueOpen) {
@@ -135,7 +143,14 @@ internal fun PlayerLayers(
                     Box(Modifier.fillMaxSize().safeDrawingPadding()) { queue() }
                 }
             }
-            notice()
+            val safeBottom = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
+            Box(
+                Modifier.matchParentSize().offset {
+                    val lift = if (queueOpen) 0f else (sheet.barHeight - safeBottom).coerceAtLeast(0) * (1f - sheet.fraction)
+                    IntOffset(0, -lift.roundToInt())
+                },
+                content = notice,
+            )
         }
     }
 }
@@ -153,7 +168,7 @@ private fun PlayerSheet(sheet: PlayerSheetState, top: Boolean, content: @Composa
             .layerAccess(top && sheet.visible)
             .graphicsLayer {
                 translationY = sheet.translation
-                alpha = (sheet.fraction * 4f).coerceIn(0f, 1f)
+                alpha = if (!top) 0f else (sheet.fraction * 4f).coerceIn(0f, 1f)
             }
             .onGloballyPositioned { layout.root = it }
             .nestedScroll(scroll),

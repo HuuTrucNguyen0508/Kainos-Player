@@ -1,55 +1,36 @@
 package com.universalmusic.player.ui
 
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalDensity
-import com.universalmusic.player.platform.platformLabel
-import androidx.compose.foundation.layout.height
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.ui.graphics.vector.ImageVector
-import com.universalmusic.player.data.settings.NowPlayingDock
-import kotlinx.coroutines.launch
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.isSpecified
-import com.universalmusic.player.ui.components.FrostGround
-import com.universalmusic.player.ui.components.NyxGround
-import com.universalmusic.player.ui.components.NyxPane
-import com.universalmusic.player.ui.components.SkinPane
-import com.universalmusic.player.ui.components.isFrost
-import com.universalmusic.player.ui.components.isNyx
-import com.universalmusic.player.ui.theme.LocalNyxSpacing
-import kotlin.random.Random
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -58,6 +39,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -70,7 +53,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -84,63 +69,76 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
+import coil3.compose.LocalPlatformContext
 import com.universalmusic.player.app.AppContainer
 import com.universalmusic.player.app.UiRequest
 import com.universalmusic.player.app.ensureAppContainer
+import com.universalmusic.player.data.settings.NowPlayingDock
 import com.universalmusic.player.domain.failure.AppFailure
 import com.universalmusic.player.domain.failure.AppFailures
 import com.universalmusic.player.domain.failure.shown
+import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.HandoffNotice
 import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.domain.playback.PlayerSession
+import com.universalmusic.player.platform.openUrl
+import com.universalmusic.player.platform.platformLabel
+import com.universalmusic.player.ui.components.ArtworkImage
+import com.universalmusic.player.ui.components.FrostGround
 import com.universalmusic.player.ui.components.KainosRail
 import com.universalmusic.player.ui.components.KainosTabBar
-import com.universalmusic.player.ui.components.ArtworkImage
-import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.MiniPlayerBar
+import com.universalmusic.player.ui.components.NyxGround
+import com.universalmusic.player.ui.components.NyxPane
+import com.universalmusic.player.ui.components.SkinPane
+import com.universalmusic.player.ui.components.isFrost
+import com.universalmusic.player.ui.components.isNyx
+import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.skinGround
-import com.universalmusic.player.ui.theme.AccentSlot
-import com.universalmusic.player.ui.theme.AccentUse
-import com.universalmusic.player.ui.theme.LocalKainosPalette
-import com.universalmusic.player.ui.theme.LocalSkinTokens
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.ui.graphics.Color
+import com.universalmusic.player.ui.components.warmQueueArtwork
 import com.universalmusic.player.ui.navigation.AppDestination
-import com.universalmusic.player.ui.screens.HomeScreen
-import com.universalmusic.player.ui.screens.knownDurationMs
-import com.universalmusic.player.ui.screens.playbackProgress
-import com.universalmusic.player.ui.screens.LibraryPresenter
-import com.universalmusic.player.ui.screens.LibraryScreen
-import com.universalmusic.player.ui.screens.NowPlayingScreen
-import com.universalmusic.player.ui.screens.QueueScreen
-import com.universalmusic.player.ui.screens.SearchScreen
-import com.universalmusic.player.ui.screens.SearchPresenter
-import com.universalmusic.player.ui.screens.TrackActionsPresenter
 import com.universalmusic.player.ui.screens.CollectionCatalog
-import com.universalmusic.player.ui.screens.PagesOverTab
 import com.universalmusic.player.ui.screens.CollectionNavigator
 import com.universalmusic.player.ui.screens.CollectionRef
+import com.universalmusic.player.ui.screens.HomeScreen
+import com.universalmusic.player.ui.screens.LibraryPresenter
+import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.LocalTrackActions
-import com.universalmusic.player.platform.openUrl
+import com.universalmusic.player.ui.screens.NowPlayingScreen
+import com.universalmusic.player.ui.screens.PagesOverTab
+import com.universalmusic.player.ui.screens.QueueScreen
+import com.universalmusic.player.ui.screens.SearchPresenter
+import com.universalmusic.player.ui.screens.SearchScreen
 import com.universalmusic.player.ui.screens.SettingsScreen
 import com.universalmusic.player.ui.screens.SettingsTarget
+import com.universalmusic.player.ui.screens.TrackActionsPresenter
+import com.universalmusic.player.ui.screens.knownDurationMs
+import com.universalmusic.player.ui.screens.playbackProgress
+import com.universalmusic.player.ui.theme.AccentSlot
+import com.universalmusic.player.ui.theme.AccentUse
 import com.universalmusic.player.ui.theme.KainosTheme
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.collectLatest
-import androidx.compose.runtime.State
-import kotlinx.coroutines.delay
+import com.universalmusic.player.ui.theme.LocalKainosPalette
+import com.universalmusic.player.ui.theme.LocalNyxSpacing
+import com.universalmusic.player.ui.theme.LocalSkinTokens
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
-import coil3.compose.LocalPlatformContext
-import com.universalmusic.player.ui.components.warmQueueArtwork
-import com.universalmusic.player.domain.model.ProviderId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 @Composable
 fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
@@ -541,7 +539,7 @@ private fun AppScaffold(
                     }
                 }
                 if (sheet != null && shortTouchWindow) {
-                    LandscapePlayerBar(sheet, currentTrack != null, destination, ::navigateToTab, mini)
+                    LandscapePlayerBar(sheet, currentTrack != null, destination, ::navigateToTab, mini = mini)
                 } else {
                     Column(Modifier.slideBar(sheet)) {
                         mini()
@@ -716,7 +714,7 @@ private fun AppScaffold(
                                 requestFocus = true,
                                 onOpenSettings = ::openSettings,
                             )
-                            AppDestination.Library -> LibraryViewport(shortTouchWindow) {
+                            AppDestination.Library -> {
                                 LibraryScreen(
                                     container.libraryTypeAhead,
                                     container::consumeLibraryTypeAhead,
@@ -729,6 +727,7 @@ private fun AppScaffold(
                                     onInnerBack = { screenBack = it },
                                     onOpenCollection = ::openCollection,
                                     playingTrackId = currentTrack?.canonicalId,
+                                    shortWindow = shortTouchWindow,
                                 )
                             }
                             AppDestination.Settings -> SettingsScreen(container, settingsTarget)
@@ -763,30 +762,17 @@ private fun AppScaffold(
     }
 }
 
-/** On a short phone the ledger can fill the entire list. Start below the title and search,
- * but keep them reachable by pulling down, even with an empty list. */
-@Composable
-internal fun LibraryViewport(shortWindow: Boolean, content: @Composable () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val overflow = if (shortWindow && maxHeight < 360.dp) {
-            // LibraryTitleRow, the outlined search field and its bottom padding.
-            val header = 48.dp + 56.dp + 8.dp
-            Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true).height(maxHeight + header)
-        } else Modifier
-        Box(overflow) { content() }
-    }
-}
-
 @Composable
 internal fun LandscapePlayerBar(
     sheet: PlayerSheetState,
     hasTrack: Boolean,
     destination: AppDestination,
     onSelect: (AppDestination) -> Unit,
+    navigationBars: WindowInsets = WindowInsets.navigationBars,
     mini: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.slideBar(sheet).windowInsetsPadding(WindowInsets.navigationBars),
+        Modifier.slideBar(sheet).windowInsetsPadding(navigationBars).consumeWindowInsets(navigationBars),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (hasTrack) Box(Modifier.weight(1f)) { mini() }

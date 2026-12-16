@@ -5,6 +5,7 @@ import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
@@ -38,6 +39,7 @@ internal class PlayerSheetState(
         private set
     var dragging = false
         private set
+    var barHeight by mutableIntStateOf(0)
     private var cover by mutableStateOf<Rect?>(null)
     var mini: Rect?
         get() = cover

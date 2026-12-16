@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Scaffold
@@ -202,16 +201,13 @@ class PlayerSheetUiTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, scale)) {
             KainosTheme(AppSettings(skin = skin), "Android") {
                 Scaffold(contentWindowInsets = WindowInsets(0, 24, 0, 24), bottomBar = {
-                    Box(Modifier.windowInsetsPadding(WindowInsets(0, 0, 0, 24))) {
-                    LandscapePlayerBar(sheet, true, AppDestination.Library, {}) {
+                    LandscapePlayerBar(sheet, true, AppDestination.Library, {}, WindowInsets(0, 0, 0, 24)) {
                         MiniPlayerBar("Sea", "Mira", null, false, null, {}, {}, {}, sheet = sheet)
-                    }
                     }
                 }) { padding ->
                     Box(Modifier.padding(padding)) {
-                        LibraryViewport(shortWindow = true) {
-                            LibraryScreen(MutableStateFlow(""), { "" }, library, { _, i -> played += i }, RecordedTrackActions().presenter)
-                        }
+                        LibraryScreen(MutableStateFlow(""), { "" }, library, { _, i -> played += i },
+                            RecordedTrackActions().presenter, shortWindow = true)
                     }
                 }
             }

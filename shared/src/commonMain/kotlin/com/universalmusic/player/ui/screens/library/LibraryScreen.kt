@@ -91,6 +91,7 @@ internal fun LibraryScreen(
     onOpenCollection: (CollectionRef) -> Unit = {},
     /** Currently playing track id, highlighted in Nyx's song list. */
     playingTrackId: String? = null,
+    shortWindow: Boolean = false,
 ) {
     var tabName by rememberSaveable { mutableStateOf(LibraryTab.Songs.name) }
     val tab = remember(tabName) {
@@ -185,8 +186,10 @@ internal fun LibraryScreen(
             scrollBehavior.state.heightOffsetLimit = -chromeHeightPx.toFloat()
         }
     }
-    LaunchedEffect(shownOther) {
-        scrollBehavior.state.heightOffset = 0f
+    LaunchedEffect(shownOther, shortWindow, chromeHeightPx) {
+        scrollBehavior.state.heightOffset = if (shortWindow && chromeHeightPx > 0) {
+            scrollBehavior.state.heightOffsetLimit
+        } else 0f
     }
 
     // Desktop type-to-search: keys typed with nothing focused land here (see Main.kt).
@@ -219,7 +222,7 @@ internal fun LibraryScreen(
             skipFilterScrollReset = false
             return@LaunchedEffect
         }
-        scrollBehavior.state.heightOffset = 0f
+        if (!shortWindow) scrollBehavior.state.heightOffset = 0f
         if (split) songsListState.scrollToItem(0)
         when (shownOther) {
             LibraryTab.Songs -> songsListState.scrollToItem(0)
@@ -357,6 +360,17 @@ internal fun LibraryScreen(
             leadingIcon = Icons.Default.OfflinePin,
         )
     }
+    val filterRow = @Composable {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { filters() }
+    }
     val showAlbums = remember(state.queueSongs) { state.queueSongs.namesAlbums() }
     val nyx = isNyx()
     val nyxSpacing = LocalNyxSpacing.current
@@ -372,9 +386,9 @@ internal fun LibraryScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (layout.compactHeader || nyx) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)),
+                .then(if (layout.compactHeader || (nyx && !shortWindow)) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)),
         ) {
-            if (nyx) {
+            val skyHeader = @Composable {
                 NyxLibrarySkyHeader(
                     compact = width < 720.dp,
                     localCount = state.localCount,
@@ -384,6 +398,9 @@ internal fun LibraryScreen(
                     localState = state.localState,
                     onRefreshLocal = presenter::refreshLocal,
                 )
+            }
+            if (nyx && !shortWindow) {
+                skyHeader()
             } else if (layout.compactHeader) {
                 LibraryCompactLine(state.localState, presenter::refreshLocal, searchField, filters)
                 if (showSpotifyError) LibrarySpotifyError(state.spotifyError!!) { dismissSpotifyError = true }
@@ -392,8 +409,9 @@ internal fun LibraryScreen(
                 chromeHeightPx = chromeHeightPx,
                 onChromeHeightPx = { chromeHeightPx = it },
             ) {
-                LibraryTitleRow(state.localState, presenter::refreshLocal)
+                if (nyx) skyHeader() else LibraryTitleRow(state.localState, presenter::refreshLocal)
                 searchField(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
+                if (shortWindow) filterRow()
                 if (showSpotifyError) {
                     LibrarySpotifyError(state.spotifyError!!) { dismissSpotifyError = true }
                 }
@@ -404,7 +422,9 @@ internal fun LibraryScreen(
                     .fillMaxWidth()
                     .then(if (nyx) Modifier.background(NyxLightTokens.slab) else Modifier),
             ) {
-                if (nyx) {
+                if (nyx && shortWindow) {
+                    LibraryTabStrip(LibraryTab.entries, tab, ::selectTab, Modifier.horizontalScroll(rememberScrollState()))
+                } else if (nyx) {
                     if (showSpotifyError) {
                         LibrarySpotifyError(state.spotifyError!!) { dismissSpotifyError = true }
                     }
@@ -453,18 +473,7 @@ internal fun LibraryScreen(
                     }
                     HorizontalDivider(color = NyxLightTokens.hair)
                 } else if (!layout.compactHeader) {
-                    // Keep filters + tabs outside the collapsing chrome. On short lists (Favorites)
-                    // the header can fully hide; without this the Favorites chip is unreachable.
-                    // Three chips overflow a 360dp phone; scroll them sideways rather than wrap and push the list down.
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) { filters() }
+                    if (!shortWindow) filterRow()
                     val tabs = @Composable {
                         LibraryTab.entries.forEach { item ->
                             Tab(
