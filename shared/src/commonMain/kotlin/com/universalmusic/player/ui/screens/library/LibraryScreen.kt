@@ -5,9 +5,13 @@ import com.universalmusic.player.ui.theme.Accents
 import androidx.compose.material.icons.filled.SdStorage
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -61,6 +65,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.library.HomePinKind
 import com.universalmusic.player.domain.model.Track
@@ -383,12 +388,20 @@ internal fun LibraryScreen(
         SideEffect { split = layout.split }
         val songsTable = trackTableColumns(layout.songsWidth, showAlbums, LibraryTrailingWidth, LibraryTimeEndInset)
         val otherTable = trackTableColumns(layout.otherWidth, showAlbums, LibraryTrailingWidth, LibraryTimeEndInset)
+        // The list drives nested scroll. A drag on the header itself or on an empty tab
+        // must also work when large text leaves no list row to grab.
+        val headerDrag = if (shortWindow) Modifier.draggable(
+            state = rememberDraggableState { scrollBehavior.state.heightOffset += it },
+            orientation = Orientation.Vertical,
+            onDragStopped = { scrollBehavior.nestedScrollConnection.onPostFling(Velocity.Zero, Velocity(0f, it)) },
+        ) else Modifier
+        val collapsible = shortWindow || (!layout.compactHeader && !nyx)
         Column(
-            Modifier
-                .fillMaxSize()
-                .then(if (layout.compactHeader || (nyx && !shortWindow)) Modifier else Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)),
+            Modifier.fillMaxSize()
+                .then(if (collapsible) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier)
+                .then(headerDrag),
         ) {
-            val skyHeader = @Composable {
+            if (nyx && !shortWindow) {
                 NyxLibrarySkyHeader(
                     compact = width < 720.dp,
                     localCount = state.localCount,
@@ -398,9 +411,6 @@ internal fun LibraryScreen(
                     localState = state.localState,
                     onRefreshLocal = presenter::refreshLocal,
                 )
-            }
-            if (nyx && !shortWindow) {
-                skyHeader()
             } else if (layout.compactHeader) {
                 LibraryCompactLine(state.localState, presenter::refreshLocal, searchField, filters)
                 if (showSpotifyError) LibrarySpotifyError(state.spotifyError!!) { dismissSpotifyError = true }
@@ -409,9 +419,16 @@ internal fun LibraryScreen(
                 chromeHeightPx = chromeHeightPx,
                 onChromeHeightPx = { chromeHeightPx = it },
             ) {
-                if (nyx) skyHeader() else LibraryTitleRow(state.localState, presenter::refreshLocal)
-                searchField(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
-                if (shortWindow) filterRow()
+                if (shortWindow) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { LibraryTitleRow(state.localState, presenter::refreshLocal) }
+                        searchField(Modifier.weight(1f).padding(end = 16.dp, bottom = 8.dp))
+                    }
+                    filterRow()
+                } else {
+                    LibraryTitleRow(state.localState, presenter::refreshLocal)
+                    searchField(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
+                }
                 if (showSpotifyError) {
                     LibrarySpotifyError(state.spotifyError!!) { dismissSpotifyError = true }
                 }
