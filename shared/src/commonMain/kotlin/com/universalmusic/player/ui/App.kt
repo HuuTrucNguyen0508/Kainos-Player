@@ -90,6 +90,7 @@ import com.universalmusic.player.domain.failure.shown
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.HandoffNotice
 import com.universalmusic.player.domain.playback.NowPlayingState
+import com.universalmusic.player.domain.playback.PlayerSession
 import com.universalmusic.player.ui.components.KainosRail
 import com.universalmusic.player.ui.components.KainosTabBar
 import com.universalmusic.player.ui.components.ArtworkImage
@@ -475,9 +476,9 @@ private fun AppScaffold(
                 Column {
                     currentTrack?.let { track ->
                         DesktopMiniPlayer(
-                            container = container,
+                            player = container.player,
                             track = track,
-                            canSkipNext = canSkipNext,
+                            canSkipNext = { canSkipNext },
                             onOpen = { openNowPlaying() },
                         )
                     }
@@ -591,9 +592,9 @@ private fun AppScaffold(
                         if (frost) Spacer(Modifier.height(sheetGap))
                         currentTrack?.let { track ->
                             DesktopMiniPlayer(
-                                container = container,
+                                player = container.player,
                                 track = track,
-                                canSkipNext = canSkipNext,
+                                canSkipNext = { canSkipNext },
                                 onOpen = { openNowPlaying() },
                             )
                         }
@@ -887,18 +888,14 @@ private const val HandoffNoticeExitMs = 200
 private val StandardEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
 
 @Composable
-internal fun miniPlayerChrome(playback: State<NowPlayingState>): State<NowPlayingState> =
-    remember(playback) { derivedStateOf { playback.value.copy(positionMs = 0) } }
-
-@Composable
-private fun DesktopMiniPlayer(
-    container: AppContainer,
+internal fun DesktopMiniPlayer(
+    player: PlayerSession,
     track: Track,
-    canSkipNext: Boolean,
+    canSkipNext: () -> Boolean,
     onOpen: () -> Unit,
 ) {
-    val playback = container.player.nowPlaying.collectAsState()
-    val now by miniPlayerChrome(playback)
+    val playback = player.nowPlaying.collectAsState()
+    val now by remember(playback) { derivedStateOf { playback.value.copy(positionMs = 0) } }
     val durationMs = knownDurationMs(now.durationMs, track.durationMs)
     MiniPlayerBar(
         title = track.title,
@@ -906,13 +903,13 @@ private fun DesktopMiniPlayer(
         artwork = track.artwork,
         isPlaying = now.isPlaying,
         providerLabel = now.resolved?.source?.provider?.displayName,
-        canSkipNext = canSkipNext,
+        canSkipNext = canSkipNext(),
         progress = { playbackProgress(playback.value.positionMs, durationMs) },
         buffering = now.buffering,
         durationMs = durationMs,
         onOpen = onOpen,
-        onToggle = { container.player.togglePlayPause() },
-        onNext = { container.player.skipToNext() },
+        onToggle = { player.togglePlayPause() },
+        onNext = { player.skipToNext() },
     )
 }
 

@@ -123,7 +123,7 @@ class NowPlayingProgressUiTest {
     }
 }
 
-private class DelayedSeekEngine : PlaybackEngine {
+internal class DelayedSeekEngine : PlaybackEngine {
     override val state = MutableStateFlow(EngineState())
     var target: Long? = null
 
