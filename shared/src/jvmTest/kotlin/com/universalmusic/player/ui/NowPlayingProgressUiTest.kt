@@ -1,7 +1,9 @@
 package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -9,6 +11,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.matching.track
 import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.PlaybackHandle
@@ -106,6 +109,17 @@ class NowPlayingProgressUiTest {
         val narrow = onNodeWithText("1:11").getBoundsInRoot().let { it.right - it.left }
         now.value = now.value.copy(positionMs = 228_000)
         assertEquals(narrow, onNodeWithText("3:48").getBoundsInRoot().let { it.right - it.left })
+    }
+
+    @Test fun loadingKeepsSpaceOnBothSidesWhenLengthIsUnknown() = runComposeUiTest {
+        now.value = now.value.copy(track = song.copy(durationMs = null), buffering = true)
+        setContent { Column(Modifier.width(320.dp)) { NowPlayingProgress(now) {} } }
+
+        val elapsed = onNodeWithText("0:10").getBoundsInRoot()
+        val loading = onNodeWithText("Loading audio…").getBoundsInRoot()
+        val duration = onNodeWithText("Length shown once playing").getBoundsInRoot()
+        assertEquals(8.dp, loading.left - elapsed.right)
+        assertEquals(8.dp, duration.left - loading.right)
     }
 
     @Test fun bufferingLeavesTheControlsBelowTheSliderInPlace() = runComposeUiTest {
