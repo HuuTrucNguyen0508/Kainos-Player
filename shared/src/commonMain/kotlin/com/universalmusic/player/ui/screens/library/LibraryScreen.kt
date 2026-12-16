@@ -1,5 +1,7 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.LocalBackEnabled
+import com.universalmusic.player.ui.OnTabReselected
 import com.universalmusic.player.ui.components.KainosChip
 import com.universalmusic.player.ui.theme.Accents
 import androidx.compose.material.icons.filled.SdStorage
@@ -165,7 +167,9 @@ internal fun LibraryScreen(
     val folderUp: (() -> Unit)? = folderTrail
         ?.takeIf { shownOther == LibraryTab.Folders }
         ?.let { trail -> { openFolder(trail.getOrNull(trail.lastIndex - 1)?.id) } }
-    DisposableEffect(folderUp != null, folderTrail?.last()?.id) {
+    val active = LocalBackEnabled.current
+    DisposableEffect(active, folderUp != null, folderTrail?.last()?.id) {
+        if (!active) return@DisposableEffect onDispose {}
         onInnerBack(folderUp)
         onDispose { onInnerBack(null) }
     }
@@ -210,6 +214,19 @@ internal fun LibraryScreen(
         }
     }
 
+    val selectedList = when (shownOther) {
+        LibraryTab.Songs -> songsListState
+        LibraryTab.Albums -> albumsListState
+        LibraryTab.Artists -> artistsListState
+        LibraryTab.Playlists -> playlistsListState
+        LibraryTab.Folders -> foldersListState
+    }
+    OnTabReselected {
+        selectedList.requestScrollToItem(0)
+        scrollBehavior.state.heightOffset = 0f
+        scrollBehavior.state.contentOffset = 0f
+    }
+
     // Skip the first run so returning to Library keeps scroll; later filter/sort changes
     // jump to top. Do not combine LaunchedEffect(filterKeys) with snapshotFlow.drop(1):
     // restarting the effect made drop(1) discard the filter change itself.
@@ -221,13 +238,7 @@ internal fun LibraryScreen(
         }
         if (!shortWindow) scrollBehavior.state.heightOffset = 0f
         if (split) songsListState.scrollToItem(0)
-        when (shownOther) {
-            LibraryTab.Songs -> songsListState.scrollToItem(0)
-            LibraryTab.Albums -> albumsListState.scrollToItem(0)
-            LibraryTab.Artists -> artistsListState.scrollToItem(0)
-            LibraryTab.Playlists -> playlistsListState.scrollToItem(0)
-            LibraryTab.Folders -> foldersListState.scrollToItem(0)
-        }
+        selectedList.scrollToItem(0)
     }
 
     val songsTab = @Composable { column: ColumnScope, barInList: Boolean ->

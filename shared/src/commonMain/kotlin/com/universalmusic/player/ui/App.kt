@@ -61,6 +61,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,13 +72,19 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
@@ -226,7 +233,16 @@ private fun AppContent(
             startRadio = { menuRoutes.radio(it) },
         )
     }
-    val currentPages by collections.stack(destination).stack.collectAsState()
+    val stack = collections.stack(destination)
+    val currentPages by key(stack) { stack.stack.collectAsState() }
+    val focus = LocalFocusManager.current
+    val tabs = remember { TabActions(searchScope) }
+    val navigation = sheet?.let {
+        rememberNavigationMotion(it, predictiveBack, PageRoute(destination, stack, currentPages), showQueue)
+    }
+    LaunchedEffect(currentPages.lastOrNull()) {
+        if (currentPages.isNotEmpty()) tabs.focusSearch = false
+    }
     val downloads by container.heartedAudio.downloads.collectAsState()
     val currentTrack by playbackChromeTrack(container.player.nowPlaying)
     val queue by container.player.queueState.collectAsState()
@@ -324,20 +340,21 @@ private fun AppContent(
 
     /** The player's queue button: opens the overlay, or toggles the ultrawide column. */
     fun openQueue() {
+        tabs.focusSearch = false
+        navigation?.invalidate()
         sheet?.settle(showNowPlaying)
         if (ultraWide) queueColumnChoice = !queueColumnOpen else showQueue = true
     }
 
-    fun navigateToTab(next: AppDestination) {
+    fun selectTab(next: AppDestination, bottomTap: Boolean) {
+        navigation?.invalidate()
         if (!desktop) {
             setPlayerOpen(false)
             showQueue = false
         }
-        if (next.name == destinationName) {
-            // The tab already shown: back to its own top, as tapping a tab twice does elsewhere.
-            collections.stack(next).clear()
-            return
-        }
+        if (bottomTap) focus.clearFocus(force = true)
+        tabs.select(next, destination, collections.stack(next), bottomTap)
+        if (next == destination) return
         if (next == AppDestination.Home) {
             // Home is the root: clear history so the next back can leave the app.
             tabBackStackNames = emptyList()
@@ -348,7 +365,11 @@ private fun AppContent(
         destinationName = next.name
     }
 
+    fun navigateToTab(next: AppDestination) = selectTab(next, bottomTap = false)
+
     fun handleSystemBack(): Boolean {
+        navigation?.invalidate()
+        tabs.focusSearch = false
         if (dockDrag.cancel()) return true
         if (dismissOverlayStack()) return true
         if (collections.stack(destination).back()) return true
@@ -374,6 +395,8 @@ private fun AppContent(
     }
 
     fun openNowPlaying() {
+        navigation?.invalidate()
+        tabs.focusSearch = false
         if (desktop) {
             nowPlayingPaneExpanded = true
             setPlayerOpen(true)
@@ -412,6 +435,8 @@ private fun AppContent(
      * close so the page is what shows; the desktop pane stays beside it.
      */
     fun openCollection(ref: CollectionRef) {
+        navigation?.invalidate()
+        tabs.focusSearch = false
         if (!desktop) {
             setPlayerOpen(false)
             showQueue = false
@@ -478,6 +503,7 @@ private fun AppContent(
     AppScaffold(
         sheet = sheet,
         queueOpen = showQueue,
+        navigation = navigation,
         playerOpen = showNowPlaying,
         onBack = { handleSystemBack() },
         canGoBack = canGoBack,
@@ -489,7 +515,7 @@ private fun AppContent(
         } else ScaffoldDefaults.contentWindowInsets,
         bottomBar = {
             if (sheet != null || (!desktop && !showNowPlaying && !showQueue)) {
-                PlayerBottomBar(sheet, currentTrack != null, destination, ::navigateToTab) {
+                PlayerBottomBar(sheet, currentTrack != null, destination, { selectTab(it, bottomTap = sheet != null) }) {
                     currentTrack?.let { track ->
                         DesktopMiniPlayer(
                             player = container.player,
@@ -619,81 +645,90 @@ private fun AppContent(
             },
         ) {
             // Main content: tabs stay composed across resize and dock moves so Library scroll survives.
-            val nyxContentNeedsSlab = nyx && (
-                (sheet == null && showQueue && (!desktop || queueInContent)) ||
-                    (sheet == null && showNowPlaying && !desktop) ||
-                    currentPages.isNotEmpty() ||
-                    (destination != AppDestination.Library && destination != AppDestination.Home)
-                )
             SheetOrPlain(frost, Modifier.weight(1f).fillMaxSize()) {
-                val mainBody: @Composable () -> Unit = {
-                when {
-                    sheet == null && showQueue && (!desktop || queueInContent) -> QueueScreen(container, dense = desktop) { showQueue = false }
-                    sheet == null && showNowPlaying && !desktop -> NowPlayingScreen(
-                        container,
-                        onOpenQueue = { showQueue = true },
-                        onClose = { setPlayerOpen(false) },
-                    )
-                    // Search places its pages itself, beside its results on wide windows.
-                    else -> PagesOverTab(
-                        stack = collections.stack(destination),
-                        holder = tabStateHolder,
-                        tabKey = destination.name,
-                        rootBackLabel = "Back to ${destination.label}",
-                        trackActions = trackActions,
-                        availability = container::trackAvailability,
-                        downloads = downloads,
-                        onPlay = ::playPlaylist,
-                        openLink = ::openUrl,
-                        enabled = destination != AppDestination.Search,
-                    ) {
-                        when (destination) {
-                            AppDestination.Home -> HomeScreen(
+                val render: @Composable (PageRoute, Boolean) -> Unit = { route, active ->
+                    val tab = route.tab
+                    val mainBody: @Composable () -> Unit = {
+                        when {
+                            sheet == null && showQueue && (!desktop || queueInContent) -> QueueScreen(container, dense = desktop) { showQueue = false }
+                            sheet == null && showNowPlaying && !desktop -> NowPlayingScreen(
                                 container,
-                                onPlayTracks = ::playTracks,
-                                onOpenNowPlaying = { openNowPlaying() },
-                                onOpenSettings = ::openSettings,
-                                onOpenSearch = { navigateToTab(AppDestination.Search) },
-                                onOpenLibrary = { navigateToTab(AppDestination.Library) },
-                                trackActions = trackActions,
-                                // The docked pane already shows the session, so Home skips its session card.
-                                playerPaneVisible = playerPaneShown,
+                                onOpenQueue = { showQueue = true },
+                                onClose = { setPlayerOpen(false) },
                             )
-                            AppDestination.Search -> SearchScreen(
-                                presenter = searchPresenter,
-                                onPlayTrackInList = ::playSearchTracks,
-                                onPlayPlaylist = ::playPlaylist,
+                            // Search places its pages itself, beside its results on wide windows.
+                            else -> PagesOverTab(
+                                stack = route.stack,
+                                holder = tabStateHolder,
+                                tabKey = tab.name,
+                                rootBackLabel = if (tab == AppDestination.Search) "Back to search results" else "Back to ${tab.label}",
                                 trackActions = trackActions,
-                                pages = collections.stack(AppDestination.Search),
-                                requestFocus = true,
-                                onOpenSettings = ::openSettings,
-                            )
-                            AppDestination.Library -> {
-                                LibraryScreen(
-                                    container.libraryTypeAhead,
-                                    container::consumeLibraryTypeAhead,
-                                    libraryPresenter,
-                                    ::playTracks,
-                                    trackActions,
-                                    onPlayOffline = { tracks, index -> playTracks(tracks, index, offlineOnly = true) },
-                                    onShuffleTracks = { shuffleTracks(it) },
-                                    onShuffleOffline = { shuffleTracks(it, offlineOnly = true) },
-                                    onInnerBack = { screenBack = it },
-                                    onOpenCollection = ::openCollection,
-                                    playingTrackId = currentTrack?.canonicalId,
-                                    shortWindow = sheet?.shortWindow == true,
-                                )
+                                availability = container::trackAvailability,
+                                downloads = downloads,
+                                onPlay = ::playPlaylist,
+                                openLink = ::openUrl,
+                                enabled = navigation != null || tab != AppDestination.Search,
+                                route = route.takeIf { navigation != null },
+                            ) {
+                                when (tab) {
+                                    AppDestination.Home -> HomeScreen(
+                                        container,
+                                        onPlayTracks = ::playTracks,
+                                        onOpenNowPlaying = { openNowPlaying() },
+                                        onOpenSettings = ::openSettings,
+                                        onOpenSearch = { navigateToTab(AppDestination.Search) },
+                                        onOpenLibrary = { navigateToTab(AppDestination.Library) },
+                                        trackActions = trackActions,
+                                        // The docked pane already shows the session, so Home skips its session card.
+                                        playerPaneVisible = playerPaneShown,
+                                    )
+                                    AppDestination.Search -> SearchScreen(
+                                        presenter = searchPresenter,
+                                        onPlayTrackInList = ::playSearchTracks,
+                                        onPlayPlaylist = ::playPlaylist,
+                                        trackActions = trackActions,
+                                        pages = collections.stack(AppDestination.Search),
+                                        hosted = navigation != null,
+                                        requestFocus = navigation == null ||
+                                            (active && navigation.settled && tabs.focusSearch && !showNowPlaying),
+                                        onFocused = { tabs.focusSearch = false },
+                                        onOpenSettings = ::openSettings,
+                                    )
+                                    AppDestination.Library -> {
+                                        LibraryScreen(
+                                            container.libraryTypeAhead,
+                                            container::consumeLibraryTypeAhead,
+                                            libraryPresenter,
+                                            ::playTracks,
+                                            trackActions,
+                                            onPlayOffline = { tracks, index -> playTracks(tracks, index, offlineOnly = true) },
+                                            onShuffleTracks = { shuffleTracks(it) },
+                                            onShuffleOffline = { shuffleTracks(it, offlineOnly = true) },
+                                            onInnerBack = { screenBack = it },
+                                            onOpenCollection = ::openCollection,
+                                            playingTrackId = currentTrack?.canonicalId,
+                                            shortWindow = sheet?.shortWindow == true,
+                                        )
+                                    }
+                                    AppDestination.Settings -> SettingsScreen(container, settingsTarget)
+                                }
                             }
-                            AppDestination.Settings -> SettingsScreen(container, settingsTarget)
+                        }
+                    }
+                    val slab = nyx && (
+                        (sheet == null && showQueue && (!desktop || queueInContent)) ||
+                            (sheet == null && showNowPlaying && !desktop) ||
+                            route.page != null || (tab != AppDestination.Library && tab != AppDestination.Home)
+                        )
+                    CompositionLocalProvider(LocalTabActions provides tabs.takeIf { active && navigation != null }) {
+                        if (slab) {
+                            NyxPane(Modifier.fillMaxSize(), over = false) { mainBody() }
+                        } else {
+                            mainBody()
                         }
                     }
                 }
-                }
-                if (nyxContentNeedsSlab) {
-                    NyxPane(Modifier.fillMaxSize(), over = false) { mainBody() }
-                } else {
-                    mainBody()
-                }
+                if (navigation != null) navigation.Pages(render) else render(PageRoute(destination, stack, currentPages), true)
                 // Overlays the list instead of pushing it, so rapid row actions never shift rows.
                 if (sheet == null) TrackActionNoticeBar(trackActions, Modifier.align(Alignment.BottomCenter))
             }
@@ -747,26 +782,63 @@ internal fun AppScaffold(
     player: @Composable () -> Unit,
     queue: @Composable () -> Unit,
     actions: TrackActionsPresenter,
+    navigation: NavigationMotion? = null,
     contentInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets,
     bottomBar: @Composable () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val previewPlayer = sheet != null && playerOpen && !queueOpen
-    PlatformBackHandler(!previewPlayer && (queueOpen || playerOpen || canGoBack), onBack)
+    val previewQueue = navigation != null && queueOpen
+    val previewPage = navigation?.current?.page != null && !playerOpen && !queueOpen
+    val preview = previewPlayer || previewQueue || previewPage
+    PlatformBackHandler(!preview && (queueOpen || playerOpen || canGoBack), onBack)
     if (sheet != null) {
-        PlatformPredictiveBackHandler(enabled = previewPlayer) { sheet.preview() }
+        PlatformPredictiveBackHandler(enabled = preview) {
+            when {
+                previewQueue -> checkNotNull(navigation).previewQueue(onBack)
+                previewPage -> checkNotNull(navigation).previewPage()
+                else -> sheet.preview()
+            }
+        }
     }
-    PlayerLayers(sheet, queueOpen, player, queue, notice = {
-        TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
-    }) { modifier ->
-        Scaffold(
-            modifier = modifier,
-            containerColor = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onBackground,
-            contentWindowInsets = contentInsets,
-            bottomBar = bottomBar,
-            content = content,
-        )
+    val overlay = navigation?.queueVisible == true
+    val focus = LocalFocusManager.current
+    LaunchedEffect(overlay) { if (overlay) focus.clearFocus(force = true) }
+    Box(Modifier.fillMaxSize()) {
+        // Frost and Nyx are translucent. Keep the origin visible only where Queue has uncovered it.
+        val origin = if (!overlay || navigation == null) Modifier else Modifier.drawWithContent {
+            val covered = size.width * navigation.queuePosition
+            if (layoutDirection == LayoutDirection.Rtl) {
+                clipRect(left = covered) { this@drawWithContent.drawContent() }
+            } else {
+                clipRect(right = size.width - covered) { this@drawWithContent.drawContent() }
+            }
+        }
+        NavigationLayer(!overlay, origin) {
+            PlayerLayers(sheet, queueOpen && navigation == null, player, queue, notice = {
+                if (!overlay) TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+            }) { modifier ->
+                CompositionLocalProvider(LocalBackEnabled provides (!overlay && LocalBackEnabled.current)) {
+                    Scaffold(
+                        modifier = modifier,
+                        containerColor = Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onBackground,
+                        contentWindowInsets = contentInsets,
+                        bottomBar = bottomBar,
+                        content = content,
+                    )
+                }
+            }
+        }
+        if (navigation != null && overlay) {
+            val direction = LocalLayoutDirection.current
+            NavigationLayer(queueOpen, Modifier.graphicsLayer { translationX = slideOffset(navigation.queuePosition, direction) }) {
+                SkinPane(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { queue() }
+                }
+            }
+            TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
+        }
     }
 }
 

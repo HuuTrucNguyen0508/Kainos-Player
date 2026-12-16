@@ -1,0 +1,310 @@
+package com.universalmusic.player.ui
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import com.universalmusic.player.data.cache.PlaybackSourceKind
+import com.universalmusic.player.data.cache.TrackAvailability
+import com.universalmusic.player.data.cache.TrackAvailabilityInfo
+import com.universalmusic.player.data.settings.AppSettings
+import com.universalmusic.player.domain.model.Playlist
+import com.universalmusic.player.domain.model.PlaylistTracksPage
+import com.universalmusic.player.domain.model.ProviderEntityRef
+import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.ProviderState
+import com.universalmusic.player.ui.navigation.AppDestination.*
+import com.universalmusic.player.ui.screens.CollectionRef
+import com.universalmusic.player.ui.screens.CollectionStack
+import com.universalmusic.player.ui.screens.PagesOverTab
+import com.universalmusic.player.ui.screens.SearchPresenter
+import com.universalmusic.player.ui.screens.SearchScreen
+import com.universalmusic.player.ui.screens.SettingsFrame
+import com.universalmusic.player.ui.screens.testCollectionCatalog
+import com.universalmusic.player.ui.screens.testCollectionStack
+import com.universalmusic.player.ui.theme.Skin
+import com.universalmusic.player.ui.theme.skinTokens
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalTestApi::class)
+class NavigationMotionTest {
+    private val artist = CollectionRef.LibraryArtist("Artist")
+    private val album = CollectionRef.LocalAlbum("album", "Album")
+    private val available = TrackAvailabilityInfo(TrackAvailability.AVAILABLE_LOCALLY, "Local", PlaybackSourceKind.LOCAL_FILE, "Local")
+    private val zero = object : MotionDurationScale { override val scaleFactor = 0f }
+
+    @Test fun onlyAnExplicitRootReselectionScrolls() = runTest {
+        val stack = emptyPages(backgroundScope)
+        val tabs = TabActions(this)
+        var scrolls = 0
+        tabs.scroll = { scrolls++ }
+        tabs.select(Library, Home, stack, bottomTap = true)
+        tabs.select(Settings, Settings, stack, bottomTap = false)
+        stack.push(artist)
+        stack.push(album)
+        tabs.select(Library, Library, stack, bottomTap = true)
+        assertNull(stack.top)
+        testScheduler.runCurrent()
+        assertEquals(0, scrolls)
+        tabs.select(Search, Search, stack, bottomTap = true)
+        testScheduler.runCurrent()
+        assertEquals(1, scrolls)
+        assertFalse(tabs.focusSearch)
+    }
+
+    @Test fun settingsTapScrollsTheCurrentSectionButDeepLinksDoNotResetIt() = runComposeUiTest {
+        lateinit var tabs: TabActions
+        lateinit var stack: CollectionStack
+        setContent {
+            TestTheme {
+                val scope = rememberCoroutineScope()
+                stack = remember { emptyPages(scope) }
+                tabs = remember { TabActions(scope) }
+                CompositionLocalProvider(LocalTabActions provides tabs) {
+                    SettingsFrame(null) { section, _ ->
+                        repeat(60) { Text("$section row $it") }
+                    }
+                }
+            }
+        }
+        onNodeWithText("Library").performClick()
+        onNodeWithText("Library row 50").performScrollTo()
+        runOnIdle { tabs.select(Settings, Settings, stack, bottomTap = false) }
+        onNodeWithText("Library row 50").assertIsDisplayed()
+        runOnIdle { tabs.select(Settings, Settings, stack, bottomTap = true) }
+        onNodeWithText("Settings").assertIsDisplayed()
+        onNodeWithText("Library row 0").assertIsDisplayed()
+    }
+
+    @Test fun zeroScaleTracksThenSnapsAndStaleEpochsCannotPop() = runTest(zero) {
+        val stack = emptyPages(backgroundScope)
+        stack.push(artist)
+        val first = stack.top
+        val back = PredictiveBackState<String>()
+        val motion = NavigationMotion(back, this, skinTokens(Skin.CAELESTIA), PageRoute(Library, stack), false)
+        val stale = motion.previewPage()
+        stale.update(.5f, 20)
+        motion.showQueue(true)
+        stale.commit()
+        assertSame(first, stack.top)
+        assertEquals(1f, motion.queuePosition)
+        var closes = 0
+        val queue = motion.previewQueue { closes++ }
+        queue.update(.6f, 100)
+        assertEquals(.4f, motion.queuePosition, .001f)
+        queue.cancel()
+        assertEquals(1f, motion.queuePosition)
+        val next = motion.previewQueue { closes++ }
+        queue.commit()
+        next.commit()
+        next.commit()
+        assertEquals(1, closes)
+        assertFalse(motion.queueVisible)
+        val interrupted = motion.previewPage()
+        stack.push(album)
+        motion.show(PageRoute(Library, stack))
+        interrupted.commit()
+        assertEquals(album, stack.top?.ref)
+        motion.previewPage().commit()
+        assertTrue(motion.settled)
+        assertSame(first, stack.top)
+    }
+
+    @Test fun previewKeepsPendingPlayUntilCommitCancelsIt() = runTest(zero) {
+        val more = CompletableDeferred<Unit>()
+        val songs = localTracks(2)
+        val catalog = testCollectionCatalog(Dispatchers.Unconfined, providerPlaylistPage = { _, cursor ->
+            if (cursor != null) more.await()
+            PlaylistTracksPage(songs, if (cursor == null) "more" else null)
+        })
+        val stack = testCollectionStack(backgroundScope, catalog)
+        stack.push(CollectionRef.ProviderPlaylist(Playlist("spotify-playlist:mix", "Mix", ownerName = "Artist", trackCount = 4,
+            source = ProviderEntityRef(ProviderId.SPOTIFY, "mix"))))
+        val page = checkNotNull(stack.top)
+        val motion = NavigationMotion(PredictiveBackState(), this, skinTokens(Skin.FOLIO), PageRoute(Search, stack), false)
+        var plays = 0
+        page.presenter.play(0, false) { _, _, _ -> plays++ }
+        testScheduler.runCurrent()
+        val gesture = motion.previewPage()
+        gesture.update(.45f, 100)
+        gesture.cancel()
+        assertTrue(page.presenter.state.value.preparingPlay)
+        assertSame(page, stack.top)
+        motion.previewPage().commit()
+        more.complete(Unit)
+        testScheduler.runCurrent()
+        assertNull(stack.top)
+        assertEquals(0, plays)
+    }
+
+    @Test fun queuedBackShowsTheActualPlayerAndThenPreviewsThePage() = runComposeUiTest {
+        var preview: (() -> PredictiveBackState<*>.Gesture)? = null
+        val host = object : BackHost {
+            @Composable override fun plain(enabled: Boolean, onBack: () -> Unit) { check(!enabled) }
+            @Composable override fun predictive(enabled: Boolean, start: () -> PredictiveBackState<*>.Gesture) {
+                preview = start.takeIf { enabled }
+            }
+        }
+        val open = mutableStateOf(true)
+        val queue = mutableStateOf(true)
+        lateinit var stack: CollectionStack
+        setContent {
+            CompositionLocalProvider(LocalBackHost provides host) {
+                val scope = rememberCoroutineScope()
+                stack = remember { emptyPages(scope).apply { push(artist) } }
+                val pages by stack.stack.collectAsState()
+                val back = remember { PredictiveBackState<String>() }
+                val sheet = rememberPlayerSheet(412.dp, 800.dp, open, back)
+                val motion = rememberNavigationMotion(sheet, back, PageRoute(Library, stack, pages), queue.value)
+                AppScaffold(sheet, queue.value, open.value, { queue.value = false }, pages.isNotEmpty(),
+                    player = { Text("Playing") }, queue = { Text("Queue") },
+                    actions = remember { RecordedTrackActions().presenter }, navigation = motion, bottomBar = {},
+                ) { Text("List") }
+            }
+        }
+        val gesture = runOnIdle { checkNotNull(preview).invoke().also { it.update(.5f, 20) } }
+        onNodeWithText("Queue").assertIsDisplayed()
+        onNodeWithText("Playing").assertDoesNotExist()
+        runOnIdle { gesture.cancel() }
+        runOnIdle { checkNotNull(preview).invoke().commit() }
+        onNodeWithText("Playing").assertIsDisplayed()
+        runOnIdle { checkNotNull(preview).invoke().commit() }
+        onNodeWithText("List").assertIsDisplayed()
+        runOnIdle {
+            assertEquals(artist, stack.top?.ref)
+            checkNotNull(preview).invoke().commit()
+            assertNull(stack.top)
+        }
+    }
+
+    @Test fun interruptedPushAndRepeatedPagesKeepOneAccessibleListAndRestoreScroll() = runComposeUiTest {
+        val tab = mutableStateOf(Library)
+        lateinit var library: CollectionStack
+        lateinit var search: CollectionStack
+        lateinit var motion: NavigationMotion
+        setContent {
+            TestTheme {
+                val scope = rememberCoroutineScope()
+                val catalog = remember { testCollectionCatalog(Dispatchers.Unconfined, localTracks = MutableStateFlow(localTracks(120))) }
+                library = remember { testCollectionStack(scope, catalog) }
+                search = remember { testCollectionStack(scope, catalog) }
+                val stack = if (tab.value == Library) library else search
+                val pages by androidx.compose.runtime.key(stack) { stack.stack.collectAsState() }
+                val holder = rememberSaveableStateHolder()
+                val back = remember { PredictiveBackState<String>() }
+                val sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) }, back)
+                motion = rememberNavigationMotion(sheet, back, PageRoute(tab.value, stack, pages), false)
+                val actions = remember { RecordedTrackActions().presenter }
+                motion.Pages { route, _ ->
+                    PagesOverTab(if (route.tab == Library) library else search, holder, route.tab.name, "Return",
+                        actions, { available }, emptyMap(), { _, _, _ -> }, {}, route = route,
+                    ) {
+                        LazyColumn(Modifier.fillMaxSize()) { items(200) { Text("Root $it") } }
+                    }
+                }
+            }
+        }
+        val list = hasScrollToIndexAction()
+        onNode(list).performScrollToIndex(80)
+        val top = onNodeWithText("Root 80").getBoundsInRoot().top
+        mainClock.autoAdvance = false
+        runOnIdle { library.push(artist) }
+        mainClock.advanceTimeBy(80)
+        val interrupted = runOnIdle { motion.previewPage().also { it.update(.3f, 20) } }
+        mainClock.advanceTimeByFrame()
+        onAllNodes(list).assertCountEquals(1)
+        runOnIdle { interrupted.cancel() }
+        mainClock.autoAdvance = true
+        onNode(list).performScrollToIndex(50)
+        val artistTop = onNodeWithText("Song 050").getBoundsInRoot().top
+        runOnIdle { library.push(album) }
+        waitForIdle()
+        runOnIdle { motion.previewPage().commit() }
+        assertEquals(artistTop, onNodeWithText("Song 050").getBoundsInRoot().top)
+        runOnIdle { search.push(artist); tab.value = Search }
+        onNodeWithText("Song 000").assertIsDisplayed()
+        runOnIdle { tab.value = Library }
+        assertEquals(artistTop, onNodeWithText("Song 050").getBoundsInRoot().top)
+        runOnIdle { motion.previewPage().commit() }
+        assertEquals(top, onNodeWithText("Root 80").getBoundsInRoot().top)
+    }
+
+    @Test fun searchFocusIsConsumedOnceAfterEntryAndNeverByBackOrReselection() = runComposeUiTest {
+        lateinit var tabs: TabActions
+        lateinit var motion: NavigationMotion
+        lateinit var stack: CollectionStack
+        var requests = 0
+        val tab = mutableStateOf(Home)
+        setContent {
+            TestTheme {
+                val scope = rememberCoroutineScope()
+                tabs = remember { TabActions(scope) }
+                stack = remember { emptyPages(scope) }
+                val pages by stack.stack.collectAsState()
+                val back = remember { PredictiveBackState<String>() }
+                val sheet = rememberPlayerSheet(412.dp, 800.dp, remember { mutableStateOf(false) }, back)
+                motion = rememberNavigationMotion(sheet, back, PageRoute(tab.value, stack, pages), false)
+                val presenter = remember {
+                    SearchPresenter(MutableStateFlow(AppSettings()), MutableStateFlow(ProviderState.AVAILABLE),
+                        MutableStateFlow(ProviderState.NOT_CONFIGURED), MutableStateFlow(emptyMap()),
+                        { error("No query") }, { available }, scope)
+                }
+                val actions = remember { RecordedTrackActions().presenter }
+                motion.Pages { route, active ->
+                    if (route.tab == Search && route.page == null) {
+                        SearchScreen(presenter, { _, _ -> }, { _, _, _ -> }, actions, stack, hosted = true,
+                            requestFocus = active && motion.settled && tabs.focusSearch,
+                            onFocused = { requests++; tabs.focusSearch = false })
+                    } else Text("Other")
+                }
+            }
+        }
+        mainClock.autoAdvance = false
+        runOnIdle { tabs.select(Search, Home, stack, true); tab.value = Search }
+        mainClock.advanceTimeBy(64)
+        assertEquals(0, requests)
+        mainClock.autoAdvance = true
+        onNode(hasSetTextAction()).assertIsFocused()
+        runOnIdle { stack.push(artist) }
+        waitForIdle()
+        val gesture = runOnIdle { motion.previewPage().also { it.update(.5f, 50) } }
+        runOnIdle { gesture.cancel() }
+        runOnIdle { motion.previewPage().commit() }
+        onNode(hasSetTextAction()).assertIsNotFocused()
+        runOnIdle { tabs.select(Search, Search, stack, true) }
+        waitForIdle()
+        assertEquals(1, requests)
+    }
+}

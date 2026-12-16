@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,6 +78,7 @@ import com.universalmusic.player.domain.model.Album
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.platform.encodeUrl
+import com.universalmusic.player.ui.PageRoute
 import com.universalmusic.player.ui.components.ArtworkImage
 import com.universalmusic.player.ui.components.IconTile
 import com.universalmusic.player.ui.components.LocalTrackTable
@@ -109,25 +111,26 @@ internal fun CollectionHost(
     onPlay: (List<Track>, Int, Boolean) -> Unit,
     openLink: (String) -> Unit,
     listWidth: Dp = 0.dp,
+    snapshot: List<CollectionPage>? = null,
 ) {
-    val pages by stack.stack.collectAsState()
+    val pages = snapshot ?: stack.stack.collectAsState().value
     val page = pages.lastOrNull() ?: return
     val previous = pages.getOrNull(pages.lastIndex - 1)
     val holder = rememberSaveableStateHolder()
     holder.SaveableStateProvider(page.id) {
         CompositionLocalProvider(LocalCollectionKey provides page.ref.key) {
-        CollectionScreen(
-            presenter = page.presenter,
-            trackActions = trackActions,
-            availability = availability,
-            downloads = downloads,
-            onBack = { stack.back() },
-            backLabel = previous?.let { "Back to ${it.ref.title}" } ?: rootBackLabel,
-            onPlay = onPlay,
-            onOpen = stack::push,
-            openLink = openLink,
-            listWidth = listWidth,
-        )
+            CollectionScreen(
+                presenter = page.presenter,
+                trackActions = trackActions,
+                availability = availability,
+                downloads = downloads,
+                onBack = { if (stack.top === page) stack.back() },
+                backLabel = previous?.let { "Back to ${it.ref.title}" } ?: rootBackLabel,
+                onPlay = onPlay,
+                onOpen = stack::push,
+                openLink = openLink,
+                listWidth = listWidth,
+            )
         }
     }
 }
@@ -149,13 +152,25 @@ internal fun PagesOverTab(
     onPlay: (List<Track>, Int, Boolean) -> Unit,
     openLink: (String) -> Unit,
     enabled: Boolean = true,
+    route: PageRoute? = null,
     tab: @Composable () -> Unit,
 ) {
-    val pages by stack.stack.collectAsState()
+    val pages = route?.pages ?: stack.stack.collectAsState().value
     if (enabled && pages.isNotEmpty()) {
-        holder.SaveableStateProvider("$tabKey:pages") {
+        if (route != null) {
+            DisposableEffect(route.key) {
+                onDispose {
+                    // Reselecting a tab can retire multiple saved pages at once.
+                    val remaining = stack.stack.value
+                    for (page in pages) {
+                        if (page !in remaining) holder.removeState(route.keyFor(page))
+                    }
+                }
+            }
+        }
+        holder.SaveableStateProvider(route?.key ?: "$tabKey:pages") {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                CollectionHost(stack, rootBackLabel, trackActions, availability, downloads, onPlay, openLink, maxWidth)
+                CollectionHost(stack, rootBackLabel, trackActions, availability, downloads, onPlay, openLink, maxWidth, pages)
             }
         }
     } else {

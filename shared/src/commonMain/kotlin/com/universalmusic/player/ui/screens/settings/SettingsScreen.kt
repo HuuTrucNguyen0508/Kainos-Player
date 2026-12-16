@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.rememberTabScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -68,7 +69,7 @@ internal fun SettingsFrame(target: SettingsTarget?, content: @Composable (Settin
                 SettingsBoard(innerWidth = maxWidth - 40.dp, columnCount = columns, content = content)
             } else {
                 Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).padding(bottom = 8.dp),
+                    Modifier.fillMaxSize().verticalScroll(rememberTabScrollState()).padding(20.dp).padding(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Text("Settings", style = MaterialTheme.typography.displaySmall)
