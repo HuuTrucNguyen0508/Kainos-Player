@@ -233,16 +233,6 @@ internal fun HomeContent(
             if (index > 0 || continueListening.isNotEmpty() || ui.mixes.isNotEmpty()) Spacer(Modifier.height(20.dp))
             HistoryShelf(ui.shelves[index], columns, onPlayTracks, trackActions = trackActions)
         }
-        val startSection: @Composable ColumnScope.() -> Unit = {
-            cards()
-            pins()
-        }
-        val historySection: @Composable ColumnScope.() -> Unit = {
-            recent()
-            mixes()
-            ui.shelves.indices.forEach { shelf(it) }
-        }
-
         val nyx = isNyx()
         val hero: @Composable () -> Unit = {
             DisplayHero(
@@ -253,14 +243,13 @@ internal fun HomeContent(
                 modifier = if (nyx) Modifier else Modifier.padding(top = 20.dp),
             )
         }
-        // On narrow layouts the history shelves can extend several screens below
-        // the cards. Keep their text, artwork and actions out of the tab transition.
-        val narrow: @Composable () -> Unit = {
+        // Keep the same list and scroll anchor when the cards switch between a stack and a row.
+        val singleColumn: @Composable BoxScope.() -> Unit = {
             val list = rememberLazyListState()
             OnTabReselected { list.requestScrollToItem(0) }
             LazyColumn(
                 state = list,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.widthIn(max = layout.maxWidth).fillMaxSize().align(Alignment.TopCenter),
                 contentPadding = PaddingValues(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
             ) {
                 if (!nyx) item("hero") { hero() }
@@ -280,8 +269,8 @@ internal fun HomeContent(
         }
 
         val body: @Composable BoxScope.() -> Unit = body@{
-            if (!ui.empty && !layout.cardsInRow && layout.end == null) {
-                narrow()
+            if (!ui.empty && layout.end == null) {
+                singleColumn()
                 return@body
             }
             Column(
@@ -300,15 +289,16 @@ internal fun HomeContent(
 
                 if (!nyx) hero()
 
-                if (layout.end == null) {
-                    startSection()
-                    Spacer(Modifier.height(20.dp))
-                    historySection()
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(HomeSpreadGutter)) {
-                        Column(Modifier.weight(HomeStartWeight)) { startSection() }
-                        // Its first heading lines up with the top of the first card on the left.
-                        Column(Modifier.weight(1f).padding(top = 16.dp)) { historySection() }
+                Row(horizontalArrangement = Arrangement.spacedBy(HomeSpreadGutter)) {
+                    Column(Modifier.weight(HomeStartWeight)) {
+                        cards()
+                        pins()
+                    }
+                    // Align the first heading with the top of the first card on the left.
+                    Column(Modifier.weight(1f).padding(top = 16.dp)) {
+                        recent()
+                        mixes()
+                        ui.shelves.indices.forEach { shelf(it) }
                     }
                 }
             }
