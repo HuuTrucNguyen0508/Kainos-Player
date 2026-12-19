@@ -2,6 +2,7 @@ package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,6 +35,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.universalmusic.player.app.SourceTools
 import com.universalmusic.player.data.library.PersistedHomePin
@@ -194,6 +196,20 @@ class SmartMixShelfUiTest {
             onNodeWithText("Smart mixes", useUnmergedTree = true).assertIsDisplayed()
             onNodeWithContentDescription("Play Ada mix.", substring = true).performScrollTo().performClick()
             assertEquals(circle.tracks to 0, home.played)
+        }
+
+    @Test fun homeKeepsTheVisibleShelfWhenCardsSwitchBetweenStackAndRow() =
+        runDesktopComposeUiTest(width = 1192, height = 360) {
+            val home = MixHome(listOf(circle, genre))
+            var width by mutableStateOf(812.dp)
+            setContent { TestTheme { Box(Modifier.width(width)) { home.Content() } } }
+            onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Smart mixes"))
+            val shelf = onNodeWithText("Smart mixes", useUnmergedTree = true)
+            shelf.assertIsDisplayed()
+            runOnIdle { width = 1192.dp }
+            shelf.assertIsDisplayed()
+            runOnIdle { width = 812.dp }
+            shelf.assertIsDisplayed()
         }
 
     @Test fun tappingAMixPlaysItsSongsFromTheTop() = runComposeUiTest {
