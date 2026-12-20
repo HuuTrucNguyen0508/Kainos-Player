@@ -1,6 +1,9 @@
 package com.universalmusic.player.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.LocalContentColor
@@ -210,6 +213,31 @@ class SmartMixShelfUiTest {
             shelf.assertIsDisplayed()
             runOnIdle { width = 812.dp }
             shelf.assertIsDisplayed()
+        }
+
+    @Test fun phoneHomeKeepsTheVisibleShelfAfterVisitingAnotherTab() =
+        runDesktopComposeUiTest(width = 384, height = 580) {
+            val home = MixHome(listOf(circle, genre))
+            var onHome by mutableStateOf(true)
+            setContent {
+                TestTheme {
+                    val tabs = rememberSaveableStateHolder()
+                    if (onHome) tabs.SaveableStateProvider("Home") { home.Content() } else Text("Library")
+                }
+            }
+            onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Smart mixes"))
+            val shelf = onNodeWithText("Smart mixes", useUnmergedTree = true)
+            shelf.assertIsDisplayed()
+            val before = shelf.getBoundsInRoot().top
+
+            onHome = false
+            waitForIdle()
+            onNodeWithText("Library").assertIsDisplayed()
+            onHome = true
+            waitForIdle()
+
+            shelf.assertIsDisplayed()
+            assertEquals(before, shelf.getBoundsInRoot().top, "Home comes back where it was left")
         }
 
     @Test fun tappingAMixPlaysItsSongsFromTheTop() = runComposeUiTest {
