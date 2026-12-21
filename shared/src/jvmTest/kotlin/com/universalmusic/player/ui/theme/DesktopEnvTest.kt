@@ -17,6 +17,17 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class DesktopEnvTest {
+    @Test fun bundledStillwaterArtUsesTheShellAspectRatio() {
+        val standard = com.universalmusic.player.ui.components.stillwaterArt(2050, 1000)
+        val wide = com.universalmusic.player.ui.components.stillwaterArt(3440, 1440)
+        assertEquals("/stillwater/2560.jpg", standard)
+        assertEquals("/stillwater/3440.jpg", wide)
+        for (path in listOf(standard, wide)) {
+            val art = javax.imageio.ImageIO.read(checkNotNull(javaClass.getResource(path)))
+            assertEquals(1440, art.height)
+        }
+    }
+
     @Test fun parsingMatchesShellFallback() {
         for (text in listOf("folio", "folio\n", "  folio ")) assertEquals(Skin.FOLIO, parseDesktopEnv(text))
         for (text in listOf("caelestia", "garbage", "FOLIO", "", null)) assertEquals(Skin.CAELESTIA, parseDesktopEnv(text))
@@ -77,7 +88,7 @@ class DesktopEnvTest {
         }
     }
 
-    @Test fun detectsStillwaterWhileKeepingTheCurrentSkinUntilArtworkIsAvailable() {
+    @Test fun matchesStillwaterAfterNyxAndFrost() {
         val dir = Files.createTempDirectory("kainos-stillwater-style")
         try {
             val frost = dir.resolve("frost.json")
@@ -90,16 +101,16 @@ class DesktopEnvTest {
             stillwater.writeText("""{"wallpapers":[""")
             assertEquals(null, match(wall))
             stillwater.writeText("""{"id":"stillwater","wallpapers":["/walls/other.jpg","$wall"]}""")
-            assertEquals(WallpaperStyle.STILLWATER, match(wall))
+            assertEquals(Skin.STILLWATER, match(wall))
             assertEquals(null, match("/elsewhere/3440.jpg"))
             assertEquals(null, match(null))
-            assertEquals(DesktopLook(Skin.FOLIO, wall), desktopLook(Skin.FOLIO, wall, frost, nyx, stillwater))
+            assertEquals(DesktopLook(Skin.STILLWATER, wall), desktopLook(Skin.FOLIO, wall, frost, nyx, stillwater))
 
             // An overlapping manifest must not displace a skin the player already renders.
             frost.writeText("""{"wallpapers":["$wall"]}""")
-            assertEquals(WallpaperStyle.FROST, match(wall))
+            assertEquals(Skin.FROST, match(wall))
             nyx.writeText("""{"wallpapers":["$wall"]}""")
-            assertEquals(WallpaperStyle.NYX, match(wall))
+            assertEquals(Skin.NYX, match(wall))
         } finally {
             dir.toFile().deleteRecursively()
         }

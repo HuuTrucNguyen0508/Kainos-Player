@@ -24,6 +24,7 @@ private val firaSans = FontFamily(
     Font(R.font.fira_sans_medium, FontWeight.Medium),
 )
 
+internal actual fun stillwaterFontFamily(): FontFamily = kainosSans
 internal actual fun caelestiaFontFamily(): FontFamily = kainosSans
 internal actual fun folioDisplayFontFamily(): FontFamily = notoSerif
 internal actual fun folioBodyFontFamily(): FontFamily = kainosSans

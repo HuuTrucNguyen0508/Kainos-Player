@@ -20,7 +20,7 @@ This README describes the current source on `main`. [Release builds](https://git
 | Downloads | See offline availability, download progress, storage use, failures, and cache removals; retry, remove, or pin cached audio. |
 | Listening session | Restore the queue, shuffle/repeat state, and position **paused** after restarting. Press Play to resume. |
 | Sleep timer | Choose a 5–60 minute preset or pause at the end of the current track from Now Playing. |
-| Appearance | Choose the Folio, Caelestia or Frost skin, one of seven tints, and light, dark, or system mode. On Linux, Caelestia can follow the shell's live colours. Desktop also has a compact player option and a choice of dock edge for Now Playing. |
+| Appearance | Choose Folio, Caelestia, Frost or Nyx. Linux also offers Stillwater, with its own dark colours and coastal artwork. Match desktop recognizes Stillwater wallpapers listed in the shell style manifest. Caelestia can follow the shell's live colours. Folio offers seven tints and light, dark or system mode. Desktop also has a compact player option and a choice of dock edge for Now Playing. |
 | Home sync | Pair phone and desktop by comparing a code, then sync hearts, Kainos playlists, Home pins, confirmed local-audio and cached-audio transfers, and the PC's loudness measurements over the home network. |
 
 App hearts are separate from **Spotify Liked Songs**. In Library, the filter chips and sort order define the playback queue; typing a search narrows the displayed matches without restricting that queue to the text results. **Play all** / **Play favorites** uses the chip-filtered queue.

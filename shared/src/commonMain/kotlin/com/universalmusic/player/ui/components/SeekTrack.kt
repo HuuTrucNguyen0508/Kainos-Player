@@ -45,6 +45,7 @@ import com.universalmusic.player.ui.theme.LocalNyxSpacing
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.NyxLightTokens
 import com.universalmusic.player.ui.theme.SeekStyle
+import com.universalmusic.player.ui.theme.Stillwater
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -100,7 +101,7 @@ fun SeekTrack(
         SeekKind.Progress -> when (tokens.seek) {
             SeekStyle.RULED -> 36.dp
             SeekStyle.WAVY -> 40.dp
-            SeekStyle.LINE -> 40.dp
+            SeekStyle.LINE, SeekStyle.METER -> 40.dp
             SeekStyle.CELLS -> 32.dp
         }
     }
@@ -167,6 +168,19 @@ fun SeekTrack(
                 val dot = if (kind == SeekKind.Level) ink else scheme.primary.copy(alpha = alpha)
                 val radius = (if (scrubbing) 6f else if (kind == SeekKind.Compact) 3f else 4.5f).dp.toPx()
                 drawCircle(dot, radius, Offset(x, baseY))
+            }
+            SeekStyle.METER -> {
+                val thickness = (if (kind == SeekKind.Compact) 5.dp else 10.dp).toPx()
+                val origin = Offset(0f, (size.height - thickness) / 2)
+                val corner = CornerRadius(2.dp.toPx())
+                drawRoundRect(Stillwater.track, origin, Size(size.width, thickness), corner)
+                if (!known || f <= 0f) return@Canvas
+                val width = size.width * f
+                drawRoundRect(
+                    Brush.horizontalGradient(listOf(Stillwater.glass, Stillwater.tide), endX = width),
+                    origin, Size(width, thickness), corner,
+                )
+                if (scrubbing) drawCircle(Stillwater.peach, thickness * .75f, Offset(width, size.height / 2))
             }
             SeekStyle.LINE -> {
                 // Frost: a hairline track with an ink run, as on the shell's Media page. The run

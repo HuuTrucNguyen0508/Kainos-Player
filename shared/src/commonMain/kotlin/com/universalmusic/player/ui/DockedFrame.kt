@@ -1,5 +1,10 @@
 package com.universalmusic.player.ui
 
+import com.universalmusic.player.ui.components.isFrost
+import com.universalmusic.player.ui.theme.GroundStyle
+import com.universalmusic.player.ui.theme.LocalSkinTokens
+import com.universalmusic.player.ui.components.StillwaterSheet
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -73,7 +78,6 @@ import com.universalmusic.player.ui.theme.NyxLightTokens
 @Composable
 internal fun DockedFrame(
     dock: DockEdge,
-    frost: Boolean,
     modifier: Modifier,
     layoutBand: DesktopLayoutBand? = null,
     portrait: Boolean = false,
@@ -104,10 +108,10 @@ internal fun DockedFrame(
     val slotKey = layoutBand to portrait
     Row(modifier) {
         if (rail != null) {
-            SheetOrPlain(frost, Modifier.fillMaxHeight()) { rail() }
-            PaneSeam(frost)
+            SheetOrPlain(Modifier.fillMaxHeight(), dense = true) { rail() }
+            PaneSeam()
         }
-        SideSlot(DockEdge.LEFT, side.takeIf { dock == DockEdge.LEFT }, sidePaneWidth, leftGhost, slotKey, frost, onGrowSidePane)
+        SideSlot(DockEdge.LEFT, side.takeIf { dock == DockEdge.LEFT }, sidePaneWidth, leftGhost, slotKey, onGrowSidePane)
         Column(Modifier.weight(1f).fillMaxSize()) {
             notices()
             BandSlot(DockEdge.TOP, strip.takeIf { dock == DockEdge.TOP }, bandHeight, topGhost, slotKey, onGrowBand)
@@ -116,10 +120,10 @@ internal fun DockedFrame(
             footer()
         }
         if (queueColumn != null) {
-            PaneSeam(frost)
+            PaneSeam()
             SkinPane(Modifier.width(queueColumnWidth).fillMaxHeight(), content = queueColumn)
         }
-        SideSlot(DockEdge.RIGHT, side.takeIf { dock == DockEdge.RIGHT }, sidePaneWidth, rightGhost, slotKey, frost, onGrowSidePane)
+        SideSlot(DockEdge.RIGHT, side.takeIf { dock == DockEdge.RIGHT }, sidePaneWidth, rightGhost, slotKey, onGrowSidePane)
     }
 }
 
@@ -131,7 +135,6 @@ private fun RowScope.SideSlot(
     width: Dp,
     ghost: GraphicsLayer,
     layoutKey: Pair<DesktopLayoutBand?, Boolean>,
-    frost: Boolean,
     onGrow: ((Dp) -> Unit)?,
 ) {
     val anchor = if (edge == DockEdge.LEFT) Alignment.Start else Alignment.End
@@ -141,14 +144,14 @@ private fun RowScope.SideSlot(
         exit = shrinkHorizontally(dockSlotSpec(), shrinkTowards = anchor) + fadeOut(dockFadeSpec()),
     ) {
         Row(Modifier.fillMaxHeight()) {
-            if (edge == DockEdge.RIGHT) SideSeam(frost, onGrow, growsTowardPointer = false)
+            if (edge == DockEdge.RIGHT) SideSeam(onGrow, growsTowardPointer = false)
             val paneModifier = Modifier.width(width).fillMaxHeight()
             if (live != null) {
                 SkinPane(paneModifier.recordInto(ghost), content = live)
             } else {
                 GhostPane(paneModifier, ghost)
             }
-            if (edge == DockEdge.LEFT) SideSeam(frost, onGrow, growsTowardPointer = true)
+            if (edge == DockEdge.LEFT) SideSeam(onGrow, growsTowardPointer = true)
         }
     }
 }
@@ -197,25 +200,28 @@ private fun GhostPane(modifier: Modifier, layer: GraphicsLayer) {
 
 /** A left pane grows as its seam moves right, toward the pointer; a right pane grows as it moves left. */
 @Composable
-private fun SideSeam(frost: Boolean, onGrow: ((Dp) -> Unit)?, growsTowardPointer: Boolean) {
+private fun SideSeam(onGrow: ((Dp) -> Unit)?, growsTowardPointer: Boolean) {
     if (onGrow == null) {
-        PaneSeam(frost)
+        PaneSeam()
     } else {
         DesktopResizeHandle(onDragWidthDelta = { onGrow(if (growsTowardPointer) it else -it) })
     }
 }
 
-/** A Frost glass sheet around [content]; other skins lay it straight on the ground. */
 @Composable
-internal fun SheetOrPlain(frost: Boolean, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
-    if (frost) FrostSheet(modifier, GlassDensity.Tall, content = content) else Box(modifier, content = content)
+internal fun SheetOrPlain(modifier: Modifier, dense: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    when {
+        LocalSkinTokens.current.skin.stillwater != null -> StillwaterSheet(modifier, dense, content)
+        isFrost() -> FrostSheet(modifier, GlassDensity.Tall, content = content)
+        else -> Box(modifier, content = content)
+    }
 }
 
-/** The gap between two Frost sheets, or the hairline between two plain or Nyx panes. */
+/** A gap between floating sheets, or a hairline between adjoining panes. */
 @Composable
-internal fun PaneSeam(frost: Boolean) {
-    if (frost) {
-        Spacer(Modifier.width(10.dp))
+internal fun PaneSeam() {
+    if (LocalSkinTokens.current.ground == GroundStyle.WALLPAPER) {
+        Spacer(Modifier.width(DesktopSheetGap))
     } else {
         Box(
             Modifier

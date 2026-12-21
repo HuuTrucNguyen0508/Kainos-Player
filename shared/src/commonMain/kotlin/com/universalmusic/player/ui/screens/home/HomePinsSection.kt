@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -137,7 +138,7 @@ private fun SuggestionTile(suggestion: PinSuggestion, onPlay: () -> Unit, onPin:
         Box(Modifier.fillMaxWidth()) {
             val shape = RoundedCornerShape(tokens.rounding.normal)
             Box(art.align(Alignment.Center)) {
-                if (suggestion.artwork != null) {
+                if (suggestion.artwork != null || (tokens.skin.stillwater != null && suggestion.kind == HomePinKind.ALBUM)) {
                     ArtworkImage(suggestion.artwork, suggestion.title, Modifier.fillMaxSize(), suggestion.title, shape = shape)
                 } else {
                     val fill = palette.accentContainer(source.slot)
@@ -193,7 +194,7 @@ private fun PinTile(resolved: ResolvedHomePin, onPlay: () -> Unit) {
         onClick = { if (ready) onPlay() },
     ) { art ->
         val artwork = pin.artworkUrl?.let { com.universalmusic.player.domain.model.Artwork(it) }
-        if (ready && artwork != null) {
+        if (ready && (artwork != null || (LocalSkinTokens.current.skin.stillwater != null && pin.kind == HomePinKind.ALBUM))) {
             ArtworkImage(artwork, pin.title, art, pin.title, shape = shape)
         } else {
             val fill = palette.accentContainer(source.slot)

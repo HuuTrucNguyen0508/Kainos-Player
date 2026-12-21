@@ -19,14 +19,33 @@ class SkinResolutionTest {
     }
 
     @Test fun desktopDefaultFollowsDesktopEnvWhileExplicitChoicesAndAndroidIgnoreIt() {
-        for (desktopEnv in listOf(null, Skin.FOLIO, Skin.CAELESTIA, Skin.FROST, Skin.NYX)) {
+        for (desktopEnv in listOf(null, Skin.FOLIO, Skin.CAELESTIA, Skin.FROST, Skin.NYX, Skin.STILLWATER)) {
             assertEquals(desktopEnv ?: Skin.CAELESTIA, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Linux", desktopEnv))
             assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.FOLIO, "Linux", desktopEnv))
             assertEquals(Skin.CAELESTIA, resolveSkin(SkinChoice.CAELESTIA, "Linux", desktopEnv))
             assertEquals(Skin.FROST, resolveSkin(SkinChoice.FROST, "Linux", desktopEnv))
             assertEquals(Skin.NYX, resolveSkin(SkinChoice.NYX, "Linux", desktopEnv))
+            assertEquals(Skin.STILLWATER, resolveSkin(SkinChoice.STILLWATER, "Linux", desktopEnv))
+            assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.STILLWATER, "Android", desktopEnv))
             assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Android", desktopEnv))
             assertEquals(Skin.NYX, resolveSkin(SkinChoice.NYX, "Android", desktopEnv))
+        }
+    }
+
+    @Test fun stillwaterKeepsItsOwnPaletteEvenOnALightDesktop() {
+        val light = CaelestiaScheme(false, folioPalette(FolioTint.FOLIO, false))
+        for (choice in listOf(SkinChoice.PLATFORM_DEFAULT, SkinChoice.STILLWATER)) {
+            val settings = AppSettings(skin = choice, themeMode = ThemeMode.LIGHT)
+            val resolved = resolveTheme(settings, false, light, "Linux", Skin.STILLWATER)
+            assertEquals(Skin.STILLWATER, resolved.skin)
+            assertEquals(SeekStyle.METER, skinTokens(resolved.skin).seek)
+            assertFalse(resolved.followsCaelestia)
+            assertTrue(resolved.palette.isDark)
+            val scheme = resolved.palette.scheme
+            assertEquals(androidx.compose.ui.graphics.Color(0xFF091B22), scheme.background)
+            assertEquals(androidx.compose.ui.graphics.Color(0xFFFFB47D), scheme.primary)
+            assertTrue(contrastRatio(scheme.onSurfaceVariant, scheme.surfaceContainerHighest) >= 4.5)
+            assertTrue(contrastRatio(scheme.onPrimary, scheme.primary) >= 4.5)
         }
     }
 

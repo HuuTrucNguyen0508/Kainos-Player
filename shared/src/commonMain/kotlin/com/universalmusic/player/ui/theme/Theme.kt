@@ -36,6 +36,7 @@ fun resolveTheme(
     desktopEnv: Skin? = null,
 ): ResolvedTheme {
     val skin = resolveSkin(settings.skin, platform, desktopEnv)
+    if (skin == Skin.STILLWATER) return ResolvedTheme(skin, Stillwater.palette, followsCaelestia = false)
     val following = platform != "Android" && settings.skin != SkinChoice.FOLIO && settings.followCaelestiaScheme && scheme != null
     val dark = when (settings.themeMode) {
         ThemeMode.SYSTEM -> systemDark

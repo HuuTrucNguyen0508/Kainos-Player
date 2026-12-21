@@ -67,7 +67,6 @@ class DockedFrameUiTest {
                         dock = dock,
                         layoutBand = layoutBand,
                         portrait = portrait,
-                        frost = false,
                         modifier = Modifier.fillMaxSize(),
                         rail = { Text("Rail") },
                         sidePane = if (paneHidden) null else { { DockGrip(drag, dock, { docked += it }) { Text("Now playing") } } },

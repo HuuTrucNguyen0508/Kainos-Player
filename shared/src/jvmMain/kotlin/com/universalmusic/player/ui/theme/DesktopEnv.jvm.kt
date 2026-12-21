@@ -30,23 +30,16 @@ actual fun watchDesktopLook(scope: CoroutineScope): StateFlow<DesktopLook> {
 internal fun parseDesktopEnv(text: String?): Skin =
     if (text?.trim() == "folio") Skin.FOLIO else Skin.CAELESTIA
 
-/** A shell style can be installed before the player has a matching skin. */
-internal enum class WallpaperStyle(val skin: Skin?) {
-    NYX(Skin.NYX),
-    FROST(Skin.FROST),
-    STILLWATER(null),
-}
-
 internal fun wallpaperStyle(
     wallpaper: String?,
     frostManifest: Path,
     nyxManifest: Path?,
     stillwaterManifest: Path?,
-): WallpaperStyle? = when {
+): Skin? = when {
     wallpaper == null -> null
-    nyxManifest != null && styleClaims(nyxManifest, wallpaper) -> WallpaperStyle.NYX
-    styleClaims(frostManifest, wallpaper) -> WallpaperStyle.FROST
-    stillwaterManifest != null && styleClaims(stillwaterManifest, wallpaper) -> WallpaperStyle.STILLWATER
+    nyxManifest != null && styleClaims(nyxManifest, wallpaper) -> Skin.NYX
+    styleClaims(frostManifest, wallpaper) -> Skin.FROST
+    stillwaterManifest != null && styleClaims(stillwaterManifest, wallpaper) -> Skin.STILLWATER
     else -> null
 }
 
@@ -58,7 +51,7 @@ internal fun desktopLook(
     stillwaterManifest: Path? = null,
 ): DesktopLook {
     val style = wallpaperStyle(wallpaper, frostManifest, nyxManifest, stillwaterManifest)
-    return DesktopLook(style?.skin ?: env, wallpaper)
+    return DesktopLook(style ?: env, wallpaper)
 }
 
 internal fun styleClaims(manifest: Path, wallpaper: String): Boolean = try {

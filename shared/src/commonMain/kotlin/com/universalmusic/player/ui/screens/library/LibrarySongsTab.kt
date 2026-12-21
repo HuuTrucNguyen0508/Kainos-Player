@@ -1,5 +1,7 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.theme.LocalSkinTokens
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,10 +38,10 @@ internal fun ColumnScope.LibrarySongsTab(
     trackAvailability: (Track) -> TrackAvailabilityInfo,
     /** False when the count, Sort and Play all sit in Library's header instead of atop the list. */
     barInList: Boolean = true,
-    /** Currently playing track id, highlighted in Nyx's song list. */
+    /** Currently playing track id, when the skin marks the current song. */
     playingTrackId: String? = null,
 ) {
-    val nyx = isNyx()
+    val markPlaying = isNyx() || LocalSkinTokens.current.skin.stillwater != null
     val songs = state.songs
     val queueSongs = state.queueSongs
     if (songs.isEmpty()) {
@@ -84,7 +86,7 @@ internal fun ColumnScope.LibrarySongsTab(
                     track = track,
                     actions = trackActions,
                     compact = true,
-                    highlighted = nyx && playingTrackId != null && track.canonicalId == playingTrackId,
+                    highlighted = markPlaying && playingTrackId != null && track.canonicalId == playingTrackId,
                     availability = remember(track, state.downloads) {
                         trackAvailability(track)
                     },

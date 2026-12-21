@@ -109,7 +109,9 @@ import com.universalmusic.player.ui.components.MiniPlayerBar
 import com.universalmusic.player.ui.components.NyxGround
 import com.universalmusic.player.ui.components.NyxPane
 import com.universalmusic.player.ui.components.SkinPane
-import com.universalmusic.player.ui.components.isFrost
+import com.universalmusic.player.ui.components.StillwaterGround
+import com.universalmusic.player.ui.theme.GroundStyle
+import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.components.isNyx
 import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.warmQueueArtwork
@@ -127,6 +129,7 @@ import com.universalmusic.player.ui.screens.QueueScreen
 import com.universalmusic.player.ui.screens.SearchPresenter
 import com.universalmusic.player.ui.screens.SearchScreen
 import com.universalmusic.player.ui.screens.SettingsScreen
+import com.universalmusic.player.ui.screens.rememberSettingsSection
 import com.universalmusic.player.ui.screens.SettingsTarget
 import com.universalmusic.player.ui.screens.TrackActionsPresenter
 import com.universalmusic.player.ui.screens.knownDurationMs
@@ -183,7 +186,9 @@ private fun AppContent(
     val desktop = layoutBand != DesktopLayoutBand.Narrow
     val wide = layoutBand.isWide
     val ultraWide = layoutBand == DesktopLayoutBand.UltraWide
-    val frost = isFrost()
+    val floating = LocalSkinTokens.current.ground == GroundStyle.WALLPAPER
+    val sheetGap = if (floating) DesktopSheetGap else 0.dp
+    val seamWidth = if (floating) DesktopSheetGap else 1.dp
     val nyx = isNyx()
     val nyxSpacing = LocalNyxSpacing.current
     val dock = resolveDockEdge(dockSetting, portrait)
@@ -204,6 +209,8 @@ private fun AppContent(
     // The ultrawide Queue column's toggle for this session; null until the listener uses it.
     var queueColumnChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var settingsTarget by remember { mutableStateOf<SettingsTarget?>(null) }
+    // Changing the desktop skin replaces the pane around Settings. Keep the current section above it.
+    val desktopSection = if (android) null else rememberSettingsSection(settingsTarget)
     var nowPlayingPaneExpanded by rememberNowPlayingPaneExpanded(compactPlayer)
     var nowPlayingPaneWidthDp by rememberSaveable {
         mutableFloatStateOf(DesktopNowPlayingPaneDefaultWidth.value)
@@ -494,11 +501,11 @@ private fun AppContent(
         bandHeight = nowPlayingBandHeight,
         light = carriedLight,
         carry = if (!desktop) null else { { DockCarryBody(currentTrack) } },
-        queueWidth = if (desktop && queueColumnOpen) DesktopQueueColumnWidth + (if (frost) 10.dp else 1.dp) else 0.dp,
-        railInset = if (desktop) (if (nyx) nyxSpacing.cell * 16 + 1.dp else 88.dp + (if (frost) 10.dp else 1.dp)) else 0.dp,
-        frameInset = if (frost) 10.dp else 0.dp,
+        queueWidth = if (desktop && queueColumnOpen) DesktopQueueColumnWidth + seamWidth else 0.dp,
+        railInset = if (desktop) (if (nyx) nyxSpacing.cell * 16 + 1.dp else 88.dp + seamWidth) else 0.dp,
+        frameInset = sheetGap,
     ) {
-    SkinGroundHost(frost, nyx) {
+    SkinGroundHost {
     AppScaffold(
         sheet = sheet,
         queueOpen = showQueue,
@@ -528,8 +535,6 @@ private fun AppContent(
             }
         },
     ) { padding ->
-        // Frost floats each part as its own glass sheet over the wallpaper, like the shell's islands.
-        val sheetGap = if (frost) 10.dp else 0.dp
         val hidePlayer = {
             nowPlayingPaneExpanded = false
             setPlayerOpen(false)
@@ -538,7 +543,6 @@ private fun AppContent(
             dock = dock,
             layoutBand = layoutBand,
             portrait = portrait,
-            frost = frost,
             modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(sheetGap),
             rail = if (!desktop) null else {
                 {
@@ -630,7 +634,7 @@ private fun AppContent(
                     exit = shrinkVertically(dockSlotSpec(), shrinkTowards = Alignment.Bottom) + fadeOut(dockFadeSpec()),
                 ) {
                     Column {
-                        if (frost) Spacer(Modifier.height(sheetGap))
+                        if (floating) Spacer(Modifier.height(sheetGap))
                         currentTrack?.let { track ->
                             DesktopMiniPlayer(
                                 player = container.player,
@@ -644,7 +648,7 @@ private fun AppContent(
             },
         ) {
             // Main content: tabs stay composed across resize and dock moves so Library scroll survives.
-            SheetOrPlain(frost, Modifier.weight(1f).fillMaxSize()) {
+            SheetOrPlain(Modifier.weight(1f).fillMaxSize()) {
                 val render: @Composable (PageRoute, Boolean) -> Unit = { route, active ->
                     val tab = route.tab
                     val mainBody: @Composable () -> Unit = {
@@ -709,7 +713,7 @@ private fun AppContent(
                                             shortWindow = sheet?.shortWindow == true,
                                         )
                                     }
-                                    AppDestination.Settings -> SettingsScreen(container, settingsTarget)
+                                    AppDestination.Settings -> SettingsScreen(container, settingsTarget, desktopSection)
                                 }
                             }
                         }
@@ -733,7 +737,7 @@ private fun AppContent(
             }
 
             if (showWideQueueColumn) {
-                PaneSeam(frost)
+                PaneSeam()
                 SkinPane(
                     Modifier
                         .width(DesktopQueueBesideWidth)
@@ -891,12 +895,12 @@ private fun DockEdge.closesToward(): ImageVector = when (this) {
     DockEdge.BOTTOM -> Icons.Default.KeyboardArrowDown
 }
 
-/** Frost and Nyx draw their wallpaper/sky ground under the whole window; other skins keep their own ground. */
 @Composable
-private fun SkinGroundHost(frost: Boolean, nyx: Boolean, content: @Composable () -> Unit) {
-    when {
-        frost -> FrostGround(Modifier.fillMaxSize(), content)
-        nyx -> NyxGround(Modifier.fillMaxSize(), content)
+internal fun SkinGroundHost(content: @Composable () -> Unit) {
+    when (LocalSkinTokens.current.skin) {
+        Skin.STILLWATER -> StillwaterGround(Modifier.fillMaxSize(), content)
+        Skin.FROST -> FrostGround(Modifier.fillMaxSize(), content)
+        Skin.NYX -> NyxGround(Modifier.fillMaxSize(), content)
         else -> content()
     }
 }
