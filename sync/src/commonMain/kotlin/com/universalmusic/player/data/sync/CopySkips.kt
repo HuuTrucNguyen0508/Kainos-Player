@@ -84,8 +84,15 @@ internal class CopySkips(private val store: HomeSyncSkipStore, private val clock
     )
 
     /** Forgets one skip; the copy it held comes back when the last plan found it, else at the next sync. */
-    suspend fun unskip(peer: String, kind: SkippedCopyKind, subject: String, direction: VaultCopyDirection): Unskipped {
+    suspend fun unskip(
+        peer: String,
+        kind: SkippedCopyKind,
+        subject: String,
+        direction: VaultCopyDirection,
+        restoreHeld: Boolean,
+    ): Unskipped {
         store.unskip(peer, kind, subject, direction)
+        if (!restoreHeld) return Unskipped(null, null, store.skipped(peer))
         val vault = heldVault.firstOrNull {
             kind == SkippedCopyKind.VAULT && it.relPath == subject && it.direction == direction
         }

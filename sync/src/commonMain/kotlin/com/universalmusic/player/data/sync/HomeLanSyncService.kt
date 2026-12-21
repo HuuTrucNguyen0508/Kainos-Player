@@ -840,12 +840,13 @@ class HomeLanSyncService(
         direction: VaultCopyDirection,
         plan: HomeSyncPlanBinding?,
     ): Result<String> = mutex.withLock {
-        val target = pendingTarget(plan) ?: return Result.failure(IllegalStateException(PENDING_PLAN_CHANGED))
         val binding = _status.value.pendingPlan
+        val target = if (plan == null && binding == null) syncTarget() else pendingTarget(plan)
+        if (target == null) return Result.failure(IllegalStateException(PENDING_PLAN_CHANGED))
         runCatching {
-            val restored = skips.unskip(target.deviceId, kind, subject, direction)
+            val restored = skips.unskip(target.deviceId, kind, subject, direction, restoreHeld = binding != null)
             _status.update { status ->
-                if (binding == null || status.pendingPlan != binding) return@update status
+                if (status.pendingPlan != binding || syncTarget() != target) return@update status
                 status.copy(
                     pendingTransfers = status.pendingTransfers + listOfNotNull(restored.vault),
                     pendingCachedAudio = status.pendingCachedAudio + listOfNotNull(restored.audio),
