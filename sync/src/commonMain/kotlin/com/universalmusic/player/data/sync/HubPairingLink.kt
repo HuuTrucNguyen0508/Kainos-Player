@@ -42,8 +42,8 @@ fun parseHubPairingLink(raw: String): Result<DiscoveredHub> = runCatching {
     val fp = values["fp"]?.let(CertFingerprint::parse) ?: throw IllegalArgumentException(NOT_A_KAINOS_CODE)
     val id = values["id"]?.takeIf { it.isNotBlank() && it.length <= MAX_ID_CHARS && it.none(Char::isISOControl) }
         ?: throw IllegalArgumentException(NOT_A_KAINOS_CODE)
-    val host = values["host"]?.takeIf(::isPrivateIpv4Literal)
-        ?: throw IllegalArgumentException("This code does not point to a PC on your home network.")
+    val host = values["host"]?.takeIf(::isPairableHubHost)
+        ?: throw IllegalArgumentException(NOT_A_HOME_HUB)
     val port = values["port"]?.takeIf { it.length <= 5 && it.all(Char::isDigit) }?.toInt()?.takeIf { it in 1..65_535 }
         ?: throw IllegalArgumentException(NOT_A_KAINOS_CODE)
     val name = values["name"]?.takeIf { it.isNotBlank() && it.length <= MAX_NAME_CHARS && it.none(Char::isISOControl) }
@@ -52,14 +52,21 @@ fun parseHubPairingLink(raw: String): Result<DiscoveredHub> = runCatching {
 }
 
 private const val NOT_A_KAINOS_CODE = "This is not a Kainos pairing code."
+private const val NOT_A_HOME_HUB = "This code does not point to a hub on your home network or Tailscale."
 
-private fun isPrivateIpv4Literal(host: String): Boolean {
+/**
+ * A hub address a pairing link may carry: an RFC 1918 IPv4 literal (the home network) or one in
+ * 100.64.0.0/10, the CGNAT range Tailscale gives each node, so a phone on mobile data still reaches
+ * an always-on hub through Tailscale. Never a name and never a public address.
+ */
+fun isPairableHubHost(host: String): Boolean {
     val parts = host.split('.')
     if (parts.size != 4 || parts.any { it.isEmpty() || it.length > 3 || !it.all(Char::isDigit) }) return false
     if (parts.any { it.length > 1 && it.startsWith('0') }) return false
     val octets = parts.map(String::toInt)
     if (octets.any { it > 255 }) return false
-    return octets[0] == 10 || (octets[0] == 172 && octets[1] in 16..31) || (octets[0] == 192 && octets[1] == 168)
+    return octets[0] == 10 || (octets[0] == 172 && octets[1] in 16..31) || (octets[0] == 192 && octets[1] == 168) ||
+        (octets[0] == 100 && octets[1] in 64..127)
 }
 
 private const val UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"

@@ -68,7 +68,26 @@ actual fun homeLanDeviceName(): String =
         ?: runCatching { java.net.InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() }
         ?: "Linux PC"
 
-actual fun homeLanPairingAddress(): String? = currentLanAddress()?.ipv4
+actual fun homeLanPairingAddress(): String? =
+    hubAdvertiseHost(System.getenv(HUB_ADVERTISE_HOST_VAR)) ?: currentLanAddress()?.ipv4
+
+/** Names the host a hub's pairing link carries, such as its Tailscale address; mDNS is unchanged. */
+const val HUB_ADVERTISE_HOST_VAR = "KAINOS_HUB_ADVERTISE_HOST"
+
+private val warnedAdvertiseHosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+/**
+ * The [HUB_ADVERTISE_HOST_VAR] override, or null when unset. A value a phone would refuse (a name,
+ * a public address) is ignored with one warning, so the link falls back to the LAN address.
+ */
+internal fun hubAdvertiseHost(raw: String?): String? {
+    val host = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (com.universalmusic.player.data.sync.isPairableHubHost(host)) return host
+    if (warnedAdvertiseHosts.add(host)) {
+        PlaybackTrace.log("Warning", "$HUB_ADVERTISE_HOST_VAR=$host ignored: use a home-network or Tailscale (100.64.0.0/10) IPv4 address")
+    }
+    return null
+}
 
 actual suspend fun <T> withVaultSyncForeground(
     label: String,

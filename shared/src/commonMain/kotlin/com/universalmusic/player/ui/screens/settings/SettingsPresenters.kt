@@ -8,6 +8,7 @@ import com.universalmusic.player.data.library.folderPinDisplayName
 import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.data.sync.HOME_LAN_SYNC_DEFAULT_PORT
 import com.universalmusic.player.data.sync.HomeLanSyncController
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.HomeLanTrust
 import com.universalmusic.player.data.sync.DiscoveredHub
 import com.universalmusic.player.data.sync.PairedPeer
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeoutOrNull
 import com.universalmusic.player.data.sync.HomeLanSyncStatus
 import com.universalmusic.player.data.sync.PendingCopyKey
+import com.universalmusic.player.data.sync.HomeSyncPlanBinding
 import com.universalmusic.player.data.sync.SkippedCopy
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.Track
@@ -340,6 +342,15 @@ internal class SettingsSyncPresenter(
         )
     }
 
+    /** A pairing link read from the clipboard goes the same way as a scanned code. */
+    fun pasted(raw: String?) {
+        if (session != null) return
+        if (raw.isNullOrBlank()) {
+            pairingJob?.cancel()
+            pairing.value = PairingUiState.Failed("The clipboard is empty. Copy the hub's pairing link, then tap Paste pairing link.")
+        } else scanned(raw)
+    }
+
     /** The camera could not scan, for example because the permission was refused. */
     fun scanUnavailable(reason: String) {
         if (session == null) pairing.value = PairingUiState.Failed(reason)
@@ -398,6 +409,22 @@ internal class SettingsSyncPresenter(
     }
 
     fun enable(enabled: Boolean) = run { controller.enable(enabled); "Home sync ${if (enabled) "enabled" else "disabled"}." }
+
+    /** Desktop: whether this PC runs the hub or pairs with another one, like a phone. */
+    fun setRole(role: HomeLanSyncRole) {
+        val current = controller.status.value.role
+        if (role == current || (role == HomeLanSyncRole.HUB && current == HomeLanSyncRole.AUTO)) return
+        run {
+            pairingJob?.cancelAndJoin()
+            pairing.value = PairingUiState.Idle
+            controller.setRole(role)
+            if (role == HomeLanSyncRole.CLIENT) {
+                "This PC no longer runs a hub. Pair it with your hub to sync."
+            } else {
+                "This PC is the hub again. Pair your phone with it."
+            }
+        }
+    }
     fun confirmIncoming(attemptId: String) = run { controller.confirmIncomingPairing(attemptId).getOrThrow(); "Confirmed. Waiting for the phone." }
     fun rejectIncoming(attemptId: String) = run { controller.rejectIncomingPairing(attemptId).getOrThrow(); "Pairing rejected." }
     fun removeDevice(deviceId: String) = run {
@@ -413,17 +440,17 @@ internal class SettingsSyncPresenter(
     }
     fun syncNow() = run { controller.syncNow().getOrThrow() }
     /** Copies ([confirm]) or skips the pending copies [only] names, or every pending one when null. */
-    fun transferCopies(only: Set<PendingCopyKey>?, confirm: Boolean) = run {
-        (if (confirm) controller.confirmVaultTransfers(only) else controller.dismissVaultTransfers(only)).getOrThrow()
+    fun transferCopies(only: Set<PendingCopyKey>?, confirm: Boolean, plan: HomeSyncPlanBinding?) = run {
+        (if (confirm) controller.confirmVaultTransfers(only, plan) else controller.dismissVaultTransfers(only, plan)).getOrThrow()
     }
-    fun unskip(copies: List<SkippedCopy>) = run {
-        val offered = copies.map { controller.unskipCopy(it.kind, it.subject, it.direction).getOrThrow() }
+    fun unskip(copies: List<SkippedCopy>, plan: HomeSyncPlanBinding?) = run {
+        val offered = copies.map { controller.unskipCopy(it.kind, it.subject, it.direction, plan).getOrThrow() }
         offered.singleOrNull() ?: "Un-skipped ${copies.size} copies"
     }
     /** Keeps this device's copy ([keepLocal]) or the other device's for each conflicting path, one after another. */
-    fun resolve(paths: Set<String>, keepLocal: Boolean) = run {
+    fun resolve(paths: Set<String>, keepLocal: Boolean, plan: HomeSyncPlanBinding? = null) = run {
         val failures = paths.mapNotNull { path ->
-            (if (keepLocal) controller.resolveConflictKeepLocal(path) else controller.resolveConflictKeepRemote(path))
+            (if (keepLocal) controller.resolveConflictKeepLocal(path, plan) else controller.resolveConflictKeepRemote(path, plan))
                 .exceptionOrNull()?.let { "$path: ${it.message ?: it}" }
         }
         val side = if (keepLocal) "local" else "remote"

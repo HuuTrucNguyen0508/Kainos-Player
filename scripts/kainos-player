@@ -43,9 +43,15 @@ fi
 
 # The hub service gets its own names, so desktop-run-latest.log always means the GUI.
 RUN_KIND=desktop-run
+# Pairing commands answer the running hub on this terminal instead of a log.
+PAIRING_COMMAND=0
 for arg in "$@"; do
-  if [[ "$arg" == "--hub-only" ]]; then RUN_KIND=hub-run; fi
+  case "$arg" in
+    --hub-only) RUN_KIND=hub-run ;;
+    --pair-confirm|--pair-reject|--pair-link) PAIRING_COMMAND=1 ;;
+  esac
 done
+if [[ "$PAIRING_COMMAND" == "1" ]]; then RUN_KIND=pair-command; fi
 mkdir -p "$ROOT/logs"
 LOG="$ROOT/logs/$RUN_KIND-$(date +%Y%m%d-%H%M%S).log"
 ln -sfn "$(basename "$LOG")" "$ROOT/logs/$RUN_KIND-latest.log"
@@ -108,11 +114,15 @@ if [[ -f "$archive" && -f "$archive_size" && -f "$archive_digest" ]] &&
   jvm_args+=( -Xshare:auto "-XX:SharedArchiveFile=$APP_DIR/kainos.jsa" )
 fi
 
-exec "$JAVA_BIN" "${jvm_args[@]}" \
-  -Dcompose.application.configure.swing.globals=true \
-  -Dcompose.application.resources.dir="$APP_DIR/resources" \
-  -Dskiko.library.path="$APP_DIR" \
-  -Djpackage.app-version=1.0.0 \
-  -cp "$classpath" \
-  com.universalmusic.player.desktop.MainKt \
-  "$@" >>"$LOG" 2>&1
+command=("$JAVA_BIN" "${jvm_args[@]}"
+  -Dcompose.application.configure.swing.globals=true
+  -Dcompose.application.resources.dir="$APP_DIR/resources"
+  -Dskiko.library.path="$APP_DIR"
+  -Djpackage.app-version=1.0.0
+  -cp "$classpath"
+  com.universalmusic.player.desktop.MainKt
+  "$@")
+if [[ "$PAIRING_COMMAND" == "1" ]]; then
+  exec "${command[@]}"
+fi
+exec "${command[@]}" >>"$LOG" 2>&1

@@ -54,9 +54,18 @@ class HubPairingLinkTest {
 
     @Test
     fun aHostOutsideTheHomeNetworkIsRefused() {
-        val outside = "This code does not point to a PC on your home network."
-        for (host in listOf("8.8.8.8", "evil.example", "192.168.1.256", "192.168.01.20", "100.101.102.103", "")) {
+        val outside = "This code does not point to a hub on your home network or Tailscale."
+        for (host in listOf("8.8.8.8", "evil.example", "192.168.1.256", "192.168.01.20", "100.63.255.255",
+            "100.128.0.1", "100.100.80.093", "fd7a:115c:a1e0::1", "")) {
             assertEquals(outside, failure(hubPairingLink(hub.copy(host = host))), host)
+        }
+    }
+
+    @Test
+    fun aTailscaleAddressIsAHomeHub() {
+        for (host in listOf("100.64.0.1", "100.100.80.93", "100.127.255.254")) {
+            val tailnet = hub.copy(host = host)
+            assertEquals(tailnet, parseHubPairingLink(hubPairingLink(tailnet)).getOrThrow(), host)
         }
     }
 

@@ -68,4 +68,12 @@ class LanInterfacesTest {
         assertEquals(LanAddress("eth0", 2, "10.0.0.7"), selectLanAddress(interfaces, "eth0"))
     }
 
+    @Test
+    fun anAdvertisedTailscaleHostOverridesTheLanAddressAndABadOneIsIgnored() {
+        assertEquals("100.100.80.93", hubAdvertiseHost(" 100.100.80.93 "))
+        assertEquals("192.168.1.126", hubAdvertiseHost("192.168.1.126"))
+        for (raw in listOf(null, "", "  ", "trucserver.taila3d69a.ts.net", "8.8.8.8", "100.128.0.1")) {
+            assertNull(hubAdvertiseHost(raw), raw.toString())
+        }
+    }
 }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -16,6 +18,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
@@ -27,15 +31,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.flow.MutableStateFlow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.PendingCopyKey
 import com.universalmusic.player.data.sync.SkippedCopy
 import com.universalmusic.player.data.sync.key
 import com.universalmusic.player.platform.platformLabel
 import com.universalmusic.player.ui.PlatformBackHandler
+import com.universalmusic.player.ui.reportsTextInputFocus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,7 +61,14 @@ internal fun SettingsDevicesSection(
     val syncNotice = syncUi.notice
     val pairingLink by remember(visible) { if (visible) syncPresenter.pairingLink else MutableStateFlow(null) }.collectAsState()
     var scanning by remember { mutableStateOf(false) }
+    @Suppress("DEPRECATION") // LocalClipboard needs a platform ClipEntry; this is the common text path.
+    val clipboard = LocalClipboardManager.current
+    @Suppress("DEPRECATION")
+    val pasteClipboard = { syncPresenter.pasted(clipboard.getText()?.text) }
     PlatformBackHandler(enabled = scanning) { scanning = false }
+    val isDesktop = platformLabel() == "Linux"
+    // A PC either runs the hub or, like a phone, pairs with another one (an always-on server).
+    val throughAnotherHub = isDesktop && syncStatus.role == HomeLanSyncRole.CLIENT
     Text("Devices and sync", style = MaterialTheme.typography.titleMedium)
     val comparingCode = syncUi.incoming != null || syncUi.pairing is PairingUiState.Confirming ||
         syncUi.pairing is PairingUiState.WaitingForPc
@@ -79,6 +94,22 @@ internal fun SettingsDevicesSection(
         if (syncUi.trust.repairNeeded) {
             Text("Pair again to keep syncing", color = MaterialTheme.colorScheme.error)
         }
+        if (isDesktop) {
+            Column(Modifier.selectableGroup()) {
+                HubRoleOption(
+                    title = "This PC is the hub",
+                    detail = "Your phone pairs with this PC and syncs through it while it is on.",
+                    selected = !throughAnotherHub,
+                    enabled = !syncBusy,
+                ) { syncPresenter.setRole(HomeLanSyncRole.HUB) }
+                HubRoleOption(
+                    title = "Sync through another hub",
+                    detail = "This PC pairs with an always-on hub, such as a home server, and syncs through it like your phone. It stops its own hub.",
+                    selected = throughAnotherHub,
+                    enabled = !syncBusy,
+                ) { syncPresenter.setRole(HomeLanSyncRole.CLIENT) }
+            }
+        }
     }
     syncUi.incoming?.let { incoming ->
         Text("${incoming.peerName} wants to pair", style = MaterialTheme.typography.titleMedium)
@@ -100,8 +131,9 @@ internal fun SettingsDevicesSection(
         PairingUiState.Idle -> Unit
         PairingUiState.Searching -> Text("Searching for PCs on your Wi-Fi…")
         is PairingUiState.Found -> {
+            val device = if (isDesktop) "hub" else "PC"
             Text(
-                if (pairing.scanned) "Is this your PC? Tap it to start pairing." else "Tap your PC to start pairing.",
+                if (pairing.scanned) "Is this your $device? Tap it to start pairing." else "Tap your $device to start pairing.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             pairing.hubs.forEach { hub ->
@@ -117,7 +149,7 @@ internal fun SettingsDevicesSection(
         is PairingUiState.Confirming -> {
             Text(pairing.hub.name, style = MaterialTheme.typography.titleMedium)
             Text(pairing.code.digits, style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
-            Text("Does this code match the one on your PC?")
+            Text(if (isDesktop) "Does this code match the one on your hub?" else "Does this code match the one on your PC?")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { syncPresenter.confirm() }) { Text("Confirm") }
                 OutlinedButton(onClick = { syncPresenter.cancelPairing() }) { Text("Cancel") }
@@ -126,6 +158,11 @@ internal fun SettingsDevicesSection(
         is PairingUiState.WaitingForPc -> {
             Text(pairing.code.digits, style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
             Text("Confirm on ${pairing.hub.name} to finish pairing.")
+            Text(
+                "A hub without a window, such as a home server, shows the confirmation command in its log. Use that command on the hub with the code shown here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(onClick = { syncPresenter.cancelPairing() }) { Text("Cancel") }
         }
         is PairingUiState.Paired -> Text("Paired with ${pairing.peer.displayName}", color = MaterialTheme.colorScheme.primary)
@@ -134,7 +171,7 @@ internal fun SettingsDevicesSection(
     if (syncUi.pairing is PairingUiState.Searching || syncUi.pairing is PairingUiState.Found) {
         OutlinedButton(onClick = { syncPresenter.cancelPairing() }) { Text("Cancel") }
     }
-    val canStartPairing = platformLabel() != "Linux" && (syncUi.pairing is PairingUiState.Idle ||
+    val canStartPairing = (!isDesktop || throughAnotherHub) && (syncUi.pairing is PairingUiState.Idle ||
         syncUi.pairing is PairingUiState.Failed || syncUi.pairing is PairingUiState.Paired)
     if (canStartPairing && scanning) {
         Text("Point the camera at the code in Kainos on your PC, under Devices and sync.")
@@ -149,12 +186,18 @@ internal fun SettingsDevicesSection(
             },
         )
         OutlinedButton(onClick = { scanning = false }) { Text("Cancel") }
+    } else if (canStartPairing && isDesktop) {
+        PastePairingLink(enabled = !syncBusy, onUse = syncPresenter::scanned, onPaste = pasteClipboard,
+            onSearch = syncPresenter::search)
     } else if (canStartPairing) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !syncBusy, onClick = { syncPresenter.search() }) { Text("Pair with a PC") }
             if (canScanPairingCode) {
                 OutlinedButton(enabled = !syncBusy, onClick = { scanning = true }) { Text("Scan pairing code") }
             }
+            // A hub without a window (an always-on server) prints its link; the phone cannot scan its own screen.
+            // One tap reads the clipboard, so the keyboard never opens.
+            OutlinedButton(enabled = !syncBusy, onClick = pasteClipboard) { Text("Paste pairing link") }
         }
     }
     (listOfNotNull(syncUi.trust.hub) + syncUi.trust.peers).forEach { peer ->
@@ -176,6 +219,7 @@ internal fun SettingsDevicesSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                CopyPairingLink(link)
             }
         }
     }
@@ -235,7 +279,7 @@ internal fun SettingsDevicesSection(
             }
         }
     }
-    if (platformLabel() == "Linux") {
+    if (isDesktop && !throughAnotherHub) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text("Start hub at login", modifier = Modifier.weight(1f))
@@ -270,13 +314,13 @@ internal fun SettingsDevicesSection(
             enabled = !syncBusy,
             shownAtFirst = 8,
             actions = listOf(
-                CopyAction("Transfer", primary = true) { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = true) },
-                CopyAction("Skip") { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = false) },
+                CopyAction("Transfer", primary = true) { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = true, plan = syncStatus.pendingPlan) },
+                CopyAction("Skip") { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = false, plan = syncStatus.pendingPlan) },
             ),
         )
     }
     if (syncStatus.skippedCopies.isNotEmpty()) {
-        SkippedCopies(syncStatus.skippedCopies, enabled = !syncBusy, onUnskip = syncPresenter::unskip)
+        SkippedCopies(syncStatus.skippedCopies, enabled = !syncBusy, onUnskip = { syncPresenter.unskip(it, syncStatus.pendingPlan) })
     }
     if (syncStatus.pendingConflicts.isNotEmpty()) {
         Text(
@@ -292,8 +336,8 @@ internal fun SettingsDevicesSection(
             enabled = !syncBusy,
             shownAtFirst = 5,
             actions = listOf(
-                CopyAction("Keep local", allLabel = "Keep all local") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = true) },
-                CopyAction("Keep remote", allLabel = "Keep all remote") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = false) },
+                CopyAction("Keep local", allLabel = "Keep all local") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = true, plan = syncStatus.pendingPlan) },
+                CopyAction("Keep remote", allLabel = "Keep all remote") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = false, plan = syncStatus.pendingPlan) },
             ),
         )
     }
@@ -307,6 +351,66 @@ internal fun SettingsDevicesSection(
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
+}
+
+/** One of the two roles a PC can take in Home sync, as a radio row with a line of explanation. */
+@Composable
+private fun HubRoleOption(title: String, detail: String, selected: Boolean, enabled: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/**
+ * A PC has no camera: it pairs with a hub by pasting the hub's `kainos-pair:` link (or finds one
+ * on the Wi-Fi). The link only names the hub; both screens still compare the 6-digit code.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PastePairingLink(enabled: Boolean, onUse: (String) -> Unit, onPaste: () -> Unit, onSearch: () -> Unit) {
+    var pasted by remember { mutableStateOf("") }
+    Text("Pair with your hub", style = MaterialTheme.typography.titleSmall)
+    Text(
+        "Paste the hub's pairing link. A PC hub shows it under its pairing code; a hub without a window prints it with kainos-player --pair-link.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(
+        value = pasted,
+        onValueChange = { pasted = it },
+        label = { Text("Pairing link (kainos-pair:…)") },
+        singleLine = true,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(enabled = enabled && pasted.isNotBlank(), onClick = {
+            onUse(pasted)
+            pasted = ""
+        }) { Text("Use link") }
+        OutlinedButton(enabled = enabled, onClick = onPaste) { Text("Paste from clipboard") }
+        OutlinedButton(enabled = enabled, onClick = onSearch) { Text("Find a hub on Wi-Fi") }
+    }
+}
+
+/** The QR code's link as text, for a PC that pairs with this hub by pasting it. */
+@Composable
+private fun CopyPairingLink(link: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(link) { mutableStateOf(false) }
+    TextButton(onClick = {
+        clipboard.setText(AnnotatedString(link))
+        copied = true
+    }) { Text(if (copied) "Link copied" else "Copy pairing link for a PC") }
 }
 
 /** Skipped copies stay folded away; any of them can be offered again. */

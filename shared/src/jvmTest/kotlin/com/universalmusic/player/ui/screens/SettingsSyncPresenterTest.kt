@@ -3,6 +3,7 @@ package com.universalmusic.player.ui.screens
 import com.universalmusic.player.data.sync.CertFingerprint
 import com.universalmusic.player.data.sync.DiscoveredHub
 import com.universalmusic.player.data.sync.HomeLanSyncController
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.HomeLanSyncStatus
 import com.universalmusic.player.data.sync.HomeLanTrust
 import com.universalmusic.player.data.sync.HubPairingSession
@@ -10,6 +11,7 @@ import com.universalmusic.player.data.sync.PairedPeer
 import com.universalmusic.player.data.sync.PairingAttempt
 import com.universalmusic.player.data.sync.PairingCode
 import com.universalmusic.player.data.sync.PendingCopyKey
+import com.universalmusic.player.data.sync.HomeSyncPlanBinding
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -139,6 +141,23 @@ class SettingsSyncPresenterTest {
     }
 
     @Test
+    fun aPastedLinkListsItsHubLikeAScanAndAnEmptyClipboardSaysSo() = runTest {
+        val pastedHub = DiscoveredHub("ab".repeat(32), "pc-7f3a", "192.168.1.20", 43822, "Kainos on studio")
+        val service = FakeSyncController(pastedHub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        presenter.pasted("  ")
+        runCurrent()
+        assertEquals(
+            PairingUiState.Failed("The clipboard is empty. Copy the hub's pairing link, then tap Paste pairing link."),
+            presenter.state.value.pairing,
+        )
+        presenter.pasted("kainos-pair:3?fp=${"ab".repeat(32)}&id=pc-7f3a&host=192.168.1.20&port=43822&name=Kainos%20on%20studio\n")
+        runCurrent()
+        assertEquals(PairingUiState.Found(listOf(pastedHub), scanned = true), presenter.state.value.pairing)
+        assertEquals(emptyList(), service.pairedWith)
+    }
+
+    @Test
     fun aScannedCodeThatIsNotAPairingLinkSaysWhy() = runTest {
         val service = FakeSyncController(hub, peer)
         val presenter = SettingsSyncPresenter(service, backgroundScope)
@@ -176,6 +195,54 @@ class SettingsSyncPresenterTest {
         assertEquals(null, presenter.pairingLink.value)
     }
 
+    @Test
+    fun aPcThatSyncsThroughAnotherHubPairsByPastingTheHubsLink() = runTest {
+        val serverHub = DiscoveredHub("cd".repeat(32), "server", "100.100.80.93", 43822, "Kainos on trucserver")
+        val service = FakeSyncController(serverHub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        presenter.setRole(HomeLanSyncRole.CLIENT)
+        runCurrent()
+        assertEquals(listOf(HomeLanSyncRole.CLIENT), service.roles)
+        assertEquals("This PC no longer runs a hub. Pair it with your hub to sync.", presenter.state.value.notice)
+        presenter.setRole(HomeLanSyncRole.CLIENT)
+        runCurrent()
+        assertEquals(listOf(HomeLanSyncRole.CLIENT), service.roles)
+
+        presenter.scanned("  kainos-pair:3?fp=${"cd".repeat(32)}&id=server&host=100.100.80.93&port=43822&name=Kainos%20on%20trucserver\n")
+        runCurrent()
+        assertEquals(PairingUiState.Found(listOf(serverHub), scanned = true), presenter.state.value.pairing)
+        presenter.pair(serverHub)
+        runCurrent()
+        assertEquals(listOf(serverHub), service.pairedWith)
+        assertEquals(PairingUiState.Confirming("attempt-1", serverHub, PairingCode("012345")), presenter.state.value.pairing)
+
+        presenter.setRole(HomeLanSyncRole.HUB)
+        runCurrent()
+        assertEquals(listOf(HomeLanSyncRole.CLIENT, HomeLanSyncRole.HUB), service.roles)
+        assertEquals(PairingUiState.Idle, presenter.state.value.pairing)
+        assertEquals(1, service.cancelled)
+    }
+
+    @Test
+    fun choosingTheHubOnAnAutoPcChangesNothing() = runTest {
+        val service = FakeSyncController(hub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        presenter.setRole(HomeLanSyncRole.HUB)
+        runCurrent()
+        assertEquals(emptyList(), service.roles)
+    }
+
+    @Test
+    fun aRoleChangeBlockedByAnotherProcessShowsTheBlocker() = runTest {
+        val service = FakeSyncController(hub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        service.roleFailure = "Another Kainos process owns the Home sync hub. Stop it and try again."
+        presenter.setRole(HomeLanSyncRole.CLIENT)
+        runCurrent()
+        assertEquals(service.roleFailure, presenter.state.value.notice)
+        assertEquals(HomeLanSyncRole.AUTO, service.status.value.role)
+    }
+
     private class FakeSyncController(val hub: DiscoveredHub, val peer: PairedPeer, val emitHub: Boolean = true) : HomeLanSyncController {
         override val status = MutableStateFlow(HomeLanSyncStatus())
         override val trust = MutableStateFlow(HomeLanTrust())
@@ -188,6 +255,13 @@ class SettingsSyncPresenterTest {
         var address = "192.168.1.20"
         override fun pairingLink() = "kainos-pair:3?host=$address".takeIf { status.value.hubListening }
         override suspend fun enable(enabled: Boolean) { status.value = status.value.copy(enabled = enabled) }
+        val roles = mutableListOf<HomeLanSyncRole>()
+        var roleFailure: String? = null
+        override suspend fun setRole(role: HomeLanSyncRole) {
+            roleFailure?.let { error(it) }
+            roles += role
+            status.value = status.value.copy(role = role)
+        }
         override fun discoverHubs() = flow { if (emitHub) emit(hub); awaitCancellation() }
         override suspend fun pairWith(hub: DiscoveredHub) = object : HubPairingSession {
             init { pairedWith += hub }
@@ -203,15 +277,15 @@ class SettingsSyncPresenterTest {
         override suspend fun removeDevice(deviceId: String) = Unit
         override suspend fun resetIdentity() = Unit
         override suspend fun syncNow() = Result.success("Synced")
-        override suspend fun confirmVaultTransfers(only: Set<PendingCopyKey>?) = Result.success("Transferred")
-        override suspend fun dismissVaultTransfers(only: Set<PendingCopyKey>?) = Result.success("Skipped")
+        override suspend fun confirmVaultTransfers(only: Set<PendingCopyKey>?, plan: HomeSyncPlanBinding?) = Result.success("Transferred")
+        override suspend fun dismissVaultTransfers(only: Set<PendingCopyKey>?, plan: HomeSyncPlanBinding?) = Result.success("Skipped")
         override suspend fun startHubIfNeeded() = Unit
         override suspend fun stopHub() = Unit
         override suspend fun tombstoneVaultPath(relPath: String) = Result.success("Removed")
         val resolved = mutableListOf<String>()
         var failingPath: String? = null
-        override suspend fun resolveConflictKeepLocal(relPath: String) = keep("local", relPath)
-        override suspend fun resolveConflictKeepRemote(relPath: String) = keep("remote", relPath)
+        override suspend fun resolveConflictKeepLocal(relPath: String, plan: HomeSyncPlanBinding?) = keep("local", relPath)
+        override suspend fun resolveConflictKeepRemote(relPath: String, plan: HomeSyncPlanBinding?) = keep("remote", relPath)
         private fun keep(side: String, relPath: String): Result<String> =
             if (relPath == failingPath) Result.failure(IllegalStateException("Local file missing"))
             else Result.success("Kept $side").also { resolved += "$side:$relPath" }

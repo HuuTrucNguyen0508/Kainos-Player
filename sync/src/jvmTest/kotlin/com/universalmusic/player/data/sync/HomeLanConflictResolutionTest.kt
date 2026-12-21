@@ -23,13 +23,15 @@ class HomeLanConflictResolutionTest {
         entries = listOf(VaultFileEntry("x.flac", remoteBytes.size.toLong(), mtimeMs = 5L)),
     )
 
+    private var settings = AppSettings()
+
     private suspend fun serviceWithConflict(
         scope: CoroutineScope,
         clientFor: () -> FakeVaultClient,
     ): Triple<HomeLanSyncService, java.nio.file.Path, MutableList<FakeVaultClient>> {
         val (root, store) = tempVaultStore()
         Files.write(root.resolve("x.flac"), localBytes)
-        var settings = AppSettings(
+        settings = AppSettings(
             homeLanSyncEnabled = true,
             homeLanSyncRole = HomeLanSyncRole.CLIENT,
             homeLanSyncDeviceId = "phone",
@@ -55,6 +57,28 @@ class HomeLanConflictResolutionTest {
         service.syncNow().getOrThrow()
         assertEquals(listOf("x.flac"), service.status.value.pendingConflicts.map { it.relPath })
         return Triple(service, root, created)
+    }
+
+    @Test
+    fun aChangedPinRefusesAnOldConflictEvenBeforeSettingsAreRehydrated() = runTest {
+        val (service, root, created) = serviceWithConflict(this) {
+            FakeVaultClient(remoteBytes, remoteIndex())
+        }
+        val oldPlan = assertNotNull(service.status.value.pendingPlan)
+        settings = settings.copy(homeLanSyncHub = settings.homeLanSyncHub!!.copy(
+            fingerprint = CertFingerprint.parse("cc".repeat(32))!!,
+        ))
+        assertTrue(service.resolveConflictKeepLocal("x.flac", oldPlan).isFailure)
+        assertTrue(service.resolveConflictKeepRemote("x.flac", oldPlan).isFailure)
+        assertEquals(1, created.size)
+        assertContentEquals(localBytes, Files.readAllBytes(root.resolve("x.flac")))
+
+        service.hydrateFromSettings(settings)
+        assertTrue(service.status.value.pendingConflicts.isEmpty())
+        service.syncNow().getOrThrow()
+        assertTrue(service.resolveConflictKeepLocal("x.flac", oldPlan).isFailure)
+        assertEquals(2, created.size)
+        assertEquals(listOf("x.flac"), service.status.value.pendingConflicts.map { it.relPath })
     }
 
     @Test

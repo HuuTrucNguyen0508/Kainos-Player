@@ -111,6 +111,8 @@ class HubOwnershipTest {
                 assertFalse(second.acquire())
                 val error = assertFailsWith<IllegalStateException> { second.startHub { error("Must not listen") } }
                 assertEquals("Home sync hub owned by another instance", error.message)
+                val blocked = assertFailsWith<IllegalStateException> { second.requireGuiOwnershipForClientRole() }
+                assertEquals(HUB_ROLE_CHANGE_BLOCKED, blocked.message)
                 second.close {}
                 assertEquals(listOf(
                     "systemctl --user is-enabled kainos-hub.service",

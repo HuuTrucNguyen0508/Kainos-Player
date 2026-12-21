@@ -121,6 +121,7 @@ import com.universalmusic.player.domain.playback.NowPlayingRecorder
 import com.universalmusic.player.domain.playback.SleepTimerController
 import com.universalmusic.player.domain.provider.MusicProvider
 import com.universalmusic.player.domain.search.UnifiedSearch
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.HomeLanSyncService
 import com.universalmusic.player.data.sync.HttpHomeLanSyncClient
 import com.universalmusic.player.data.sync.basenameFromLocalLocation
@@ -182,6 +183,7 @@ class AppContainer(
      * queue a media key could start invisibly, no hearted-audio downloads racing the GUI's.
      */
     private val hubOnly: Boolean = false,
+    requireLocalHubOwnership: suspend () -> Unit = {},
 ) {
     val failures = AppFailures.open
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppFailures.handler)
@@ -316,6 +318,7 @@ class AppContainer(
     )
     val homeLanSync: HomeLanSyncService = HomeLanSyncService(
         scope = scope,
+        requireLocalHubOwnership = requireLocalHubOwnership,
         settings = { _settings.value },
         updateSettings = { transform -> updateSettings(transform) },
         library = library,
@@ -653,9 +656,9 @@ class AppContainer(
                 if (loaded != raw) settingsStore.write(loaded)
                 _settings.value = loaded
                 homeLanSync.hydrateFromSettings(loaded)
-                if (loaded.homeLanSyncHubAutostart) {
-                    homeLanSync.setHubAutostartEnabled(true)
-                }
+                // A PC that syncs through another hub never starts its own at login. A hub-only
+                // process in that state leaves its unit alone and exits (see runHubOnly).
+                homeLanSync.reconcileHubAutostart(hubOnly)
                 player.updatePreferences(loaded.toPlaybackPreferences())
                 player.setVolume(loaded.playbackVolume)
                 applyProviderSettings(loaded, clearSessionOnChange = false)
@@ -1057,6 +1060,14 @@ class AppContainer(
         if (_ready.value) homeLanSync.onAppForeground()
     }
 
+    /**
+     * A desktop that syncs through another hub treats its window gaining focus as the phone treats
+     * a resume: the throttled foreground sync runs. A PC that is the hub has nothing to pull.
+     */
+    fun onDesktopWindowFocused() {
+        if (_ready.value && _settings.value.homeLanSyncRole == HomeLanSyncRole.CLIENT) homeLanSync.onAppForeground()
+    }
+
     suspend fun onAppBackground() {
         heartedAudio.setForeground(false)
         foreground.isVisible = false
@@ -1429,10 +1440,11 @@ lateinit var appContainer: AppContainer
 fun ensureAppContainer(
     httpClient: io.ktor.client.HttpClient? = null,
     hubOnly: Boolean = false,
+    requireLocalHubOwnership: suspend () -> Unit = {},
     startupMark: (String) -> Unit = {},
 ): AppContainer {
     if (!::appContainer.isInitialized) {
-        appContainer = AppContainer(httpClient, startupMark, hubOnly)
+        appContainer = AppContainer(httpClient, startupMark, hubOnly, requireLocalHubOwnership)
     }
     return appContainer
 }

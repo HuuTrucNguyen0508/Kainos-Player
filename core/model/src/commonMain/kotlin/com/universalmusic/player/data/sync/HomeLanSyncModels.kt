@@ -22,6 +22,18 @@ const val HOME_LAN_MDNS_TXT_ID = "id"
 const val HOME_LAN_MDNS_TXT_VERSION = "v"
 const val HOME_LAN_MDNS_VERSION = "3"
 
+/** Identifies the hub and role that produced the copies shown in Settings. */
+@Serializable
+data class HomeSyncPlanBinding(
+    val deviceId: String,
+    val fingerprint: CertFingerprint,
+    val role: HomeLanSyncRole,
+    val generation: Long,
+) {
+    fun matches(peer: PairedPeer, role: HomeLanSyncRole): Boolean =
+        deviceId == peer.deviceId && fingerprint == peer.fingerprint && this.role == role
+}
+
 @Serializable
 data class HomeLanSyncStatus(
     val enabled: Boolean = false,
@@ -41,6 +53,7 @@ data class HomeLanSyncStatus(
     val skippedCopies: List<SkippedCopy> = emptyList(),
     val bytesTransferred: Long = 0,
     val bytesTotal: Long = 0,
+    val pendingPlan: HomeSyncPlanBinding? = null,
 )
 
 @Serializable

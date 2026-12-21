@@ -230,7 +230,7 @@ class RemoteLinkClient(
                 val wait = backoffMs[failures.coerceAtMost(backoffMs.lastIndex)]
                 failures++
                 linkFailures.failed(err.message ?: err.toString()) {
-                    "link to ${current.hub.displayName} failed ($it); retry in $wait ms"
+                    "link to ${current.hub.displayName.escapePeerNameForLog()} failed ($it); retry in $wait ms"
                 }
                 _state.update { it.copy(connected = false, unreachable = true) }
                 backoff(wait)
@@ -303,7 +303,7 @@ class RemoteLinkClient(
                 _state.update { it.copy(connected = true, unreachable = false) }
             }
             if (!wasConnected) {
-                trace("link to ${current.hub.displayName} connected")
+                trace("link to ${current.hub.displayName.escapePeerNameForLog()} connected")
                 onConnected()
             }
             covers.trySend(reply.epoch to player.state.value)

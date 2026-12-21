@@ -29,6 +29,7 @@ kotlin {
             implementation(libs.ktor.network.tls.certificates)
             implementation(libs.dbus.java.core)
             implementation(libs.dbus.java.transport.native.unixsocket)
+            implementation("net.java.dev.jna:jna:5.6.0")
         }
         jvmTest.dependencies {
             implementation(libs.sqldelight.sqlite.driver)
