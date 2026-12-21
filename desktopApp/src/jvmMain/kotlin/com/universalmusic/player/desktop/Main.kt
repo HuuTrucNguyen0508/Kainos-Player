@@ -44,6 +44,7 @@ import com.universalmusic.player.platform.unbindPlatformMediaControls
 import com.universalmusic.player.ui.UniversalMusicApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -280,7 +281,15 @@ private fun runHubOnly(
         dir = pairingRequestDir(DesktopIsolation.current.dataDir),
         log = { println("Kainos pairing: $it") },
     )
-    val approval = launch { approver.run() }
+    val approval = launch {
+        try {
+            approver.run()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            System.err.println("Kainos headless pairing disabled: ${error.message ?: error}")
+        }
+    }
     try {
         awaitHubOnlyClientRole {
             val current = container.settings.value.homeLanSyncRole

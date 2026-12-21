@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -20,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -71,8 +73,7 @@ class HeadlessPairingTest {
         assertTrue(logs.any { it.startsWith("Pairing request from Phone") }, logs.toString())
         assertTrue(logs.any { "Pairing code for Phone: ${code.digits}" in it }, logs.toString())
         assertTrue(logs.none { nonce.toHex() in it || phonePin.hex in it || hubPin.hex in it }, logs.toString())
-        assertFalse(Files.exists(dir.resolve("request.json")))
-        assertFalse(Files.exists(dir.resolve("result.json")))
+        assertTrue(publishedFiles().isEmpty())
     }
 
     @Test
@@ -172,7 +173,7 @@ class HeadlessPairingTest {
             val (status, _) = requestHeadlessPairing(dir, HeadlessPairingAction.CONFIRM, missingAttemptId, code, timeoutMs = 100)
             assertEquals(2, status, code.toString())
         }
-        assertFalse(Files.exists(dir.resolve("request.json")))
+        assertTrue(publishedFiles().isEmpty())
     }
 
     @Test
@@ -180,7 +181,7 @@ class HeadlessPairingTest {
         val (status, message) = requestHeadlessPairing(dir, HeadlessPairingAction.REJECT, missingAttemptId, timeoutMs = 300, pollMs = 20)
         assertEquals(1, status)
         assertContains(message, "No hub answered")
-        assertFalse(Files.exists(dir.resolve("request.json")))
+        assertTrue(publishedFiles().isEmpty())
         assertEquals(PosixFilePermissions.fromString("rwx------"), Files.getPosixFilePermissions(dir))
     }
 
@@ -199,17 +200,73 @@ class HeadlessPairingTest {
     }
 
     @Test
-    fun aRequestOthersCanWriteIsIgnored() = runBlocking {
+    fun unsafeAndOversizedRequestsAreIgnored() = runBlocking {
         val approver = HeadlessPairingApprover(service, dir, log = { logs += it })
         approver.prepare()
-        val file = dir.resolve("request.json")
-        Files.writeString(file, """{"requestId":"x","action":"REJECT","createdAtMs":${System.currentTimeMillis()}}""")
-        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-rw-rw-"))
+        val writable = dir.resolve("request-${"01".repeat(16)}.json")
+        Files.writeString(writable, "{}")
+        Files.setPosixFilePermissions(writable, PosixFilePermissions.fromString("rw-rw-rw-"))
+        val oversized = dir.resolve("request-${"02".repeat(16)}.json")
+        Files.writeString(oversized, "x".repeat(4_097))
+        Files.setPosixFilePermissions(oversized, PosixFilePermissions.fromString("rw-------"))
+        val link = dir.resolve("request-${"03".repeat(16)}.json")
+        val unrelatedFile = Files.writeString(root.resolve("unrelated"), "unchanged")
+        Files.createSymbolicLink(link, unrelatedFile)
+
         approver.answerPending()
-        assertEquals(listOf("Ignored a pairing request that is not an owner-only file"), logs)
-        assertFalse(Files.exists(file))
-        assertFalse(Files.exists(dir.resolve("result.json")))
+
+        assertEquals(List(3) { "Ignored a pairing request that is not a bounded owner-only regular file" }, logs)
+        assertTrue(publishedFiles().isEmpty())
+        assertEquals("unchanged", Files.readString(unrelatedFile))
     }
+
+    @Test
+    fun writableDataAndRequestDirectoriesRefuseHeadlessApproval() = runBlocking {
+        val approver = HeadlessPairingApprover(service, dir)
+        approver.prepare()
+        for (unsafeDir in listOf(root, dir.parent, dir)) {
+            val original = Files.getPosixFilePermissions(unsafeDir)
+            val writable = PosixFilePermissions.fromString("rwxrwxrwx")
+            Files.setPosixFilePermissions(unsafeDir, writable)
+            try {
+                assertFailsWith<IllegalStateException> { approver.prepare() }
+                assertFailsWith<IllegalStateException> { approver.answerPending() }
+                assertFailsWith<IllegalStateException> { requestHeadlessPairing(dir, HeadlessPairingAction.LINK) }
+                assertEquals(writable, Files.getPosixFilePermissions(unsafeDir))
+                assertTrue(publishedFiles().isEmpty())
+            } finally {
+                Files.setPosixFilePermissions(unsafeDir, original)
+            }
+        }
+    }
+
+    @Test
+    fun simultaneousCommandsHaveIndependentRequestsAndResults() = runBlocking {
+        service.hydrateFromSettings(settings)
+        service.startHubIfNeeded()
+        val approver = HeadlessPairingApprover(service, dir, log = { logs += it })
+        approver.prepare()
+        val link = async(Dispatchers.IO) {
+            requestHeadlessPairing(dir, HeadlessPairingAction.LINK, pollMs = 20)
+        }
+        val reject = async(Dispatchers.IO) {
+            requestHeadlessPairing(dir, HeadlessPairingAction.REJECT, missingAttemptId, pollMs = 20)
+        }
+        waitFor { publishedFiles().count { it.startsWith("request-") } == 2 }
+        approver.answerPending()
+
+        assertEquals(0 to service.pairingLink(), link.await())
+        val (status, message) = reject.await()
+        assertEquals(1, status)
+        assertContains(message, "No pairing is in progress")
+        assertTrue(publishedFiles().isEmpty())
+    }
+
+    private fun publishedFiles(): List<String> =
+        if (Files.notExists(dir)) emptyList()
+        else Files.newDirectoryStream(dir).use { entries ->
+            entries.map { it.fileName.toString() }.filter { it.endsWith(".json") }
+        }
 
     private fun withHub(
         startAttempt: Boolean = true,

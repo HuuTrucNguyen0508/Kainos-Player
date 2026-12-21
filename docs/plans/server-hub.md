@@ -102,10 +102,13 @@ over Tailscale adb from the Echo mirror.
 
 - `kainos-player --hub-only` logs each pairing attempt (escaped peer name, attempt ID and six-digit code; never a
   nonce, key or fingerprint) and prints its pairing link at start (`Kainos pairing link: kainos-pair:3?…`).
-- `kainos-player --pair-confirm <attempt-id> <code>`, `--pair-reject <attempt-id>` and `--pair-link` write one request into
+- `kainos-player --pair-confirm <attempt-id> <code>`, `--pair-reject <attempt-id>` and `--pair-link` write independent requests into
   `<data dir>/home-lan/pairing-requests/` (mode 0700, files 0600, a request older than 15 s is dropped),
-  which the hub-only process reads every second and answers in a result file; the command prints the
+  which the hub-only process checks every second and answers in a matching result file; the command prints the
   answer on the terminal (the launcher does not send these to the log) and exits non-zero on failure.
+  The Linux hub checks the owner and permissions on the open request and reads at most 4 KiB.
+  The data directory and its Home sync directory must belong to the hub user and grant write access
+  only to that user. The request directory must be private to the hub user.
   A stale attempt ID leaves the current pairing alone.
   A wrong code rejects the attempt rather than leaving it open, so the other device starts again.
   Only a `--hub-only` process answers; a GUI hub keeps its Confirm button.
@@ -115,6 +118,8 @@ over Tailscale adb from the Echo mirror.
 - A `--hub-only` process whose role is CLIENT exits 0 with a message, so an enabled unit does not loop.
 - Settings → Devices and sync on desktop: "This PC is the hub" / "Sync through another hub". The latter
   stops the hub, disables its start at login (the GUI no longer re-enables it at startup while the role is
-  CLIENT, and a client refuses to turn it on), and pairs by pasting the hub's link. A desktop client
+  CLIENT, and a client refuses to turn it on), and pairs by pasting the hub's link. A GUI blocked by
+  another process holding the hub lock asks the owner to stop it before switching roles. A running
+  hub-only process exits if it reads CLIENT from persisted settings. A desktop client
   syncs on window focus with the same 10-minute throttle as a phone resume. Remote control on a desktop
   client points at the server hub, which has no player ("running Home sync without the player").
