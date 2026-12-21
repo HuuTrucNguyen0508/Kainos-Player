@@ -25,6 +25,11 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.universalmusic.player.app.AppContainer
 import com.universalmusic.player.data.sync.HUB_OWNED_BY_ANOTHER_INSTANCE
+import com.universalmusic.player.data.sync.HeadlessPairingAction
+import com.universalmusic.player.data.sync.HeadlessPairingApprover
+import com.universalmusic.player.data.sync.HomeLanSyncRole
+import com.universalmusic.player.data.sync.pairingRequestDir
+import com.universalmusic.player.data.sync.requestHeadlessPairing
 import com.universalmusic.player.data.sync.HubOwnership
 import com.universalmusic.player.data.sync.HubProcessMode
 import com.universalmusic.player.data.sync.hubOnlyExitStatus
@@ -39,6 +44,7 @@ import com.universalmusic.player.ui.UniversalMusicApp
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicReference
@@ -67,6 +73,7 @@ fun main(args: Array<String>) {
         com.universalmusic.player.platform.PlaybackTrace.log("Warning", "kainos-player: ${e.message}")
         exitProcess(2)
     }
+    runPairingCommand(args, isolation.dataDir)?.let { status -> exitProcess(status) }
     println("Kainos data dir ${isolation.dataDir}, hub port ${isolation.hubPort}, MPRIS ${mprisBusName(isolation.instance)}")
     val guiLock = if (args.none { it == "--hub-only" }) {
         com.universalmusic.player.platform.GuiInstanceLock.acquire(isolation.dataDir) ?: run {
@@ -242,6 +249,12 @@ private fun runHubOnly(
         System.err.println("kainos-player --hub-only: home sync disabled; exiting")
         return@runBlocking 0
     }
+    // Exits 0, so a login unit left enabled does not restart it in a loop.
+    if (settings.homeLanSyncRole == HomeLanSyncRole.CLIENT) {
+        System.err.println("kainos-player --hub-only: this device syncs through another hub " +
+            "(Settings → Devices and sync), so it runs no hub; exiting")
+        return@runBlocking 0
+    }
     container.homeLanSync.startHubIfNeeded()
     if (!container.homeLanSync.status.value.hubListening) {
         val status = hubOnlyExitStatus(ownerLockAcquired = true)
@@ -250,5 +263,37 @@ private fun runHubOnly(
         return@runBlocking status
     }
     println("Kainos home sync hub listening")
+    container.homeLanSync.pairingLink()?.let { println("Kainos pairing link: $it") }
+        ?: println("Kainos pairing link unavailable: no home-network address (set KAINOS_HUB_ADVERTISE_HOST)")
+    val approver = HeadlessPairingApprover(
+        controller = container.homeLanSync,
+        dir = pairingRequestDir(DesktopIsolation.current.dataDir),
+        log = { println("Kainos pairing: $it") },
+    )
+    launch { approver.run() }
     CompletableDeferred<Int>().await()
 }
+
+/**
+ * `--pair-confirm <code>`, `--pair-reject` and `--pair-link` answer the running `--hub-only`
+ * process through the data dir; null when [args] name none of them.
+ */
+private fun runPairingCommand(args: Array<String>, dataDir: java.nio.file.Path): Int? {
+    val index = args.indexOfFirst { it in PAIRING_COMMANDS }
+    if (index < 0) return null
+    val action = when (args[index]) {
+        "--pair-confirm" -> HeadlessPairingAction.CONFIRM
+        "--pair-reject" -> HeadlessPairingAction.REJECT
+        else -> HeadlessPairingAction.LINK
+    }
+    val code = if (action == HeadlessPairingAction.CONFIRM) args.getOrNull(index + 1) else null
+    val (status, message) = try {
+        requestHeadlessPairing(pairingRequestDir(dataDir), action, code)
+    } catch (error: Exception) {
+        1 to "kainos-player: pairing request failed: ${error.message ?: error}"
+    }
+    (if (status == 0) System.out else System.err).println(message)
+    return status
+}
+
+private val PAIRING_COMMANDS = setOf("--pair-confirm", "--pair-reject", "--pair-link")
