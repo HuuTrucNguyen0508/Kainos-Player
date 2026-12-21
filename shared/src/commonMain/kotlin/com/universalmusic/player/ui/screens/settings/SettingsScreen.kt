@@ -1,6 +1,5 @@
 package com.universalmusic.player.ui.screens
 
-import com.universalmusic.player.ui.rememberTabScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,22 +11,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.universalmusic.player.ui.components.KainosChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.app.AppContainer
+import com.universalmusic.player.platform.platformLabel
+import com.universalmusic.player.ui.components.KainosChip
+import com.universalmusic.player.ui.rememberTabScrollState
 
 @Composable
 internal fun SettingsScreen(container: AppContainer, target: SettingsTarget? = null) {
@@ -54,15 +55,23 @@ internal fun SettingsScreen(container: AppContainer, target: SettingsTarget? = n
 }
 
 /**
- * The section chips and scroller, or from [SettingsBoardMinWidth] the board with every section.
+ * Desktop shows one page at a time. Android keeps its chips and wide board.
  * Opening at [target] selects its section; a later change of target does too.
  */
 @Composable
-internal fun SettingsFrame(target: SettingsTarget?, content: @Composable (SettingsSection, visible: Boolean) -> Unit) {
+internal fun SettingsFrame(
+    target: SettingsTarget?,
+    platform: String = platformLabel(),
+    content: @Composable (SettingsSection, visible: Boolean) -> Unit,
+) {
     var sectionName by rememberSaveable { mutableStateOf((target?.section ?: SettingsSection.Playback).name) }
     LaunchedEffect(target) { target?.let { sectionName = it.section.name } }
     val section = SettingsSection.entries.firstOrNull { it.name == sectionName } ?: SettingsSection.Playback
     CompositionLocalProvider(LocalSettingsArrival provides target) {
+        if (platform == "Linux") {
+            DesktopSettingsFrame(section, { sectionName = it.name }, content)
+            return@CompositionLocalProvider
+        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val columns = settingsBoardColumnCount(maxWidth)
             if (columns > 1) {

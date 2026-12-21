@@ -12,8 +12,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -277,7 +277,7 @@ class FirstRunUiTest {
         showApp(FakeDevice())
         node("Set up Spotify").performClick()
         waitForIdle()
-        onNodeWithText("Music sources").assertIsSelected()
+        onNode(hasText("Music sources") and isSelected()).assertIsDisplayed()
         onNodeWithTag("settings-spot-SpotifyClientId").assertIsDisplayed()
         onNodeWithText("Open Spotify dashboard").assertIsDisplayed().assertIsFocused()
         node("http://127.0.0.1:43821/callback").assertIsDisplayed()
@@ -342,6 +342,35 @@ class FirstRunUiTest {
         assertEquals("my-client-id", device.settings.value.spotifyClientId)
         assertAbsent("Open Spotify dashboard")
         onNodeWithText("Client ID saved.").assertIsDisplayed()
+    }
+
+    @Test fun desktopKeepsConnectedAccountsCollapsedUntilRequested() = runDesktopComposeUiTest(width = 1700, height = 1000) {
+        val device = FakeDevice(
+            spotify = ProviderState.AVAILABLE,
+            youtube = ProviderState.AVAILABLE,
+            settings = AppSettings(spotifyClientId = "client", youtubeDataApiKey = "key"),
+        )
+        setContent {
+            TestTheme {
+                val scope = rememberCoroutineScope()
+                val folders = remember { device.folders(scope) }
+                val connect = remember { device.connect(scope) }
+                val sources = remember { device.sources(scope) }
+                SettingsFrame(null) { section, _ ->
+                    if (section == SettingsSection.Sources) SettingsSourcesSection(folders, connect, sources)
+                }
+            }
+        }
+        onNodeWithText("Music sources").performClick()
+        assertAbsent("Spotify Client ID")
+        onNodeWithText("YouTube Data API key").assertDoesNotExist()
+        onNodeWithText("Spotify").performClick()
+        onNodeWithText("Save Client ID").assertExists()
+        onNodeWithText("Save Discover Weekly link").assertExists()
+        onNodeWithText("Disconnect").assertExists()
+        onNodeWithText("Spotify").performClick()
+        onNodeWithText("YouTube").performClick()
+        onNodeWithText("Save API key").assertExists()
     }
 
     @Test fun aReturningListenerNeverSeesIt() = runComposeUiTest {

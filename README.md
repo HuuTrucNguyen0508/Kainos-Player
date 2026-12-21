@@ -93,7 +93,7 @@ kainos-player --rebuild
 
 `KAINOS_REBUILD=1` also requests a rebuild. Launcher build/run output is saved in `logs/desktop-run-*.log`, with `logs/desktop-run-latest.log` pointing to the latest GUI run. A `--hub-only` run writes `logs/hub-run-*.log` and `logs/hub-run-latest.log` instead. mpv runs with `--no-config` and shows up as "Kainos Player" in the audio mixer. For a Linux release archive, extract it and run its `./kainos-player` script as described in that release's notes.
 
-Desktop layout adapts to window width. Narrow windows (under 840 dp) use one content pane and a mini player. Standard windows have a collapsible, resizable Now Playing pane. From 1200 dp, Queue can sit beside the content, and track lists of 1100 dp or more draw as a table. Library and Search put their controls on one line from 1500 dp, and Settings becomes a board of all its sections from 1700 dp. Home spreads into two columns from 1900 dp. From 2000 dp (a 3440 px ultrawide) Queue becomes a 400 dp column of the window frame, Library's Songs tab gets its own pane, and Search shows playlists beside the track table. **Settings → Appearance → Compact desktop player** starts with the mini bar. Drag the Now Playing grip to any window edge to dock it left, right, top or bottom, or pick the edge under Appearance; a tall portrait window docks it at the bottom automatically.
+Desktop layout adapts to window width. Narrow windows (under 840 dp) use one content pane and a mini player. Standard windows have a collapsible, resizable Now Playing pane. From 1200 dp, Queue can sit beside the content, and track lists of 1100 dp or more draw as a table. Library and Search put their controls on one line from 1500 dp. Desktop Settings shows one section at a time. Choose a section from the sidebar, or use the menu beside Settings when the pane is narrower than 760 dp. Home spreads into two columns from 1900 dp. From 2000 dp (a 3440 px ultrawide) Queue becomes a 400 dp column of the window frame, Library's Songs tab gets its own pane, and Search shows playlists beside the track table. **Settings → Appearance → Compact desktop player** starts with the mini bar. Drag the Now Playing grip to any window edge to dock it left, right, top or bottom, or pick the edge under Appearance; a tall portrait window docks it at the bottom automatically.
 
 ### Android
 
@@ -134,7 +134,7 @@ Both platforms load a saved library snapshot immediately and rescan in the backg
 
 ## Connect providers
 
-Spotify and YouTube both need credentials of your own, because Kainos ships with none. Both are free. Home and **Settings → Music sources** walk you through each step, with the links and the exact redirect URI. Changes apply without restarting and persist on that device.
+Spotify and YouTube both need credentials of your own, because Kainos ships with none. Both are free. Home and **Settings → Music sources** walk you through each step, with the links and the exact redirect URI. On desktop, select **Spotify** or **YouTube** to expand its controls. Setup links from Home open the right step automatically. Changes apply without restarting and persist on that device.
 
 For desktop file-based setup, copy `secrets.properties.example` to `secrets.properties` and fill in the values, or export `SPOTIFY_CLIENT_ID` and `YOUTUBE_DATA_API_KEY`. Desktop reads `secrets.properties` from its working directory and `~/.universal-music-player/secrets.properties`; the latter works with both the launcher and Gradle run task. Enter credentials in-app on Android: the root `secrets.properties` file is **not bundled into the APK**. Keep real credentials out of Git.
 
@@ -146,7 +146,7 @@ For desktop file-based setup, copy `secrets.properties.example` to `secrets.prop
 4. Choose **Connect** and complete Spotify's sign-in. Kainos uses PKCE; no client secret is required.
 5. Choose **Set up in-app Spotify playback** for the receiver's separate one-time sign-in. On Linux this needs librespot installed. Settings shows when it is missing.
 
-Library loads Spotify Liked Songs and playlists; **Refresh Spotify library** reloads them. Spotify playlists can play in-app and be pinned to Home. If Discover Weekly cannot be found through the Web API, paste its share URL or ID into **Discover Weekly playlist link** in Music sources. Fetching it also depends on the librespot integration: desktop needs the `kainos-discover-weekly` helper that `install-librespot.sh` builds, and Android reads it through the playback receiver's session, retrying after 1, 3 and 8 seconds. Kainos keeps the last Discover Weekly it loaded for each Spotify account, so the Home shelf survives a failed refresh.
+Library loads Spotify Liked Songs and playlists; **Refresh Spotify library** reloads them. Spotify playlists can play in-app and be pinned to Home. If Discover Weekly cannot be found through the Web API, paste its share URL or ID into **Discover Weekly playlist link** under Spotify in Music sources. Fetching it also depends on the librespot integration: desktop needs the `kainos-discover-weekly` helper that `install-librespot.sh` builds, and Android reads it through the playback receiver's session, retrying after 1, 3 and 8 seconds. Kainos keeps the last Discover Weekly it loaded for each Spotify account, so the Home shelf survives a failed refresh.
 
 On Linux, Kainos starts librespot in the background; Android decodes with librespot-java on-device and streams each song while it downloads. Receiver credentials are reused after sign-in. Both receivers cache the audio they fetch on disk: 2 GB on Linux (`--cache-size-limit 2G`), 1 GiB on Android, which clears its cache when it is found above that. Both turn librespot's own autoplay off, because Kainos owns the queue. The receiver applies Spotify Loud normalization with +3 dB pregain. `KAINOS_LIBRESPOT` overrides the Linux executable. Spotify's desktop client / Web Playback are fallback paths.
 
@@ -178,7 +178,7 @@ Clear metadata/artwork or hearted audio separately in **Settings → Advanced**.
 
 Home sync uses a desktop HTTPS hub on port `43822`. Pairing compares a code on both screens and pins the hub's certificate.
 
-1. Put the desktop and phone on the same home network, and allow the hub port through your LAN firewall. In **Settings → Devices and sync**, enable home sync on both.
+1. Put the desktop and phone on the same home network, and allow the hub port through your LAN firewall. In **Settings → Devices and sync**, enable home sync on both. On a paired desktop, expand **Pairing and devices** to manage the hub and pair another device.
 2. On the phone, choose **Pair with a PC** and pick your PC from the list.
 3. Check that both screens show the same code, then confirm on each.
 4. Choose a writable **Vault folder** on each device if you want local-audio transfers.
@@ -200,7 +200,7 @@ The phone checks for sync when the app returns to the foreground; it does not ru
 
 **Automatic — Best available** ranks playable sources by known quality tier, then bitrate, then provider preference, with local audio preferred on a remaining tie. Unknown quality ranks below known tiers. A failed source can fall back to another attached source; Now Playing offers retry/source controls.
 
-**Settings → Playback** also offers Prefer lossless, Prefer highest bitrate, Prefer Spotify, and Prefer YouTube Music. Highest-bitrate mode ranks bitrate first; provider preferences break quality ties rather than guaranteeing a provider. Now Playing offers **Try another source** after an error when a fallback is available.
+Under **Settings → Playback**, **Quality preference** also offers Prefer lossless, Prefer highest bitrate, Prefer Spotify, and Prefer YouTube Music. Highest-bitrate mode ranks bitrate first; provider preferences break quality ties rather than guaranteeing a provider. Now Playing offers **Try another source** after an error when a fallback is available.
 
 Spotify's source format is not reported by its Web API, and tracks mapped from that API are labeled **Unknown**. The Discover Weekly librespot adapters currently assign a **Lossless** badge using fixed 16-bit / 44.1 kHz metadata; this is an unresolved labeling limitation, not verified source quality. Typical 16-bit / 44.1 kHz Connect output does not establish lossless source quality. **Audio details** shows available format information, the selection reason, Nyquist frequency, and theoretical PCM dynamic range; this is not a measured loudness/dynamic-range analysis.
 
