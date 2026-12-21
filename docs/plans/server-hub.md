@@ -5,6 +5,9 @@ phone gets the PC's new songs and hearts while the PC is off and while the phone
 PC becomes a client of that hub, like the phone. The owner accepted that phone↔PC remote control and
 listening handoff stop working once the PC is no longer the hub.
 
+**Status, 2026-12-21: rolled out.** The server hub runs, and the phone and the PC are paired with it as
+clients. See [Deployed](#deployed-2026-12-21) at the end.
+
 ## Why it was the PC
 
 Home sync was built around "the PC is the hub": the hub is the desktop app (`kainos-player`, or
@@ -80,7 +83,8 @@ over Tailscale adb from the Echo mirror.
   `refreshLocalLibraryAndAwait` → `startAnalysisPasses` runs `LocalLoudnessPass` and `LocalEqPass`
   with no hub-only gate. Both analysers exist only when `ffmpeg` is on `PATH`
   (`createLocalLoudnessAnalyzer` / `createLocalEqAnalyzer` return null otherwise), and the server has no
-  host `ffmpeg`, so today the server hub measures nothing. A desktop client does send its own
+  host `ffmpeg`, so at first the server hub measured nothing (`ffmpeg` was installed on 2026-12-21, see
+Deployed). A desktop client does send its own
   measurements: Sync now posts `port.export(deviceId)` on `/v3/loudness` and `/v3/eq` and imports the
   reply, and the hub imports the PC's rows for files it has. But nothing relays: `exportLoudness` sends
   only rows the sender measured itself (`LoudnessOrigin.MEASURED`), and `exportEq` sends only the
@@ -122,3 +126,33 @@ over Tailscale adb from the Echo mirror.
   hub-only process exits if it reads CLIENT from persisted settings. A desktop client
   syncs on window focus with the same 10-minute throttle as a phone resume. Remote control on a desktop
   client points at the server hub, which has no player ("running Home sync without the player").
+
+## Deployed (2026-12-21)
+
+- **Hub.** systemd user unit `kainos-server-hub.service` on `trucserver` (enabled, linger on) runs
+  `~/kainos-hub/run-hub.sh --hub-only`: Temurin 17, `-Xmx512m`, headless, on the jars of a
+  `createDistributable` build copied to `~/kainos-hub/app`. `Environment=KAINOS_HUB_ADVERTISE_HOST=100.100.80.93`,
+  `Restart=on-failure`, StartLimit 5 per 600 s. About 160 MB resident. Logs: `journalctl --user -u
+  kainos-server-hub`. jlink on the server needs `objcopy`; a user-extracted binutils sits in
+  `~/.local/opt/binutils` (build with `PATH=$HOME/.local/opt/binutils/bin:$PATH`). Stop the unit before
+  replacing jars under `~/kainos-hub/app`: a running JVM that loses a jar fails its shutdown with
+  `NoClassDefFoundError`.
+- **Library.** Unlike the design above, the hub has one folder, `~/Music/Kainos-Vault`, which is both
+  its library and its vault. It was seeded with hard links from the Echo mirror `~/Music/Playlist` (525
+  files), so the mirror's `rsync --delete-after` never touches what the hub writes.
+- **Spotify.** The hub's `kainos.db` carries the owner's Spotify account id in `library_meta`, so Spotify
+  hearts and pins cross. No Spotify tokens were copied: the hub never calls Spotify, and a shared refresh
+  token could sign the PC out.
+- **Pairing.** Phone (POCO F7 Ultra, versionCode 1100882 built on the PC with
+  `-PkainosVersionCode=882`, since this branch's own commit count would be a downgrade) paired over
+  Tailscale at 10:56; the PC (`TheAdenKingof`, Settings → Sync through another hub) at 12:50. Its
+  hearts reached the hub at once. An attempt lives 2 minutes, so relay the code first and confirm
+  immediately with `~/kainos-hub/run-hub.sh --pair-confirm <attempt-id> <code>`.
+- **Tailscale on the phone.** Kainos had been split-tunnelled out of Tailscale (owner decision of
+  2026-11-28). With the app excluded it cannot reach `100.100.80.93`, so the owner put it back in the
+  tunnel. Watch for the playback issue that exclusion was for.
+- **Remote-control polling.** A hub with no player used to hand every poll a direct-intent lease, which
+  made each visible client refresh its poll every 2 s with a new TLS handshake. Since 6b57d87d only a hub
+  with a GUI player issues the lease, so a client of the server hub keeps one 20-second held poll.
+- **Loudness and EQ.** `ffmpeg` installed on the server from Debian; the hub measures the vault in its
+  background pass and sends the results to clients over `/v3/loudness` and `/v3/eq`.

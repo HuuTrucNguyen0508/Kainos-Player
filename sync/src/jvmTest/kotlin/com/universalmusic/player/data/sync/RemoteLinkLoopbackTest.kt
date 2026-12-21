@@ -159,6 +159,44 @@ class RemoteLinkLoopbackTest {
     }
 
     @Test
+    fun onlyAHubWithAGuiPlayerIssuesADirectIntentLease(): Unit = runBlocking {
+        hub.start()
+        transport().use { link ->
+            assertNotNull(link.poll(poll(1)).directIntentLease)
+            guiPlayer = null
+            assertNull(link.poll(poll(2)).directIntentLease)
+        }
+    }
+
+    @Test
+    fun aClientOfAHubWithoutAPlayerHoldsItsPollInsteadOfRefreshingEveryTwoSeconds(): Unit = runBlocking {
+        guiPlayer = null
+        hub.start()
+        val polls = java.util.concurrent.atomic.AtomicInteger()
+        val client = RemoteLinkClient(
+            scope = scope,
+            target = { DeliveryTarget(PairedPeer("kainos-pc", "Desk PC", pc.fingerprint, "127.0.0.1", port, 1L), "kainos-phone", phone.fingerprint) },
+            connect = { CountingTransport(transport()) { polls.incrementAndGet() } },
+            player = RecordingPlayer("Phone song"),
+        )
+        client.run(MutableStateFlow(true))
+        withTimeout(10_000) { client.state.first { it.connected } }
+        val afterConnect = polls.get()
+
+        delay(REMOTE_DIRECT_LEASE_REFRESH_MS * 3)
+
+        val extra = polls.get() - afterConnect
+        assertTrue(extra <= 1, "polled $extra more times in ${REMOTE_DIRECT_LEASE_REFRESH_MS * 3} ms")
+    }
+
+    private class CountingTransport(private val inner: RemoteLinkTransport, private val onPoll: () -> Unit) : RemoteLinkTransport by inner {
+        override suspend fun poll(request: RemotePollRequest): RemotePollReply {
+            onPoll()
+            return inner.poll(request)
+        }
+    }
+
+    @Test
     fun aTransferSnapshotPostedByThePhoneReachesTheWaitingGui(): Unit = runBlocking {
         hub.start()
         transport().use { link ->
