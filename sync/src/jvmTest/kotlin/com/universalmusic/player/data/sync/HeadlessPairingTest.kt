@@ -7,7 +7,7 @@ import com.universalmusic.player.platform.HomeLanHubConfig
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,7 +33,7 @@ class HeadlessPairingTest {
     private val dir = pairingRequestDir(root)
     private val missingAttemptId = "00".repeat(16)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val logs = Collections.synchronizedList(mutableListOf<String>())
+    private val logs = CopyOnWriteArrayList<String>()
 
     private var settings = AppSettings(homeLanSyncEnabled = true, homeLanSyncRole = HomeLanSyncRole.HUB, homeLanSyncDeviceId = "server")
     private var pairing: PairingHost? = null
