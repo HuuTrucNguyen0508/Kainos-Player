@@ -285,9 +285,18 @@ class HomeLanSyncService(
     private suspend fun prepareDesktopClientRole() {
         if (!isDesktop) return
         requireLocalHubOwnership()
-        if (settings().homeLanSyncHubAutostart || hubAutostartEnabled() == true) {
+        if (settings().homeLanSyncHubAutostart || observedHubAutostart()) {
             setHubAutostartLocked(false).getOrThrow()
         }
+    }
+
+    private fun observedHubAutostart(): Boolean = try {
+        hubAutostartEnabled() == true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // The owner lock still prevents an unmanaged process from serving during the switch.
+        false
     }
 
     override fun discoverHubs(): Flow<DiscoveredHub> {

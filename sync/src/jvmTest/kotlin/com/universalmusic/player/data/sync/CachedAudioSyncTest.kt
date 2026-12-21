@@ -16,6 +16,7 @@ import com.universalmusic.player.data.cache.offlineOnly
 import com.universalmusic.player.data.cache.toLocalPlaybackSource
 import com.universalmusic.player.data.library.LibraryRepository
 import com.universalmusic.player.data.playlist.KainosPlaylistRepository
+import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.domain.model.ArtistRef
 import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.PlaybackSource
@@ -177,6 +178,53 @@ class CachedAudioSyncTest {
         assertEquals(listOf("spotify:sss"), offered("account-a"))
         assertEquals(emptyList(), offered("account-b"))
         assertEquals(emptyList(), offered(null))
+    }
+
+    @Test
+    fun aRoleChangeClearsCachedAudioOffersAndRefusesAnOldConfirmation() = runBlocking {
+        val root = Files.createTempDirectory("kainos-cached-audio-offers").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val pin = CertFingerprint.parse("aa".repeat(32))!!
+        var settings = AppSettings(homeLanSyncEnabled = true, homeLanSyncRole = HomeLanSyncRole.CLIENT,
+            homeLanSyncHub = PairedPeer("hub", "Hub", pin, "192.168.1.10", pairedAtMs = 1L), homeLanSyncDeviceId = "pc")
+        var connections = 0
+        try {
+            val pc = Device(root, "pc", HEARTED_AUDIO_CACHE_MAX_BYTES, scope)
+            val track = ytTrack("offered")
+            pc.heart(track)
+            val offer = CachedAudioOffer(ownerCanonicalId = track.canonicalId, fileToken = "offered.m4a",
+                sizeBytes = 10, youtubeVideoId = "offered")
+            val service = HomeLanSyncService(
+                scope, { settings }, { settings = it(settings) }, pc.library, KainosPlaylistRepository(),
+                hubFactory = { NoOpHomeLanSyncHub() },
+                clientFactory = {
+                    connections++
+                    object : HomeLanSyncClient by FakeVaultClient(ByteArray(0)) {
+                        override suspend fun syncCachedAudio(local: CachedAudioSyncDocument): Result<CachedAudioSyncDocument?> =
+                            Result.success(CachedAudioSyncDocument("hub", null, listOf(offer), listOf(track.canonicalId)))
+                    }
+                },
+                pairingClientFactory = noPairingClient(),
+                identity = FixedDeviceIdentity("bb".repeat(32)),
+                vaultStore = JvmHomeLanVaultStore({ null }, root.resolve("vault-state.json").toPath()),
+                cachedAudio = pc.copies,
+                refreshLocalLibrary = {},
+                isDesktop = true,
+            )
+            service.hydrateFromSettings(settings)
+            service.syncNow().getOrThrow()
+            val plan = assertNotNull(service.status.value.pendingPlan)
+            val copy = service.status.value.pendingCachedAudio.single()
+
+            service.setRole(HomeLanSyncRole.HUB)
+
+            assertTrue(service.status.value.pendingCachedAudio.isEmpty())
+            assertTrue(service.confirmVaultTransfers(setOf(copy.key), plan).isFailure)
+            assertEquals(1, connections)
+        } finally {
+            scope.cancel()
+            root.deleteRecursively()
+        }
     }
 
     @Test
