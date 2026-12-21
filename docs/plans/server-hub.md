@@ -45,8 +45,8 @@ over Tailscale adb from the Echo mirror.
   vault folder must not be `~/Music/Playlist`: `sync-music.sh` runs `rsync --delete-after`, which would
   delete anything the hub wrote there within the hour.
 - **Headless approval.** In `--hub-only` mode the hub logs each pairing attempt (device name and the
-  six-digit code, never a secret) and accepts a confirmation from the same machine:
-  `kainos-player --pair-confirm <code>` / `--pair-reject`, which writes a request into the data dir
+  attempt ID and six-digit code) and accepts a confirmation from the same machine:
+  `kainos-player --pair-confirm <attempt-id> <code>` / `--pair-reject <attempt-id>`, which writes a request into the data dir
   (mode 0600, owner-only directory) that the running hub reads, matches against the active attempt's
   code and attempt id, and answers with `confirmFromPc` / `rejectFromPc`. Nothing new listens on the
   network. The code compare stays: the owner reads the phone's code and the agent or owner runs the
@@ -100,12 +100,13 @@ over Tailscale adb from the Echo mirror.
 
 ## What step 1 added (branch `feat/server-hub-code`)
 
-- `kainos-player --hub-only` logs each pairing attempt (peer name, then the six-digit code; never a
+- `kainos-player --hub-only` logs each pairing attempt (escaped peer name, attempt ID and six-digit code; never a
   nonce, key or fingerprint) and prints its pairing link at start (`Kainos pairing link: kainos-pair:3?…`).
-- `kainos-player --pair-confirm <code>`, `--pair-reject` and `--pair-link` write one request into
+- `kainos-player --pair-confirm <attempt-id> <code>`, `--pair-reject <attempt-id>` and `--pair-link` write one request into
   `<data dir>/home-lan/pairing-requests/` (mode 0700, files 0600, a request older than 15 s is dropped),
   which the hub-only process reads every second and answers in a result file; the command prints the
   answer on the terminal (the launcher does not send these to the log) and exits non-zero on failure.
+  A stale attempt ID leaves the current pairing alone.
   A wrong code rejects the attempt rather than leaving it open, so the other device starts again.
   Only a `--hub-only` process answers; a GUI hub keeps its Confirm button.
 - `KAINOS_HUB_ADVERTISE_HOST` sets the pairing link's host (an RFC 1918 or `100.64.0.0/10` IPv4

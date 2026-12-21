@@ -29,6 +29,7 @@ class HeadlessPairingTest {
     private val phonePin = CertFingerprint.parse("bb".repeat(32))!!
     private val root: Path = Files.createTempDirectory("kainos-headless-pairing")
     private val dir = pairingRequestDir(root)
+    private val missingAttemptId = "00".repeat(16)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val logs = Collections.synchronizedList(mutableListOf<String>())
 
@@ -106,6 +107,51 @@ class HeadlessPairingTest {
     }
 
     @Test
+    fun aStaleAttemptIdCannotConfirmOrRejectTheCurrentAttempt() = withHub { nonce ->
+        val oldAttempt = attemptId()
+        host().cancel(phonePin, oldAttempt).ok()
+        val newAttempt = host().start(phonePin, PairStartRequest("phone", "Phone", pairingCommit(nonce).toHex())).ok()
+        host().reveal(phonePin, PairRevealRequest(newAttempt.attemptId, nonce.toHex())).ok()
+        val pending = assertNotNull(service.incomingPairing.value)
+        val code = assertNotNull(pending.code).digits
+
+        for ((action, suppliedCode) in listOf(
+            HeadlessPairingAction.CONFIRM to code,
+            HeadlessPairingAction.CONFIRM to "000000",
+            HeadlessPairingAction.REJECT to null,
+        )) {
+            val (status, message) = request(action, suppliedCode, oldAttempt)
+            assertEquals(1, status)
+            assertContains(message, "no longer active")
+            assertEquals(pending, service.incomingPairing.value)
+        }
+        assertTrue(settings.homeLanSyncPeers.isEmpty())
+    }
+
+    @Test
+    fun aPeerNameIsEscapedInTheCommandOutputAndHubLog() = withHub(peerName = "Phone\n\r\u001b\u2028\u2029") {
+        val escaped = "Phone\\u000a\\u000d\\u001b\\u2028\\u2029"
+        val id = attemptId()
+        val code = assertNotNull(service.incomingPairing.value?.code).digits
+        assertTrue(logs.any { "$escaped: $code (attempt $id)" in it })
+        val (status, message) = request(HeadlessPairingAction.REJECT)
+        assertEquals(0, status, message)
+        assertEquals("Rejected pairing with $escaped.", message)
+        waitFor { logs.any { "ended without pairing" in it } }
+        assertTrue(logs.all { line -> line.none { it.isISOControl() || it == '\u2028' || it == '\u2029' } })
+    }
+
+    @Test
+    fun aMissingAttemptIdIsAUsageError() {
+        for (action in listOf(HeadlessPairingAction.REJECT, HeadlessPairingAction.CONFIRM)) {
+            val (status, message) = requestHeadlessPairing(dir, action, code = "123456")
+            assertEquals(2, status)
+            assertContains(message, "attempt ID")
+        }
+        assertFalse(Files.exists(dir))
+    }
+
+    @Test
     fun theLinkCommandPrintsTheHubsPairingLink() = withHub(startAttempt = false) {
         val (status, message) = request(HeadlessPairingAction.LINK)
         assertEquals(0, status, message)
@@ -123,7 +169,7 @@ class HeadlessPairingTest {
     @Test
     fun aMalformedCodeIsRefusedBeforeAnythingIsWritten() {
         for (code in listOf(null, "12345", "1234567", "12a456")) {
-            val (status, _) = requestHeadlessPairing(dir, HeadlessPairingAction.CONFIRM, code, timeoutMs = 100)
+            val (status, _) = requestHeadlessPairing(dir, HeadlessPairingAction.CONFIRM, missingAttemptId, code, timeoutMs = 100)
             assertEquals(2, status, code.toString())
         }
         assertFalse(Files.exists(dir.resolve("request.json")))
@@ -131,7 +177,7 @@ class HeadlessPairingTest {
 
     @Test
     fun withNoHubTheCommandTimesOutAndTakesItsRequestBack() {
-        val (status, message) = requestHeadlessPairing(dir, HeadlessPairingAction.REJECT, timeoutMs = 300, pollMs = 20)
+        val (status, message) = requestHeadlessPairing(dir, HeadlessPairingAction.REJECT, missingAttemptId, timeoutMs = 300, pollMs = 20)
         assertEquals(1, status)
         assertContains(message, "No hub answered")
         assertFalse(Files.exists(dir.resolve("request.json")))
@@ -144,7 +190,7 @@ class HeadlessPairingTest {
             clock = { System.currentTimeMillis() + HEADLESS_PAIRING_REQUEST_TTL_MS + 5_000 }, pollMs = 20)
         val running = scope.launch { approver.run() }
         val (status, message) = withContext(Dispatchers.IO) {
-            requestHeadlessPairing(dir, HeadlessPairingAction.REJECT, timeoutMs = 500, pollMs = 20)
+            requestHeadlessPairing(dir, HeadlessPairingAction.REJECT, missingAttemptId, timeoutMs = 500, pollMs = 20)
         }
         running.cancel()
         assertEquals(1, status)
@@ -165,7 +211,11 @@ class HeadlessPairingTest {
         assertFalse(Files.exists(dir.resolve("result.json")))
     }
 
-    private fun withHub(startAttempt: Boolean = true, block: suspend (ByteArray) -> Unit) = runBlocking {
+    private fun withHub(
+        startAttempt: Boolean = true,
+        peerName: String = "Phone",
+        block: suspend (ByteArray) -> Unit,
+    ) = runBlocking {
         service.hydrateFromSettings(settings)
         service.startHubIfNeeded()
         val approver = HeadlessPairingApprover(service, dir, log = { logs += it }, pollMs = 20)
@@ -173,9 +223,9 @@ class HeadlessPairingTest {
         val running = scope.launch { approver.run() }
         val nonce = ByteArray(PAIRING_NONCE_BYTES) { 7 }
         if (startAttempt) {
-            val started = host().start(phonePin, PairStartRequest("phone", "Phone", pairingCommit(nonce).toHex())).ok()
+            val started = host().start(phonePin, PairStartRequest("phone", peerName, pairingCommit(nonce).toHex())).ok()
             host().reveal(phonePin, PairRevealRequest(started.attemptId, nonce.toHex())).ok()
-            waitFor { logs.any { it.startsWith("Pairing code for Phone") } }
+            waitFor { logs.any { it.startsWith("Pairing code for ") } }
         }
         try {
             block(nonce)
@@ -184,8 +234,12 @@ class HeadlessPairingTest {
         }
     }
 
-    private suspend fun request(action: HeadlessPairingAction, code: String? = null) = withContext(Dispatchers.IO) {
-        requestHeadlessPairing(dir, action, code, timeoutMs = 5_000, pollMs = 20)
+    private suspend fun request(
+        action: HeadlessPairingAction,
+        code: String? = null,
+        attemptId: String = service.incomingPairing.value?.attemptId ?: missingAttemptId,
+    ) = withContext(Dispatchers.IO) {
+        requestHeadlessPairing(dir, action, attemptId, code, timeoutMs = 5_000, pollMs = 20)
     }
 
     private fun host() = checkNotNull(pairing)

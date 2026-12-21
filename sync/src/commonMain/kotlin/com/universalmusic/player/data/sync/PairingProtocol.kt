@@ -281,3 +281,16 @@ private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean {
     for (i in a.indices) diff = diff or (a[i].toInt() xor b[i].toInt())
     return diff == 0
 }
+
+/** Keeps a peer's name on one line and prevents terminal control sequences. */
+internal fun String.escapePeerNameForLog(): String = buildString {
+    for (char in this@escapePeerNameForLog) {
+        when {
+            char.isISOControl() || char.category == CharCategory.FORMAT ||
+                char == '\u2028' || char == '\u2029' ->
+                append("\\u").append(char.code.toString(16).padStart(4, '0'))
+            char == '\\' -> append("\\\\")
+            else -> append(char)
+        }
+    }
+}

@@ -294,7 +294,7 @@ private fun runHubOnly(
 }
 
 /**
- * `--pair-confirm <code>`, `--pair-reject` and `--pair-link` answer the running `--hub-only`
+ * `--pair-confirm <attempt-id> <code>`, `--pair-reject <attempt-id>` and `--pair-link` answer the running `--hub-only`
  * process through the data dir; null when [args] name none of them.
  */
 private fun runPairingCommand(args: Array<String>, dataDir: java.nio.file.Path): Int? {
@@ -305,9 +305,10 @@ private fun runPairingCommand(args: Array<String>, dataDir: java.nio.file.Path):
         "--pair-reject" -> HeadlessPairingAction.REJECT
         else -> HeadlessPairingAction.LINK
     }
-    val code = if (action == HeadlessPairingAction.CONFIRM) args.getOrNull(index + 1) else null
+    val attemptId = if (action != HeadlessPairingAction.LINK) args.getOrNull(index + 1) else null
+    val code = if (action == HeadlessPairingAction.CONFIRM) args.getOrNull(index + 2) else null
     val (status, message) = try {
-        requestHeadlessPairing(pairingRequestDir(dataDir), action, code)
+        requestHeadlessPairing(pairingRequestDir(dataDir), action, attemptId, code)
     } catch (error: Exception) {
         1 to "kainos-player: pairing request failed: ${error.message ?: error}"
     }

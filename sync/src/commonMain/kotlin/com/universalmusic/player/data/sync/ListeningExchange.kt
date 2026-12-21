@@ -126,7 +126,7 @@ class ListeningExchangeHost(
         val needQueue = if (caller.deviceId == hubDeviceId) false else {
             val peer = report.toPeer(now) ?: return HubAnswer(400, "Malformed listening report")
             val receipt = store.receivePeer(peer)
-            if (receipt.stored) PlaybackTrace.log(HOME_SYNC_TRACE_TAG, "listening from ${caller.displayName} ${peer.describe()}")
+            if (receipt.stored) PlaybackTrace.log(HOME_SYNC_TRACE_TAG, "listening from ${caller.displayName.escapePeerNameForLog()} ${peer.describe()}")
             receipt.needsQueue
         }
         val own = store.readLocalExport()?.toReport(hubDeviceId, now)
@@ -141,7 +141,7 @@ class ListeningExchangeHost(
             ?: return HubAnswer(400, "Queue does not match its hash")
         if (caller.deviceId == hubDeviceId) return HubAnswer(204)
         if (!store.attachPeerQueue(caller.deviceId, queue)) return HubAnswer(409, "No listening state has this queue")
-        PlaybackTrace.log(HOME_SYNC_TRACE_TAG, "listening queue from ${caller.displayName} (${queue.entries.size} entries)")
+        PlaybackTrace.log(HOME_SYNC_TRACE_TAG, "listening queue from ${caller.displayName.escapePeerNameForLog()} (${queue.entries.size} entries)")
         return HubAnswer(204)
     }
 
@@ -370,7 +370,7 @@ class ListeningDelivery(
             receiveReply(client, reply, current)
             if (!reply.needQueue) {
                 store.markDelivered(current.hub.deviceId, revision)
-                PlaybackTrace.log(HOME_SYNC_TRACE_TAG, "listening rev=${revision.value} delivered to ${current.hub.displayName}")
+                PlaybackTrace.log(HOME_SYNC_TRACE_TAG, "listening rev=${revision.value} delivered to ${current.hub.displayName.escapePeerNameForLog()}")
                 return DeliveryOutcome.DELIVERED
             }
             val available = export as? LocalListeningExport.Available ?: error("The hub asked for a queue of an unavailable state")

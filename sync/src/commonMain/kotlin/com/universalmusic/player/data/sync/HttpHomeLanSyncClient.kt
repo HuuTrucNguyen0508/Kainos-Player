@@ -40,7 +40,7 @@ class HttpHomeLanSyncClient(
     }
 
     private fun baseUrl(): String {
-        val host = hub.lastKnownHost?.takeIf { it.isNotBlank() } ?: error("No address known for ${hub.displayName}")
+        val host = hub.lastKnownHost?.takeIf { it.isNotBlank() } ?: error("No address known for ${hub.displayName.escapePeerNameForLog()}")
         return "https://${HubEndpoint(host, hub.lastKnownPort).authority}"
     }
 

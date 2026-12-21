@@ -21,7 +21,7 @@ import kotlinx.serialization.json.Json
 /**
  * Pairing approval for a hub with no window (`kainos-player --hub-only`). The hub logs each
  * attempt, and the same user on the same machine answers it with `kainos-player --pair-confirm
- * <code>` or `--pair-reject`: a short-lived process writes one request file into the data dir
+ * <attempt-id> <code>` or `--pair-reject <attempt-id>`: a short-lived process writes one request file into the data dir
  * ([pairingRequestDir], owner-only), the hub polls it, checks it against the attempt it is showing
  * and answers in a result file. Nothing listens on the network for this.
  */
@@ -31,6 +31,7 @@ enum class HeadlessPairingAction { CONFIRM, REJECT, LINK }
 internal data class HeadlessPairingRequest(
     val requestId: String,
     val action: HeadlessPairingAction,
+    val attemptId: String? = null,
     val code: String? = null,
     val createdAtMs: Long,
 )
@@ -126,31 +127,36 @@ class HeadlessPairingApprover(
         }
         val attempt = controller.incomingPairing.value
             ?: return result(false, "No pairing is in progress. Start pairing on the other device first.")
+        if (request.attemptId != attempt.attemptId) {
+            return result(false, "That pairing attempt is no longer active. Use the attempt ID shown by the hub.")
+        }
+        val peerName = attempt.peerName.escapePeerNameForLog()
         return when (request.action) {
             HeadlessPairingAction.REJECT -> controller.rejectIncomingPairing(attempt.attemptId).fold(
-                onSuccess = { result(true, "Rejected pairing with ${attempt.peerName}.") },
-                onFailure = { result(false, "Could not reject pairing with ${attempt.peerName}: ${it.message ?: it}") },
+                onSuccess = { result(true, "Rejected pairing with $peerName.") },
+                onFailure = { result(false, "Could not reject pairing with $peerName: ${it.message ?: it}") },
             )
             HeadlessPairingAction.CONFIRM -> {
                 val shown = attempt.code
-                    ?: return result(false, "${attempt.peerName} has not revealed its code yet. Try again in a moment.")
-                val typed = request.code?.trim().orEmpty()
+                    ?: return result(false, "$peerName has not revealed its code yet. Try again in a moment.")
+                val typed = request.code?.takeIf(::isPairingCode)
+                    ?: return result(false, "Give the six-digit code the other device shows.")
                 if (!constantTimeEquals(typed, shown.digits)) {
                     // A wrong code may mean someone else's attempt is in the way: end it rather than retry.
                     controller.rejectIncomingPairing(attempt.attemptId)
-                    return result(false, "Code $typed does not match the pairing from ${attempt.peerName}. " +
+                    return result(false, "Code $typed does not match the pairing from $peerName. " +
                         "Pairing rejected; start again on the other device.")
                 }
                 controller.confirmIncomingPairing(attempt.attemptId).fold(
                     onSuccess = {
                         val stillPending = controller.incomingPairing.value?.attemptId == attempt.attemptId
                         result(true, if (stillPending) {
-                            "Confirmed pairing with ${attempt.peerName}. Confirm on that device to finish."
+                            "Confirmed pairing with $peerName. Confirm on that device to finish."
                         } else {
-                            "Paired with ${attempt.peerName}."
+                            "Paired with $peerName."
                         })
                     },
-                    onFailure = { result(false, "Could not confirm pairing with ${attempt.peerName}: ${it.message ?: it}") },
+                    onFailure = { result(false, "Could not confirm pairing with $peerName: ${it.message ?: it}") },
                 )
             }
             HeadlessPairingAction.LINK -> error("handled above")
@@ -165,18 +171,22 @@ class HeadlessPairingApprover(
             val paired = controller.trust.value.peers.any {
                 it.deviceId == previous.peerDeviceId && it.fingerprint == previous.peerFingerprint
             }
-            log(if (paired) "Paired with ${previous.peerName}." else "Pairing with ${previous.peerName} ended without pairing.")
+            log(if (paired) "Paired with ${previous.peerName.escapePeerNameForLog()}." else "Pairing with ${previous.peerName.escapePeerNameForLog()} ended without pairing.")
         }
         if (attempt == null) return
+        val peerName = attempt.peerName.escapePeerNameForLog()
         val same = previous?.takeIf { it.attemptId == attempt.attemptId }
-        if (same == null) log("Pairing request from ${attempt.peerName}. Waiting for its code.")
+        if (same == null) log("Pairing request from $peerName. Waiting for its code.")
         if (attempt.code != null && same?.code == null) logCode(attempt)
-        if (attempt.phoneConfirmed && same?.phoneConfirmed != true) log("${attempt.peerName} confirmed its side.")
+        if (attempt.phoneConfirmed && same?.phoneConfirmed != true) log("$peerName confirmed its side.")
     }
 
     private fun logCode(attempt: PairingAttempt) {
-        log("Pairing code for ${attempt.peerName}: ${attempt.code}. If the other device shows the same code, run " +
-            "`kainos-player --pair-confirm ${attempt.code}`; otherwise `kainos-player --pair-reject`.")
+        val peerName = attempt.peerName.escapePeerNameForLog()
+        val attemptId = attempt.attemptId
+        log("Pairing code for $peerName: ${attempt.code} (attempt $attemptId). " +
+            "If the other device shows the same code, run `kainos-player --pair-confirm $attemptId ${attempt.code}`; " +
+            "otherwise run `kainos-player --pair-reject $attemptId`.")
     }
 }
 
@@ -184,17 +194,21 @@ class HeadlessPairingApprover(
 fun requestHeadlessPairing(
     dir: Path,
     action: HeadlessPairingAction,
+    attemptId: String? = null,
     code: String? = null,
     timeoutMs: Long = 5_000,
     clock: () -> Long = System::currentTimeMillis,
     pollMs: Long = 100,
 ): Pair<Int, String> {
-    if (action == HeadlessPairingAction.CONFIRM && (code == null || code.length != 6 || !code.all(Char::isDigit))) {
-        return 2 to "Give the six-digit code the other device shows, for example --pair-confirm 123456."
+    if (action != HeadlessPairingAction.LINK && (attemptId == null || !pairingId.matches(attemptId))) {
+        return 2 to "Give the attempt ID shown by the hub. Use --pair-confirm <attempt-id> <code> or --pair-reject <attempt-id>."
+    }
+    if (action == HeadlessPairingAction.CONFIRM && (code == null || !isPairingCode(code))) {
+        return 2 to "Give the six-digit code the other device shows. Use --pair-confirm <attempt-id> <code>."
     }
     ensureOwnerOnlyDir(dir)
     val requestId = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-    val request = HeadlessPairingRequest(requestId, action, code, clock())
+    val request = HeadlessPairingRequest(requestId, action, attemptId, code, clock())
     val requestFile = dir.resolve(REQUEST_FILE)
     val resultFile = dir.resolve(RESULT_FILE)
     Files.deleteIfExists(resultFile)
@@ -265,6 +279,10 @@ private val groupOrOther = setOf(
 
 private fun supportsPosix(path: Path): Boolean =
     "posix" in path.fileSystem.supportedFileAttributeViews()
+
+private val pairingId = Regex("[0-9a-f]{32}")
+
+private fun isPairingCode(code: String): Boolean = code.length == 6 && code.all { it in '0'..'9' }
 
 private fun constantTimeEquals(a: String, b: String): Boolean {
     if (a.length != b.length) return false

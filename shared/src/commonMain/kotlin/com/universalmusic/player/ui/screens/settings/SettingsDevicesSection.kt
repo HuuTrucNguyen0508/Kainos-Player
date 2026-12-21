@@ -155,7 +155,7 @@ internal fun SettingsDevicesSection(
             Text(pairing.code.digits, style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary)
             Text("Confirm on ${pairing.hub.name} to finish pairing.")
             Text(
-                "A hub without a window, such as a home server, confirms with kainos-player --pair-confirm ${pairing.code.digits} on that machine.",
+                "A hub without a window, such as a home server, shows the confirmation command in its log. Use that command on the hub with the code shown here.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
