@@ -169,7 +169,12 @@ class DesktopHomeLanSyncHub(
                         val body = call.receiveOrRespondTooLarge(MAX_REMOTE_BODY_BYTES) ?: return@post
                         val request = runCatching { json.decodeFromString<RemotePollRequest>(body) }.getOrNull()
                             ?: return@post call.respondText("Malformed poll", status = HttpStatusCode.BadRequest)
-                        call.respondRemote(host.poll(peer, request)) { json.encodeToString(it.copy(directIntentLease = directIntents.lease(peer.deviceId))) }
+                        // A lease only orders presses on this process's player. Without one (`--hub-only`) a
+                        // lease would make every visible client refresh its poll every 2 s for nothing.
+                        call.respondRemote(host.poll(peer, request)) { reply ->
+                            val lease = if (config.guiPlayer() != null) directIntents.lease(peer.deviceId) else null
+                            json.encodeToString(reply.copy(directIntentLease = lease))
+                        }
                     }
                     post(HOME_LAN_SYNC_PATH_V3_REMOTE_COMMAND) {
                         val deadline = TimeSource.Monotonic.markNow() + REMOTE_COMMAND_REQUEST_TIMEOUT_MS.milliseconds
