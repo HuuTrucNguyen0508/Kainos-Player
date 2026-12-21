@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.sp
 import com.universalmusic.player.data.settings.SkinChoice
 import com.universalmusic.player.platform.platformLabel
 
-enum class Skin { FOLIO, CAELESTIA, FROST, NYX }
-enum class SeekStyle { RULED, WAVY, LINE, CELLS }
+enum class Skin { FOLIO, CAELESTIA, FROST, NYX, STILLWATER }
+enum class SeekStyle { RULED, WAVY, LINE, CELLS, METER }
 enum class GroundStyle { DOTTED_PAPER, PLAIN, WALLPAPER, SKY }
 
 data class Rounding(
@@ -56,10 +56,12 @@ fun resolveSkin(
     SkinChoice.FOLIO -> Skin.FOLIO
     SkinChoice.CAELESTIA -> Skin.CAELESTIA
     SkinChoice.FROST -> Skin.FROST
+    SkinChoice.STILLWATER -> if (platform == "Linux") Skin.STILLWATER else Skin.FOLIO
     SkinChoice.NYX -> Skin.NYX
     SkinChoice.PLATFORM_DEFAULT -> if (platform == "Android") Skin.FOLIO else desktopEnv ?: Skin.CAELESTIA
 }
 
+internal expect fun stillwaterFontFamily(): FontFamily
 internal expect fun caelestiaFontFamily(): FontFamily
 internal expect fun folioDisplayFontFamily(): FontFamily
 internal expect fun folioBodyFontFamily(): FontFamily
@@ -106,6 +108,7 @@ private fun typography(skin: Skin, display: FontFamily, body: FontFamily, phone:
 }
 
 fun skinTokens(skin: Skin, cell: Dp = 5.dp, phone: Boolean = false): SkinTokens {
+    if (skin == Skin.STILLWATER) return stillwaterTokens()
     if (skin == Skin.FROST) return frostTokens(phone)
     if (skin == Skin.NYX) return nyxTokens(cell)
     val folio = skin == Skin.FOLIO
@@ -132,6 +135,40 @@ fun skinTokens(skin: Skin, cell: Dp = 5.dp, phone: Boolean = false): SkinTokens 
         if (folio) GroundStyle.DOTTED_PAPER else GroundStyle.PLAIN)
 }
 
+private fun stillwaterTokens(): SkinTokens {
+    val family = stillwaterFontFamily()
+    val tracking = (-0.045).em
+    fun style(size: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+        fontFamily = family, fontSize = size.sp, fontWeight = weight,
+        lineHeight = (size * if (size >= 32) 1.12f else 1.3f).sp,
+        fontFeatureSettings = "tnum",
+        letterSpacing = if (size >= 32) tracking else 0.em,
+    )
+    val typography = Typography(
+        displayLarge = style(52), displayMedium = style(52),
+        displaySmall = style(32), headlineLarge = style(32),
+        headlineMedium = style(32, FontWeight.Medium), headlineSmall = style(24, FontWeight.Medium),
+        titleLarge = style(24, FontWeight.Medium), titleMedium = style(18, FontWeight.Medium),
+        titleSmall = style(16, FontWeight.Medium), bodyLarge = style(18), bodyMedium = style(16),
+        bodySmall = style(14), labelLarge = style(16, FontWeight.Medium),
+        labelMedium = style(14, FontWeight.Medium), labelSmall = style(13, FontWeight.Medium),
+    )
+    val rounding = Rounding(2.dp, 7.dp, 9.dp, 12.dp, 12.dp, 16.dp, 16.dp, 16.dp, RoundedCornerShape(7.dp))
+    return SkinTokens(Skin.STILLWATER, typography, family, Shapes(
+        extraSmall = RoundedCornerShape(rounding.extraSmall), small = RoundedCornerShape(rounding.small),
+        medium = RoundedCornerShape(rounding.normal), large = RoundedCornerShape(rounding.large),
+        extraLarge = RoundedCornerShape(rounding.extraLarge),
+    ), rounding, shellMotion(), SeekStyle.METER, GroundStyle.WALLPAPER)
+}
+
+private fun shellMotion(): Motion {
+    val standard = CubicBezierEasing(.2f, 0f, 0f, 1f)
+    return Motion(
+        MotionSpec(200, standard), MotionSpec(260, standard), MotionSpec(160, standard),
+        MotionSpec(140, standard), MotionSpec(220, standard),
+    )
+}
+
 /**
  * Frost follows the shell's Frost tokens: Fira Sans at Caelestia's sizes, ExtraLight figures, slab
  * radius 22 down to detail 6, quick standard motion, a thin seek line and the wallpaper as ground.
@@ -141,11 +178,7 @@ private fun frostTokens(phone: Boolean): SkinTokens {
     val typography = typography(Skin.FROST, thin, frostFontFamily(), phone)
     // The shell's one scale: 22 slabs, 18 cards, 14 rows and fields, 12 and under for small details.
     val rounding = Rounding(6.dp, 10.dp, 14.dp, 18.dp, 18.dp, 22.dp, 22.dp, 22.dp)
-    val standard = CubicBezierEasing(.2f, 0f, 0f, 1f)
-    val motion = Motion(
-        MotionSpec(200, standard), MotionSpec(260, standard), MotionSpec(160, standard),
-        MotionSpec(140, standard), MotionSpec(220, standard),
-    )
+    val motion = shellMotion()
     return SkinTokens(Skin.FROST, typography, thin, Shapes(
         extraSmall = RoundedCornerShape(rounding.extraSmall), small = RoundedCornerShape(rounding.small),
         medium = RoundedCornerShape(rounding.normal), large = RoundedCornerShape(rounding.large),
@@ -204,11 +237,7 @@ private fun nyxTokens(cell: Dp = 5.dp): SkinTokens {
         extraExtraLarge = cell * 4,
         full = RoundedCornerShape(cell),
     )
-    val standard = CubicBezierEasing(.2f, 0f, 0f, 1f)
-    val motion = Motion(
-        MotionSpec(200, standard), MotionSpec(260, standard), MotionSpec(160, standard),
-        MotionSpec(140, standard), MotionSpec(220, standard),
-    )
+    val motion = shellMotion()
     return SkinTokens(
         skin = Skin.NYX,
         typography = typography,

@@ -55,8 +55,6 @@ import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.platform.currentTimeMillis
 import com.universalmusic.player.platform.localEpochDay
-import com.universalmusic.player.ui.components.FrostGround
-import com.universalmusic.player.ui.components.NyxGround
 import com.universalmusic.player.ui.components.skinGround
 import com.universalmusic.player.ui.screens.HomeContent
 import com.universalmusic.player.ui.screens.HomePresenter
@@ -346,7 +344,7 @@ class SmartMixShelfUiTest {
     @Test fun theShelfFitsEverySkinAtPhoneAndDesktopWidths() {
         val output = File(System.getProperty("user.dir"), "build/smart-mix-proof").apply { mkdirs() }
         for (skin in Skin.entries) for (dark in listOf(false, true)) for (width in listOf(360, 400, 1600, 2200)) {
-            if (skin == Skin.NYX && !dark) continue
+            if ((skin == Skin.NYX || skin == Skin.STILLWATER) && !dark) continue
             val name = "${skin.name.lowercase()}-${if (dark) "dark" else "light"}-$width"
             render(File(output, "$name.png"), width, 1500, skin, dark, content = { savedAmbient().Content() }) { nodes ->
                 fun described(match: (String) -> Boolean) = nodes.filter { node ->
@@ -373,6 +371,7 @@ class SmartMixShelfUiTest {
     }
 
     private fun palette(skin: Skin, dark: Boolean): KainosPalette = when (skin) {
+        Skin.STILLWATER -> com.universalmusic.player.ui.theme.Stillwater.palette
         Skin.FROST -> frostPalette(dark)
         Skin.NYX -> nyxPalette()
         else -> folioPalette(FolioTint.FOLIO, dark)
@@ -386,11 +385,7 @@ class SmartMixShelfUiTest {
             KainosTheme(palette, skinTokens(skin)) {
                 // The app's scaffold sets this; without it text falls back to black.
                 CompositionLocalProvider(LocalContentColor provides palette.scheme.onBackground) {
-                    when (skin) {
-                        Skin.FROST -> FrostGround(Modifier.fillMaxSize()) { content() }
-                        Skin.NYX -> NyxGround(Modifier.fillMaxSize()) { content() }
-                        else -> Box(Modifier.fillMaxSize().skinGround()) { content() }
-                    }
+                    SkinGroundHost { Box(Modifier.fillMaxSize().skinGround()) { content() } }
                 }
             }
         }

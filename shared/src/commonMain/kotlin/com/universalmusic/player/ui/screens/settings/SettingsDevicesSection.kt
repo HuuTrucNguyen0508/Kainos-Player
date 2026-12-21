@@ -2,41 +2,41 @@ package com.universalmusic.player.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.TriStateCheckbox
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
-import kotlinx.coroutines.flow.MutableStateFlow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.PendingCopyKey
 import com.universalmusic.player.data.sync.SkippedCopy
@@ -44,6 +44,8 @@ import com.universalmusic.player.data.sync.key
 import com.universalmusic.player.platform.platformLabel
 import com.universalmusic.player.ui.PlatformBackHandler
 import com.universalmusic.player.ui.reportsTextInputFocus
+import com.universalmusic.player.ui.theme.LocalKainosPalette
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -59,7 +61,6 @@ internal fun SettingsDevicesSection(
     val syncStatus = syncUi.status
     val syncBusy = syncUi.busy
     val syncNotice = syncUi.notice
-    val pairingLink by remember(visible) { if (visible) syncPresenter.pairingLink else MutableStateFlow(null) }.collectAsState()
     var scanning by remember { mutableStateOf(false) }
     @Suppress("DEPRECATION") // LocalClipboard needs a platform ClipEntry; this is the common text path.
     val clipboard = LocalClipboardManager.current
@@ -69,33 +70,61 @@ internal fun SettingsDevicesSection(
     val isDesktop = platformLabel() == "Linux"
     // A PC either runs the hub or, like a phone, pairs with another one (an always-on server).
     val throughAnotherHub = isDesktop && syncStatus.role == HomeLanSyncRole.CLIENT
-    Text("Devices and sync", style = MaterialTheme.typography.titleMedium)
+    if (!isDesktop) Text("Devices and sync", style = MaterialTheme.typography.titleMedium)
     val comparingCode = syncUi.incoming != null || syncUi.pairing is PairingUiState.Confirming ||
         syncUi.pairing is PairingUiState.WaitingForPc
+    val paired = if (throughAnotherHub) syncUi.trust.hub != null else syncUi.trust.peers.isNotEmpty()
+    var manageDevices by remember { mutableStateOf(false) }
+    val showSetup = !isDesktop || !paired || manageDevices || syncUi.trust.repairNeeded
     if (!comparingCode) {
-        Text(
-            "Pair your phone with a PC on the same Wi-Fi. Compare the code on both screens, then confirm on each device. YouTube and local-file hearts sync both ways, and so do Spotify hearts when both devices use the same Spotify account. Playlist pins on Home follow, with their order; album and folder pins stay on each device. Audio transfers wait for your confirmation.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Enable home sync", style = MaterialTheme.typography.bodyLarge)
-            Switch(
-                checked = syncStatus.enabled,
-                onCheckedChange = { enabled ->
-                    syncPresenter.enable(enabled)
-                },
+        if (isDesktop) {
+            DesktopToggle("Enable home sync", "Sync hearts, playlists and playlist pins. Audio copies need your approval.",
+                syncStatus.enabled, syncPresenter::enable)
+            if (paired || syncStatus.hubListening) {
+                val hub = syncUi.trust.hub
+                DesktopSettingRow(
+                    if (throughAnotherHub) "Sync through another hub" else "This PC is the hub",
+                    when {
+                        throughAnotherHub -> hub?.displayName.orEmpty()
+                        syncStatus.hubListening -> "Ready for pairing and sync"
+                        else -> "Hub stopped"
+                    },
+                ) { SyncNow(syncUi, syncPresenter::syncNow) }
+            }
+            if (paired && !syncUi.trust.repairNeeded) {
+                DesktopDisclosure(
+                    "Pairing and devices",
+                    if (throughAnotherHub) "Change or remove your hub, or reset this PC’s identity."
+                    else "Manage paired devices, hub startup and this PC’s identity.",
+                    manageDevices,
+                ) { manageDevices = !manageDevices }
+            }
+        } else {
+            Text(
+                "Pair your phone with a PC on the same Wi-Fi. Compare the code on both screens, then confirm on each device. YouTube and local-file hearts sync both ways, and so do Spotify hearts when both devices use the same Spotify account. Playlist pins on Home follow, with their order; album and folder pins stay on each device. Audio transfers wait for your confirmation.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Enable home sync", style = MaterialTheme.typography.bodyLarge)
+                Switch(
+                    checked = syncStatus.enabled,
+                    onCheckedChange = { enabled ->
+                        syncPresenter.enable(enabled)
+                    },
+                )
+            }
         }
         if (syncUi.trust.repairNeeded) {
             Text("Pair again to keep syncing", color = MaterialTheme.colorScheme.error)
         }
-        if (isDesktop) {
-            Column(Modifier.selectableGroup()) {
+        if (isDesktop && showSetup) {
+            SetupNote("Compare the code on both screens before confirming. Spotify hearts sync only between devices using the same account. Album and folder pins stay on this device.")
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 HubRoleOption(
                     title = "This PC is the hub",
                     detail = "Your phone pairs with this PC and syncs through it while it is on.",
@@ -104,7 +133,7 @@ internal fun SettingsDevicesSection(
                 ) { syncPresenter.setRole(HomeLanSyncRole.HUB) }
                 HubRoleOption(
                     title = "Sync through another hub",
-                    detail = "This PC pairs with an always-on hub, such as a home server, and syncs through it like your phone. It stops its own hub.",
+                    detail = "Pair with a home server or another PC. This stops the hub on this PC.",
                     selected = throughAnotherHub,
                     enabled = !syncBusy,
                 ) { syncPresenter.setRole(HomeLanSyncRole.CLIENT) }
@@ -186,10 +215,10 @@ internal fun SettingsDevicesSection(
             },
         )
         OutlinedButton(onClick = { scanning = false }) { Text("Cancel") }
-    } else if (canStartPairing && isDesktop) {
+    } else if (canStartPairing && isDesktop && showSetup) {
         PastePairingLink(enabled = !syncBusy, onUse = syncPresenter::scanned, onPaste = pasteClipboard,
             onSearch = syncPresenter::search)
-    } else if (canStartPairing) {
+    } else if (canStartPairing && !isDesktop) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !syncBusy, onClick = { syncPresenter.search() }) { Text("Pair with a PC") }
             if (canScanPairingCode) {
@@ -200,92 +229,103 @@ internal fun SettingsDevicesSection(
             OutlinedButton(enabled = !syncBusy, onClick = pasteClipboard) { Text("Paste pairing link") }
         }
     }
-    (listOfNotNull(syncUi.trust.hub) + syncUi.trust.peers).forEach { peer ->
-        Text(peer.displayName, style = MaterialTheme.typography.titleSmall)
-        OutlinedButton(enabled = !syncBusy, onClick = { syncPresenter.removeDevice(peer.deviceId) }) {
-            Text("Remove device")
+    if (showSetup && (!isDesktop || !comparingCode)) {
+        (listOfNotNull(syncUi.trust.hub) + syncUi.trust.peers).forEach { peer ->
+            Text(peer.displayName, style = MaterialTheme.typography.titleSmall)
+            OutlinedButton(enabled = !syncBusy, onClick = { syncPresenter.removeDevice(peer.deviceId) }) {
+                Text("Remove device")
+            }
+        }
+        if (!isDesktop && syncStatus.hubListening) {
+            Text("This PC is ready for pairing and sync", color = MaterialTheme.colorScheme.primary)
+        }
+        val pairingLink by remember(visible, syncPresenter) {
+            if (visible) syncPresenter.pairingLink else MutableStateFlow(null)
+        }.collectAsState()
+        pairingLink?.takeUnless { comparingCode }?.let { link ->
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                PairingQrCode(link)
+                Column(Modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Pair a phone with this code", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "On your phone, open Devices and sync in Kainos and tap Scan pairing code. You will still compare a 6-digit code on both screens before they pair.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CopyPairingLink(link)
+                }
+            }
+        }
+        if (!isDesktop) SyncNow(syncUi, syncPresenter::syncNow)
+        var confirmReset by remember { mutableStateOf(false) }
+        val resetLabel = if (isDesktop) "Reset this PC's identity" else "Reset this phone's identity"
+        OutlinedButton(enabled = !syncBusy, onClick = { confirmReset = true }) { Text(resetLabel) }
+        if (confirmReset) {
+            AlertDialog(
+                onDismissRequest = { confirmReset = false },
+                title = { Text(resetLabel) },
+                text = { Text("This device will forget all paired devices. Pair again on both screens to keep syncing.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmReset = false
+                    syncPresenter.resetIdentity()
+                }) { Text("Reset identity") } },
+                dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            )
+        }
+        if (isDesktop && !throughAnotherHub) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Start hub at login", modifier = Modifier.weight(1f))
+                Switch(checked = settings.homeLanSyncHubAutostart, onCheckedChange = { preferences.setHubAutostart(it) })
+            }
         }
     }
-    if (syncStatus.hubListening) {
-        Text("This PC is ready for pairing and sync", color = MaterialTheme.colorScheme.primary)
+    var editVault by remember { mutableStateOf(false) }
+    val folder = settings.homeLanSyncVaultFolder?.takeIf { it.isNotBlank() }
+    if (isDesktop && !comparingCode) {
+        DesktopDisclosure("Vault folder", folder ?: "Choose a folder for local music transfers.", editVault) {
+            editVault = !editVault
+        }
     }
-    pairingLink?.takeUnless { comparingCode }?.let { link ->
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            PairingQrCode(link)
-            Column(Modifier.widthIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Pair a phone with this code", style = MaterialTheme.typography.titleSmall)
+    if (!isDesktop || (editVault && !comparingCode)) {
+        if (!isDesktop) Text("Vault folder", style = MaterialTheme.typography.bodyLarge)
+        if (!isDesktop) Text(
+            settings.homeLanSyncVaultFolder?.ifBlank { null } ?: "Not set. Pick a writable music folder.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Vault: hearted tracks only", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "On your phone, open Devices and sync in Kainos and tap Scan pairing code. You will still compare a 6-digit code on both screens before they pair.",
+                    "Only sync local files that are app-hearted (by filename). YouTube hearts still sync as metadata.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                CopyPairingLink(link)
             }
-        }
-    }
-    Button(
-        enabled = !syncBusy && syncStatus.enabled &&
-            (syncUi.trust.hub != null || syncStatus.hubListening),
-        onClick = { syncPresenter.syncNow() },
-    ) { Text("Sync now") }
-    var confirmReset by remember { mutableStateOf(false) }
-    val resetLabel = if (platformLabel() == "Linux") "Reset this PC's identity" else "Reset this phone's identity"
-    OutlinedButton(enabled = !syncBusy, onClick = { confirmReset = true }) { Text(resetLabel) }
-    if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text(resetLabel) },
-            text = { Text("This device will forget all paired devices. Pair again on both screens to keep syncing.") },
-            confirmButton = { TextButton(onClick = {
-                confirmReset = false
-                syncPresenter.resetIdentity()
-            }) { Text("Reset identity") } },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
-        )
-    }
-    Text("Vault folder", style = MaterialTheme.typography.bodyLarge)
-    Text(
-        settings.homeLanSyncVaultFolder?.ifBlank { null } ?: "Not set. Pick a writable music folder.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Vault: hearted tracks only", style = MaterialTheme.typography.bodyLarge)
-            Text(
-                "Only sync local files that are app-hearted (by filename). YouTube hearts still sync as metadata.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Switch(
+                checked = settings.homeLanSyncVaultHeartsOnly,
+                onCheckedChange = { enabled ->
+                    preferences.change { it.copy(homeLanSyncVaultHeartsOnly = enabled) }
+                },
             )
         }
-        Switch(
-            checked = settings.homeLanSyncVaultHeartsOnly,
-            onCheckedChange = { enabled ->
-                preferences.change { it.copy(homeLanSyncVaultHeartsOnly = enabled) }
-            },
-        )
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { preferences.pickVaultFolder() }) {
-            Text("Pick vault folder")
-        }
-        if (!settings.homeLanSyncVaultFolder.isNullOrBlank()) {
-            OutlinedButton(onClick = { preferences.clearVaultFolder() }) {
-                Text("Clear vault")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { preferences.pickVaultFolder() }) {
+                Text("Pick vault folder")
+            }
+            if (!settings.homeLanSyncVaultFolder.isNullOrBlank()) {
+                OutlinedButton(onClick = { preferences.clearVaultFolder() }) {
+                    Text("Clear vault")
+                }
             }
         }
     }
-    if (isDesktop && !throughAnotherHub) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Text("Start hub at login", modifier = Modifier.weight(1f))
-            Switch(checked = settings.homeLanSyncHubAutostart, onCheckedChange = { preferences.setHubAutostart(it) })
-        }
-    }
+    if (isDesktop && comparingCode) return
     syncStatus.vaultProgress?.let {
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         if (syncStatus.bytesTotal > 0) {
@@ -300,12 +340,13 @@ internal fun SettingsDevicesSection(
     val pendingRows = syncStatus.pendingTransfers.map { CopyRow(it.key, it.label, it.sizeBytes) } +
         syncStatus.pendingCachedAudio.map { CopyRow(it.key, it.label, it.offer.sizeBytes) }
     if (pendingRows.isNotEmpty()) {
+        if (isDesktop) HorizontalDivider(color = LocalKainosPalette.current.hair)
         val pendingCount = pendingRows.size
         val pendingMiB = pendingRows.sumOf { it.sizeBytes } / (1024 * 1024)
         Text(
             "$pendingCount ${if (pendingCount == 1) "file" else "files"} to copy" +
                 (if (pendingMiB > 0) " ($pendingMiB MiB)" else "") +
-                ". Confirm to copy missing hearted files and offline copies.",
+                (if (isDesktop) "" else ". Confirm to copy missing hearted files and offline copies."),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -351,6 +392,14 @@ internal fun SettingsDevicesSection(
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 
+}
+
+@Composable
+private fun SyncNow(ui: SettingsSyncUiState, onSync: () -> Unit) {
+    Button(
+        enabled = !ui.busy && ui.status.enabled && (ui.trust.hub != null || ui.status.hubListening),
+        onClick = onSync,
+    ) { Text("Sync now") }
 }
 
 /** One of the two roles a PC can take in Home sync, as a radio row with a line of explanation. */

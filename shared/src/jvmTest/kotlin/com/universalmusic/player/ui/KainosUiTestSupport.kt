@@ -21,16 +21,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 @Composable
 internal fun TestTheme(skin: Skin = Skin.FOLIO, content: @Composable () -> Unit) {
     val palette = when (skin) {
+        Skin.STILLWATER -> com.universalmusic.player.ui.theme.Stillwater.palette
         Skin.FROST -> com.universalmusic.player.ui.theme.frostPalette(false)
         Skin.NYX -> com.universalmusic.player.ui.theme.nyxPalette()
         else -> folioPalette(FolioTint.FOLIO, false)
     }
     KainosTheme(palette, skinTokens(skin)) {
-        when (skin) {
-            Skin.FROST -> com.universalmusic.player.ui.components.FrostGround(Modifier.fillMaxSize()) { content() }
-            Skin.NYX -> com.universalmusic.player.ui.components.NyxGround(Modifier.fillMaxSize()) { content() }
-            else -> Box(Modifier.fillMaxSize().skinGround()) { content() }
-        }
+        SkinGroundHost { Box(Modifier.fillMaxSize().skinGround()) { content() } }
     }
 }
 

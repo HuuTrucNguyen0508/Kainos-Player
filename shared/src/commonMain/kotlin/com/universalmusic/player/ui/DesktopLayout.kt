@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui
 
+import com.universalmusic.player.ui.theme.GroundStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -44,6 +45,7 @@ val DesktopUltraWideMinWidth: Dp = 2000.dp
 
 /** The Queue column's width on an ultrawide window. */
 val DesktopQueueColumnWidth: Dp = 400.dp
+internal val DesktopSheetGap = 10.dp
 
 val DesktopNowPlayingPaneMinWidth: Dp = 280.dp
 val DesktopNowPlayingPaneMaxWidth: Dp = 560.dp
@@ -169,11 +171,11 @@ fun DesktopResizeHandle(
     val onDrag by rememberUpdatedState(onDragWidthDelta)
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    val frost = LocalSkinTokens.current.skin == Skin.FROST
+    val floating = LocalSkinTokens.current.ground == GroundStyle.WALLPAPER
     val nyx = LocalSkinTokens.current.skin == Skin.NYX
-    val thickness = if (frost) 10.dp else 6.dp
-    val idle = if (frost || nyx) Color.Transparent else MaterialTheme.colorScheme.outlineVariant
-    val active = if (frost) LocalKainosPalette.current.rule else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    val thickness = if (floating) DesktopSheetGap else 6.dp
+    val idle = if (floating || nyx) Color.Transparent else MaterialTheme.colorScheme.outlineVariant
+    val active = if (floating) LocalKainosPalette.current.rule else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     Box(
         modifier
             .then(if (vertical) Modifier.height(thickness).fillMaxWidth() else Modifier.width(thickness).fillMaxHeight())

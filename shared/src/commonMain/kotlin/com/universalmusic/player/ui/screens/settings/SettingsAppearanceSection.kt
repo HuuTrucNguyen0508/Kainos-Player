@@ -3,6 +3,7 @@ package com.universalmusic.player.ui.screens
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
@@ -26,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -35,20 +39,24 @@ import com.universalmusic.player.data.settings.NowPlayingDock
 import com.universalmusic.player.data.settings.SkinChoice
 import com.universalmusic.player.data.settings.ThemeMode
 import com.universalmusic.player.platform.platformLabel
+import com.universalmusic.player.ui.theme.LocalSkinTokens
+import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.LocalFollowingCaelestia
 import com.universalmusic.player.ui.theme.folioPalette
 
 @Composable
-internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter) {
+internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter, platform: String = platformLabel()) {
     val settings by presenter.state.collectAsState()
-    val desktop = platformLabel() != "Android"
+    val desktop = platform != "Android"
+    val stillwater = desktop && LocalSkinTokens.current.skin == Skin.STILLWATER
+    val selectedSkin = if (!desktop && settings.skin == SkinChoice.STILLWATER) SkinChoice.PLATFORM_DEFAULT else settings.skin
     val following = LocalFollowingCaelestia.current
-    val palette = LocalKainosPalette.current
     SectionRule("Skin")
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val choices: @Composable () -> Unit = {
         SkinChoice.entries.forEach { skin ->
+            if (!desktop && skin == SkinChoice.STILLWATER) return@forEach
             KainosChip(
-                selected = settings.skin == skin,
+                selected = selectedSkin == skin,
                 onClick = { presenter.change { it.copy(skin = skin) } },
                 label = when (skin) {
                     SkinChoice.PLATFORM_DEFAULT -> if (desktop) "Match desktop" else "Platform default"
@@ -56,6 +64,7 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter) 
                     SkinChoice.CAELESTIA -> "Caelestia"
                     SkinChoice.FROST -> "Frost"
                     SkinChoice.NYX -> "Nyx"
+                    SkinChoice.STILLWATER -> "Stillwater"
                 },
                 accent = when (skin) {
                     SkinChoice.PLATFORM_DEFAULT -> AccentSlot.Gray
@@ -63,26 +72,36 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter) 
                     SkinChoice.CAELESTIA -> AccentSlot.Purple
                     SkinChoice.FROST -> AccentSlot.Gray
                     SkinChoice.NYX -> AccentSlot.Purple
+                    SkinChoice.STILLWATER -> AccentSlot.Teal
                 },
             )
         }
     }
+    if (desktop) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { choices() }
+    } else {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { choices() }
+    }
     Text(
-        if (desktop) "Match desktop follows your Folio, Caelestia, Frost or Nyx desktop as it changes. Frost is grey glass over your wallpaper; Nyx is dark only and switches to Frost Light in light mode."
+        if (stillwater) "Stillwater uses its own dark colours and coastal wallpaper."
+        else if (desktop) "Match desktop follows your current skin. In light mode it uses Frost Light for a Nyx desktop."
         else "Platform default uses Folio. Choose a skin to change the style.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    if (desktop) {
-        SettingToggle("Follow desktop colours", settings.followCaelestiaScheme) {
+    if (desktop && !stillwater) {
+        DesktopToggle("Follow desktop colours", "Folio always uses your saved tint.", settings.followCaelestiaScheme) {
             presenter.change { current -> current.copy(followCaelestiaScheme = it) }
         }
-        Text(
-            "Applies to Match desktop and Caelestia. Folio uses your saved tint.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
+    if (!stillwater) AppearanceColours(presenter, desktop, following)
+    DesktopLayoutSettings(presenter, desktop)
+}
+
+@Composable
+private fun AppearanceColours(presenter: SettingsPreferencesPresenter, desktop: Boolean, following: Boolean) {
+    val settings by presenter.state.collectAsState()
+    val palette = LocalKainosPalette.current
     val nyxExplicit = settings.skin == SkinChoice.NYX
     SectionRule("Light or dark")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -99,61 +118,79 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter) 
         nyxExplicit -> Text("Nyx is dark only", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         following -> Text("The desktop decides light or dark", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    SectionRule("Tint") {
-        Text("same set as the launcher", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    var showTints by remember { mutableStateOf(false) }
+    if (desktop) {
+        DesktopDisclosure("Tint", "${settings.tint.title} · Used by Folio and when desktop colours are unavailable or off.",
+            showTints) { showTints = !showTints }
+    } else {
+        SectionRule("Tint") {
+            Text("same set as the launcher", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(
+            "Choose the app's colours.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
-    Text(
-        if (desktop) "Used with Folio selected, or when desktop colours are off or unavailable."
-        else "Choose the app's colours.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    val dark = when (settings.themeMode) {
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-    }
-    Column(Modifier.selectableGroup()) {
-        FolioTint.entries.forEach { tint ->
-            val preview = folioPalette(tint, dark)
-            val selected = settings.tint == tint
-            LedgerRow(
-                modifier = Modifier.selectable(selected, role = Role.RadioButton) {
-                    presenter.change { it.copy(tint = tint) }
-                },
-                highlighted = selected,
-            ) {
-                RadioButton(selected, onClick = null)
-                Column(Modifier.weight(1f)) {
-                    Text(tint.title, style = MaterialTheme.typography.bodyLarge)
-                    Text(tint.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(
-                        preview.ground, preview.scheme.primary, preview.scheme.onBackground,
-                        preview.accents.teal, preview.accents.pink, preview.accents.yellow,
-                    ).forEach { swatch ->
-                        Box(
-                            Modifier.size(18.dp)
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .background(swatch)
-                                .border(1.dp, palette.hair, MaterialTheme.shapes.extraSmall),
-                        )
+    if (!desktop || showTints) {
+        val dark = when (settings.themeMode) {
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK -> true
+            ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        }
+        Column(Modifier.selectableGroup()) {
+            FolioTint.entries.forEach { tint ->
+                val preview = folioPalette(tint, dark)
+                val selected = settings.tint == tint
+                LedgerRow(
+                    modifier = Modifier.selectable(selected, role = Role.RadioButton) {
+                        presenter.change { it.copy(tint = tint) }
+                    },
+                    highlighted = selected,
+                ) {
+                    RadioButton(selected, onClick = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(tint.title, style = MaterialTheme.typography.bodyLarge)
+                        Text(tint.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            preview.ground, preview.scheme.primary, preview.scheme.onBackground,
+                            preview.accents.teal, preview.accents.pink, preview.accents.yellow,
+                        ).forEach { swatch ->
+                            Box(
+                                Modifier.size(18.dp)
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .background(swatch)
+                                    .border(1.dp, palette.hair, MaterialTheme.shapes.extraSmall),
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DesktopLayoutSettings(presenter: SettingsPreferencesPresenter, desktop: Boolean) {
+    val settings by presenter.state.collectAsState()
     SectionRule("Desktop layout")
-    SettingToggle("Compact desktop player", settings.compactMode) {
-        presenter.change { current -> current.copy(compactMode = it) }
+    if (desktop) {
+        DesktopToggle("Compact desktop player", "Show the mini bar. Select it to open Now Playing.", settings.compactMode) {
+            presenter.change { current -> current.copy(compactMode = it) }
+        }
+    } else {
+        SettingToggle("Compact desktop player", settings.compactMode) {
+            presenter.change { current -> current.copy(compactMode = it) }
+        }
+        Text(
+            "On desktop, hide the Now Playing side pane and use a compact bar instead. " +
+                "Open Now Playing from the bar when you want the full pane. Phone layout is unchanged.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
-    Text(
-        "On desktop, hide the Now Playing side pane and use a compact bar instead. " +
-            "Open Now Playing from the bar when you want the full pane. Phone layout is unchanged.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
     if (desktop) {
         Text("Desktop player position", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

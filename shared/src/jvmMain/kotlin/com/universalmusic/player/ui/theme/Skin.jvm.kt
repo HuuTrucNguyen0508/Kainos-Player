@@ -19,6 +19,14 @@ private val desktopFamily by lazy {
     if (family == null) FontFamily.SansSerif else FontFamily(family)
 }
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val stillwaterFamily by lazy {
+    FontFamily(listOf(400, 500, 600, 700).map { weight ->
+        Font("stillwater/GoogleSans.ttf", FontWeight(weight), FontStyle.Normal, FontVariation.Settings(FontVariation.weight(weight)))
+    })
+}
+
+internal actual fun stillwaterFontFamily(): FontFamily = stillwaterFamily
 internal actual fun caelestiaFontFamily(): FontFamily = desktopFamily
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)

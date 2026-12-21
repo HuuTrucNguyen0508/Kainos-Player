@@ -17,6 +17,17 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class DesktopEnvTest {
+    @Test fun bundledStillwaterArtUsesTheShellAspectRatio() {
+        val standard = com.universalmusic.player.ui.components.stillwaterArt(2050, 1000)
+        val wide = com.universalmusic.player.ui.components.stillwaterArt(3440, 1440)
+        assertEquals("/stillwater/2560.jpg", standard)
+        assertEquals("/stillwater/3440.jpg", wide)
+        for (path in listOf(standard, wide)) {
+            val art = javax.imageio.ImageIO.read(checkNotNull(javaClass.getResource(path)))
+            assertEquals(1440, art.height)
+        }
+    }
+
     @Test fun parsingMatchesShellFallback() {
         for (text in listOf("folio", "folio\n", "  folio ")) assertEquals(Skin.FOLIO, parseDesktopEnv(text))
         for (text in listOf("caelestia", "garbage", "FOLIO", "", null)) assertEquals(Skin.CAELESTIA, parseDesktopEnv(text))
@@ -77,10 +88,39 @@ class DesktopEnvTest {
         }
     }
 
+    @Test fun matchesStillwaterAfterNyxAndFrost() {
+        val dir = Files.createTempDirectory("kainos-stillwater-style")
+        try {
+            val frost = dir.resolve("frost.json")
+            val nyx = dir.resolve("nyx.json")
+            val stillwater = dir.resolve("stillwater.json")
+            val wall = "/walls/stillwater/3440.jpg"
+            fun match(path: String?) = wallpaperStyle(path, frost, nyx, stillwater)
+
+            assertEquals(null, match(wall))
+            stillwater.writeText("""{"wallpapers":[""")
+            assertEquals(null, match(wall))
+            stillwater.writeText("""{"id":"stillwater","wallpapers":["/walls/other.jpg","$wall"]}""")
+            assertEquals(Skin.STILLWATER, match(wall))
+            assertEquals(null, match("/elsewhere/3440.jpg"))
+            assertEquals(null, match(null))
+            assertEquals(DesktopLook(Skin.STILLWATER, wall), desktopLook(Skin.FOLIO, wall, frost, nyx, stillwater))
+
+            // An overlapping manifest must not displace a skin the player already renders.
+            frost.writeText("""{"wallpapers":["$wall"]}""")
+            assertEquals(Skin.FROST, match(wall))
+            nyx.writeText("""{"wallpapers":["$wall"]}""")
+            assertEquals(Skin.NYX, match(wall))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     @Test fun stylePathsRespectOverridesAndXdg() {
         for ((variable, styleId, resolver) in listOf(
             Triple("KAINOS_FROST_STYLE_FILE", "frost", ::frostStylePath),
             Triple("KAINOS_NYX_STYLE_FILE", "nyx", ::nyxStylePath),
+            Triple("KAINOS_STILLWATER_STYLE_FILE", "stillwater", ::stillwaterStylePath),
         )) {
             fun resolve(env: Map<String, String>) = resolver(env::get, "/test-home")
             assertEquals(Path.of("/custom/$styleId.json"), resolve(mapOf(variable to "/custom/$styleId.json", "XDG_CONFIG_HOME" to "/xdg")))

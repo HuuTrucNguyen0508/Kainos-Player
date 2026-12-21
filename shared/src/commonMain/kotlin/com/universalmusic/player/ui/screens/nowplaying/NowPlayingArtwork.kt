@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Icon
@@ -94,13 +96,16 @@ internal fun NowPlayingArtworkFrame(
 
 @Composable
 private fun AlbumCover(title: String?, artwork: Artwork?, light: Color, modifier: Modifier) {
-    val corner = RoundedCornerShape(LocalSkinTokens.current.rounding.large)
+    val tokens = LocalSkinTokens.current
+    val stillwater = tokens.skin.stillwater
+    val corner = RoundedCornerShape(if (stillwater != null) tokens.rounding.normal else tokens.rounding.large)
     AlbumLightCover(light, modifier) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             shape = corner,
             tonalElevation = 0.dp,
-            shadowElevation = 3.dp,
+            shadowElevation = if (stillwater != null) 0.dp else 3.dp,
+            border = stillwater?.let { BorderStroke(1.dp, it.skyRing) },
             color = MaterialTheme.colorScheme.surfaceContainerHighest,
         ) {
             if (title == null) {

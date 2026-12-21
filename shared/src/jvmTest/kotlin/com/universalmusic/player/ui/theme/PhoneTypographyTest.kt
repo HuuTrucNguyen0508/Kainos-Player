@@ -24,7 +24,7 @@ class PhoneTypographyTest {
 
     @Test
     fun androidReadingSizesFollowTheWindow() {
-        for (skin in Skin.entries) {
+        for (skin in Skin.entries.filter { it != Skin.STILLWATER }) {
             checkTheme(skin, "Android", 839, phone)
             checkTheme(skin, "Android", 1199, phone)
             checkTheme(skin, "Android", 1200, if (skin == Skin.FOLIO) folio else wide)

@@ -179,6 +179,7 @@ fun SkinPane(
     content: @Composable () -> Unit,
 ) {
     when {
+        LocalSkinTokens.current.skin == Skin.STILLWATER -> StillwaterSheet(modifier, dense = true) { content() }
         isFrost() -> FrostSheet(modifier, density) { content() }
         isNyx() -> NyxPane(modifier, over = true) { content() }
         else -> Surface(

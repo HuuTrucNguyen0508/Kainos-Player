@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -119,7 +120,7 @@ internal fun LibraryTabStrip(
         }
         return
     }
-    val ink = MaterialTheme.colorScheme.onSurface
+    val ink = LocalSkinTokens.current.skin.stillwater?.peach ?: MaterialTheme.colorScheme.onSurface
     Row(modifier.selectableGroup()) {
         tabs.forEach { item ->
             val on = item == selected

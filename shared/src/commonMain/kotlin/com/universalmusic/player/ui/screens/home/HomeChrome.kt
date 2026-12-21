@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,8 +69,9 @@ internal fun FavoritesHero(
     val palette = LocalKainosPalette.current
     val light by rememberAlbumLight(favorites.covers.firstOrNull()?.url)
     val mosaic = if (stacked) 112.dp else 176.dp
-    val nyx = isNyx()
-    val buttonShape = if (nyx) RoundedCornerShape(LocalSkinTokens.current.rounding.normal) else androidx.compose.material3.ButtonDefaults.shape
+    val buttonShape = if (isNyx() || LocalSkinTokens.current.skin.stillwater != null) {
+        MaterialTheme.shapes.medium
+    } else androidx.compose.material3.ButtonDefaults.shape
     val actions: @Composable () -> Unit = {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onPlay, enabled = favorites.count > 0, shape = buttonShape) {

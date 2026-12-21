@@ -1,5 +1,9 @@
 package com.universalmusic.player.ui.components
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawBehind
+import com.universalmusic.player.ui.theme.Stillwater
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -79,7 +83,7 @@ fun KainosTabBar(
     modifier: Modifier = Modifier,
 ) {
     val container = when (LocalSkinTokens.current.skin) {
-        Skin.NYX, Skin.FROST -> Color.Transparent
+        Skin.NYX, Skin.FROST, Skin.STILLWATER -> Color.Transparent
         Skin.FOLIO -> LocalKainosPalette.current.sheet
         Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
     }
@@ -113,7 +117,7 @@ fun KainosRail(
     // Frost's rail sits inside its own glass sheet; Nyx sits on the 82% slab over the sky.
     val container = when (tokens.skin) {
         Skin.FOLIO -> palette.ground
-        Skin.FROST -> Color.Transparent
+        Skin.FROST, Skin.STILLWATER -> Color.Transparent
         Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
         Skin.NYX -> NyxLightTokens.slab
     }
@@ -171,6 +175,15 @@ private fun RailMark() {
     }
 }
 
+/** The same leading peach bar marks the active destination and the song in progress. */
+@Composable
+internal fun Modifier.stillwaterSelection(): Modifier {
+    val corner = LocalSkinTokens.current.rounding.normal
+    return clip(RoundedCornerShape(Stillwater.marker, corner, corner, Stillwater.marker))
+        .background(Stillwater.raised)
+        .drawBehind { drawRect(Stillwater.peach, size = Size(Stillwater.marker.toPx(), size.height)) }
+}
+
 @Composable
 private fun TabItem(item: AppDestination, active: Boolean, onClick: () -> Unit) {
     val palette = LocalKainosPalette.current
@@ -208,9 +221,15 @@ private fun TabItem(item: AppDestination, active: Boolean, onClick: () -> Unit) 
     val folio = tokens.skin == Skin.FOLIO
     // Frost has no hue: the active tab inverts to an ink pill, as the shell marks its workspace.
     val frost = tokens.skin == Skin.FROST
-    val hue = if (frost) scheme.onPrimary else palette.accent(item.accent, AccentUse.Mark, if (folio) palette.tile else scheme.secondaryContainer)
+    val stillwater = tokens.skin.stillwater
+    val hue = when {
+        stillwater != null -> stillwater.peach
+        frost -> scheme.onPrimary
+        else -> palette.accent(item.accent, AccentUse.Mark, if (folio) palette.tile else scheme.secondaryContainer)
+    }
     val pillColor by animateColorAsState(
         when {
+            stillwater != null -> Color.Transparent
             folio -> palette.tile
             active && frost -> scheme.primary
             active -> scheme.secondaryContainer
@@ -221,7 +240,7 @@ private fun TabItem(item: AppDestination, active: Boolean, onClick: () -> Unit) 
     )
     Column(
         Modifier
-            .clip(RoundedCornerShape(tokens.rounding.normal))
+            .then(if (stillwater != null && active) Modifier.stillwaterSelection() else Modifier.clip(RoundedCornerShape(tokens.rounding.normal)))
             .selectable(active, onClick = onClick, role = Role.Tab)
             .padding(horizontal = 6.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

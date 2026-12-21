@@ -14,6 +14,7 @@ import com.universalmusic.player.ui.theme.AccentUse
 import com.universalmusic.player.ui.theme.Accents
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,7 +75,7 @@ internal fun DownloadsContent(
     val usedMiB = snapshot.bytesUsed / (1024 * 1024)
     val maxMiB = snapshot.maxBytes / (1024 * 1024)
     val android = platform == "Android"
-    SectionRule("Downloads")
+    if (android) SectionRule("Downloads")
     Text(
         "Hearted YouTube audio and YouTube matches for Spotify hearts can be cached. " +
             "Local files play from your folders. Spotify DRM audio is never downloaded.",
@@ -114,7 +115,16 @@ internal fun DownloadsContent(
             modifier = Modifier.padding(top = 8.dp),
         )
     } else {
-        snapshot.items.forEach { item -> DownloadRow(item, actions, now) }
+        if (android) {
+            snapshot.items.forEach { item -> DownloadRow(item, actions, now, inline = false) }
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val inline = maxWidth >= 700.dp
+                Column {
+                    snapshot.items.forEach { item -> DownloadRow(item, actions, now, inline) }
+                }
+            }
+        }
     }
     if (snapshot.recentEvictions.isNotEmpty()) {
         SectionRule("Recent cache removals", Modifier.padding(top = 16.dp))
@@ -163,67 +173,83 @@ internal fun extractorFix(android: Boolean): String = if (android) {
 }
 
 @Composable
-private fun DownloadRow(item: DownloadItemState, actions: DownloadActions, now: Long) {
+private fun DownloadRow(item: DownloadItemState, actions: DownloadActions, now: Long, inline: Boolean) {
     val hair = LocalKainosPalette.current.hair
+    val modifier = Modifier.fillMaxWidth()
+        .drawBehind { drawLine(hair, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
+        .padding(vertical = 8.dp)
+    if (inline) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DownloadDetails(item, now)
+            }
+            DownloadButtons(item, actions)
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            DownloadDetails(item, now)
+            DownloadButtons(item, actions)
+        }
+    }
+}
+
+@Composable
+private fun DownloadDetails(item: DownloadItemState, now: Long) {
+    Text(item.title, style = MaterialTheme.typography.titleSmall)
+    Text(
+        buildString {
+            append(item.artistLine)
+            item.sizeBytes?.let { append(", ${it / 1024} KiB") }
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        AvailabilityMark(item.phase.availability, phaseLabel(item, now))
+        if (item.isSpotifyViaYouTubeMatch) SourceMark(SourceKind.YouTube, "YouTube match")
+        if (item.pinned) AccentBadge("Pinned", AccentSlot.Orange)
+    }
+    item.errorMessage?.let {
+        // A retry is expected to recover, so only a final failure reads as an error.
+        val color = if (item.phase == DownloadPhase.FAILED) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Text(it, style = MaterialTheme.typography.bodySmall, color = color)
+    }
+    if (item.phase == DownloadPhase.DOWNLOADING) {
+        val progress = item.progress
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress.coerceIn(0f, 1f) },
+                color = LocalKainosPalette.current.accent(Accents.downloading, AccentUse.Mark),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            LinearProgressIndicator(
+                color = LocalKainosPalette.current.accent(Accents.downloading, AccentUse.Mark),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadButtons(item: DownloadItemState, actions: DownloadActions) {
     val id = item.ownerCanonicalId
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .drawBehind { drawLine(hair, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(item.title, style = MaterialTheme.typography.titleSmall)
-        Text(
-            buildString {
-                append(item.artistLine)
-                item.sizeBytes?.let { append(", ${it / 1024} KiB") }
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AvailabilityMark(item.phase.availability, phaseLabel(item, now))
-            if (item.isSpotifyViaYouTubeMatch) SourceMark(SourceKind.YouTube, "YouTube match")
-            if (item.pinned) AccentBadge("Pinned", AccentSlot.Orange)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (item.phase == DownloadPhase.NOT_DOWNLOADED) {
+            OutlinedButton(onClick = { actions.download(id) }) { Text("Download") }
+            return@Row
         }
-        item.errorMessage?.let {
-            // A retry is expected to recover, so only a final failure reads as an error.
-            val color = if (item.phase == DownloadPhase.FAILED) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Text(it, style = MaterialTheme.typography.bodySmall, color = color)
+        if (item.phase == DownloadPhase.FAILED || item.retryAtMs != null) {
+            TextButton(onClick = { actions.retry(id) }) { Text(if (item.retryAtMs != null) "Retry now" else "Retry") }
         }
-        if (item.phase == DownloadPhase.DOWNLOADING) {
-            val progress = item.progress
-            if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    color = LocalKainosPalette.current.accent(Accents.downloading, AccentUse.Mark),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                LinearProgressIndicator(
-                    color = LocalKainosPalette.current.accent(Accents.downloading, AccentUse.Mark),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        TextButton(onClick = { actions.togglePin(id) }) {
+            Text(if (item.pinned) "Unpin" else "Pin")
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (item.phase == DownloadPhase.NOT_DOWNLOADED) {
-                OutlinedButton(onClick = { actions.download(id) }) { Text("Download") }
-                return@Row
-            }
-            if (item.phase == DownloadPhase.FAILED || item.retryAtMs != null) {
-                TextButton(onClick = { actions.retry(id) }) { Text(if (item.retryAtMs != null) "Retry now" else "Retry") }
-            }
-            TextButton(onClick = { actions.togglePin(id) }) {
-                Text(if (item.pinned) "Unpin" else "Pin")
-            }
-            OutlinedButton(onClick = { actions.remove(id) }) { Text("Remove") }
-        }
+        OutlinedButton(onClick = { actions.remove(id) }) { Text("Remove") }
     }
 }
 

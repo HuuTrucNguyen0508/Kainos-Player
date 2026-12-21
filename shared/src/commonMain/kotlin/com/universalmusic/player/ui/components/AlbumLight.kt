@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.components
 
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
@@ -101,8 +102,9 @@ fun rememberArtworkTint(artworkUrl: String?): Color? {
  */
 @Composable
 fun rememberAlbumLight(artworkUrl: String?): State<Color> {
-    // Frost and Nyx do not tint around covers with sampled album light.
+    // The wallpaper skins already carry the light behind the cover.
     val skin = LocalSkinTokens.current.skin
+    skin.stillwater?.let { return remember(it) { mutableStateOf(it.surface) } }
     if (skin == Skin.FROST || skin == Skin.NYX) return remember { mutableStateOf(Color.Transparent) }
     val scheme = MaterialTheme.colorScheme
     val tint = rememberArtworkTint(artworkUrl)
@@ -148,7 +150,7 @@ fun Modifier.skinAlbumLight(light: Color, centerX: Float, centerY: Float): Modif
 fun AlbumLightCover(light: Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val tokens = LocalSkinTokens.current
     val scheme = MaterialTheme.colorScheme
-    if (tokens.skin == Skin.FROST) {
+    if (tokens.skin == Skin.FROST || tokens.skin.stillwater != null) {
         // Frost sets the cover straight on the glass, as the shell's Media page does.
         Box(modifier) { content() }
     } else if (tokens.skin == Skin.NYX) {

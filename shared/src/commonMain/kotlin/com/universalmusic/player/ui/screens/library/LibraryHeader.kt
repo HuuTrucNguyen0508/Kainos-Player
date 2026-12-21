@@ -1,5 +1,6 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -252,11 +253,11 @@ internal fun LibrarySearchField(
 ) {
     val focusManager = LocalFocusManager.current
     val nyx = isNyx()
-    val nyxShape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal)
+    val stillwater = LocalSkinTokens.current.skin.stillwater
     OutlinedTextField(
         value = queryField,
         onValueChange = onQueryField,
-        shape = if (nyx) nyxShape else OutlinedTextFieldDefaults.shape,
+        shape = if (nyx || stillwater != null) MaterialTheme.shapes.medium else OutlinedTextFieldDefaults.shape,
         colors = if (nyx) {
             OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = NyxLightTokens.inputBase,
@@ -269,6 +270,15 @@ internal fun LibrarySearchField(
                 unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 focusedTextColor = MaterialTheme.colorScheme.onSurface,
                 unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            )
+        } else if (stillwater != null) {
+            OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = stillwater.ink,
+                unfocusedContainerColor = stillwater.card,
+                focusedBorderColor = stillwater.glass,
+                unfocusedBorderColor = stillwater.line,
+                focusedLeadingIconColor = stillwater.glass,
+                cursorColor = stillwater.glass,
             )
         } else {
             OutlinedTextFieldDefaults.colors()

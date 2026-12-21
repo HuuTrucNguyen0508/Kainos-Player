@@ -1,5 +1,7 @@
 package com.universalmusic.player.ui.components
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -272,9 +274,10 @@ fun Slip(
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
     val folio = tokens.skin == Skin.FOLIO
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(if (folio) tokens.rounding.large else tokens.rounding.extraLarge)
-    val color = if (folio) palette.sheet else MaterialTheme.colorScheme.surfaceContainer
-    val border = if (folio) BorderStroke(1.dp, palette.hair) else null
+    val stillwater = tokens.skin.stillwater
+    val shape = RoundedCornerShape(if (folio || stillwater != null) tokens.rounding.large else tokens.rounding.extraLarge)
+    val color = stillwater?.card ?: if (folio) palette.sheet else MaterialTheme.colorScheme.surfaceContainer
+    val border = if (folio || stillwater != null) BorderStroke(1.dp, palette.hair) else null
     if (tokens.skin == Skin.FROST) {
         // Inside a sheet a Frost card is a lift, lighter than the glass under it; on its own (the
         // mini bar) it is a dense glass bar over the wallpaper's dark rock.
@@ -362,6 +365,7 @@ fun LedgerRow(
     val tokens = LocalSkinTokens.current
     val folio = tokens.skin == Skin.FOLIO
     val nyx = tokens.skin == Skin.NYX
+    val stillwater = tokens.skin.stillwater
     val shape = RoundedCornerShape(if (folio) 0.dp else tokens.rounding.normal)
     val fill = when {
         nyx -> Color.Transparent
@@ -374,8 +378,11 @@ fun LedgerRow(
         modifier
             .fillMaxWidth()
             .then(
-                if (nyx && highlighted) Modifier.nyxWash(shape, full = false)
-                else Modifier.clip(shape).background(fill),
+                when {
+                    nyx && highlighted -> Modifier.nyxWash(shape, full = false)
+                    stillwater != null && highlighted -> Modifier.stillwaterSelection()
+                    else -> Modifier.clip(shape).background(fill)
+                },
             )
             .then(
                 when {
@@ -509,7 +516,7 @@ fun KainosChip(
             }
         },
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = Color.Transparent,
+            containerColor = tokens.skin.stillwater?.pill ?: Color.Transparent,
             selectedContainerColor = selectedFill,
             selectedLabelColor = selectedInk,
             selectedLeadingIconColor = selectedInk,
@@ -518,8 +525,8 @@ fun KainosChip(
         border = FilterChipDefaults.filterChipBorder(
             enabled = enabled,
             selected = selected,
-            borderColor = if (folio) palette.rule else if (frost) palette.hair else scheme.outline,
-            selectedBorderColor = Color.Transparent,
+            borderColor = if (folio) palette.rule else if (frost) palette.hair else tokens.skin.stillwater?.pillRing ?: scheme.outline,
+            selectedBorderColor = tokens.skin.stillwater?.chipRing ?: Color.Transparent,
         ),
     )
 }
@@ -534,6 +541,31 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
     val tokens = LocalSkinTokens.current
     val frost = tokens.skin == Skin.FROST
     val nyx = tokens.skin == Skin.NYX
+    val stillwater = tokens.skin.stillwater
+    val initial = seed.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
+    if (stillwater != null) {
+        val hue = palette.accents.forKey(seed)
+        // Missing covers keep their monogram in the list. At album size it becomes the record label.
+        BoxWithConstraints(
+            modifier.background(lerp(stillwater.surface, hue, .14f)).drawBehind {
+                if (size.minDimension >= stillwater.coverDetailMin.toPx()) {
+                    val radius = size.minDimension * .44f
+                    drawCircle(stillwater.ink, radius)
+                    for (ring in 5..10) {
+                        drawCircle(hue.copy(alpha = .18f), radius * ring / 11, style = Stroke(radius / 120))
+                    }
+                    drawCircle(hue, radius * .36f)
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            val edge = minOf(maxWidth, maxHeight)
+            val label = edge >= stillwater.coverDetailMin
+            val size = with(LocalDensity.current) { (edge * if (label) .18f else .44f).toSp() }
+            Text(initial, style = MaterialTheme.typography.displaySmall.copy(fontSize = size, lineHeight = size), color = if (label) stillwater.ink else hue)
+        }
+        return
+    }
     // Frost draws the shell's neutral cover plate for missing art, never a hue.
     val plate = frostGlass(palette.isDark)
     val hue = if (frost) plate.coverPlateTop else palette.accents.forKey(seed)
@@ -541,7 +573,6 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
     val ink = if (frost) contrastingColor(Color.White, lerp(hue, deep, .5f), Color.White, 3.0)
         else if (nyx) MaterialTheme.colorScheme.onSurface
         else contrastingColor(palette.ground, deep, palette.ground, 3.0)
-    val initial = seed.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
     BoxWithConstraints(
         modifier
             .background(if (frost) Brush.verticalGradient(listOf(hue, deep)) else Brush.linearGradient(listOf(hue, deep)))
@@ -629,13 +660,18 @@ fun PlayButton(
         }
         return
     }
+    val round = folio || tokens.skin == Skin.STILLWATER
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = if (folio) tokens.rounding.full else androidx.compose.foundation.shape.RoundedCornerShape(tokens.rounding.large),
+        shape = when {
+            folio -> tokens.rounding.full
+            round -> androidx.compose.foundation.shape.CircleShape
+            else -> RoundedCornerShape(tokens.rounding.large)
+        },
         color = if (folio) scheme.onBackground else scheme.primary,
         contentColor = if (folio) scheme.background else scheme.onPrimary,
-        modifier = modifier.size(if (folio) size else size * 1.25f, if (folio) size else size * .8f),
+        modifier = modifier.size(if (round) size else size * 1.25f, if (round) size else size * .8f),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -730,7 +766,7 @@ fun DisplayHero(
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
     val typography = MaterialTheme.typography
-    val frost = tokens.skin == Skin.FROST
+    val plainTitle = tokens.skin == Skin.FROST || tokens.skin.stillwater != null
     if (tokens.skin == Skin.NYX) {
         val spacing = LocalNyxSpacing.current
         val pillShape = RoundedCornerShape(tokens.rounding.normal)
@@ -764,13 +800,13 @@ fun DisplayHero(
             Text(
                 it,
                 // Frost sets the line in the plain sans, like the shell's captions.
-                style = if (frost) typography.labelLarge else typography.titleSmall.copy(fontFamily = tokens.display, fontStyle = FontStyle.Italic),
+                style = if (plainTitle) typography.labelLarge else typography.titleSmall.copy(fontFamily = tokens.display, fontStyle = FontStyle.Italic),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Box(contentAlignment = Alignment.CenterStart) {
             // Frost keeps the headline alone: the ghost numeral would only compete with it.
-            ghost?.takeUnless { frost }?.let {
+            ghost?.takeUnless { plainTitle }?.let {
                 Text(
                     it,
                     style = typography.displayLarge.copy(
@@ -789,7 +825,7 @@ fun DisplayHero(
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = if (ghost != null && !frost) 12.dp else 0.dp),
+                modifier = Modifier.padding(start = if (ghost != null && !plainTitle) 12.dp else 0.dp),
             )
         }
     }

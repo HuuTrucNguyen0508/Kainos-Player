@@ -1,23 +1,35 @@
 package com.universalmusic.player.ui.screens
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.model.SourceSelectionMode
 import com.universalmusic.player.platform.platformLabel
+import com.universalmusic.player.ui.theme.LocalKainosPalette
 
 @Composable
-internal fun SettingsPlaybackSection(presenter: SettingsPreferencesPresenter) {
+internal fun SettingsPlaybackSection(presenter: SettingsPreferencesPresenter, platform: String = platformLabel()) {
+    if (platform == "Linux") {
+        DesktopPlayback(presenter)
+        return
+    }
     val settings by presenter.state.collectAsState()
         Text("Playback", style = MaterialTheme.typography.titleMedium)
         Text("Quality preference", style = MaterialTheme.typography.labelLarge)
@@ -49,7 +61,7 @@ internal fun SettingsPlaybackSection(presenter: SettingsPreferencesPresenter) {
             presenter.change { current -> current.copy(volumeLevelling = it) }
         }
         Text(
-            levellingNote(platformLabel()),
+            levellingNote(platform),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -58,7 +70,7 @@ internal fun SettingsPlaybackSection(presenter: SettingsPreferencesPresenter) {
             presenter.change { current -> current.copy(perTrackEqualizer = it) }
         }
         Text(
-            equalizerNote(platformLabel(), equalizerProgress.first, equalizerProgress.second),
+            equalizerNote(platform, equalizerProgress.first, equalizerProgress.second),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -81,6 +93,14 @@ internal fun SettingsPlaybackSection(presenter: SettingsPreferencesPresenter) {
 @Composable
 internal fun SettingsLibrarySection(presenter: SettingsPreferencesPresenter) {
     val settings by presenter.state.collectAsState()
+    if (platformLabel() == "Linux") {
+        DesktopToggle("Hide duplicates",
+            "Show and play one copy of each recording in Library and Home. Local files take priority. Search still shows every result.",
+            settings.libraryHideDuplicates) { enabled ->
+            presenter.change { it.copy(libraryHideDuplicates = enabled) }
+        }
+        return
+    }
     Text("Library", style = MaterialTheme.typography.titleMedium)
     SettingToggle("Hide duplicates", settings.libraryHideDuplicates) {
         presenter.change { current -> current.copy(libraryHideDuplicates = it) }
@@ -115,4 +135,50 @@ internal fun levellingNote(platform: String): String {
         "Quiet tracks are raised only as far as their peaks allow. $analysis " +
         "Files without tags or measurements and streamed YouTube audio play at their own level. " +
         "Now Playing shows the gain applied."
+}
+
+@Composable
+private fun DesktopPlayback(presenter: SettingsPreferencesPresenter) {
+    val settings by presenter.state.collectAsState()
+    val progress by presenter.equalizerProgress.collectAsState()
+    val (analysed, total) = progress
+    var choosing by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf(false) }
+
+    Box {
+        DesktopDisclosure("Quality preference", settings.sourceSelection.label(), choosing) { choosing = !choosing }
+        DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+            SourceSelectionMode.entries.filterNot { it.name.startsWith("FORCE") }.forEach { mode ->
+                DropdownMenuItem(
+                    text = { Text(mode.label()) },
+                    leadingIcon = { RadioButton(settings.sourceSelection == mode, onClick = null) },
+                    onClick = {
+                        presenter.change { it.copy(sourceSelection = mode) }
+                        choosing = false
+                    },
+                )
+            }
+        }
+    }
+    DesktopToggle("Even out the volume of local files", "Match the loudness of your tracks to Spotify.",
+        settings.volumeLevelling) { enabled ->
+        presenter.change { it.copy(volumeLevelling = enabled) }
+    }
+    DesktopToggle("Per-track equalizer", "Edit each track’s curve in Now Playing." +
+        if (total > 0) " $analysed of $total tracks analysed." else "", settings.perTrackEqualizer) { enabled ->
+        presenter.change { it.copy(perTrackEqualizer = enabled) }
+    }
+    HorizontalDivider(color = LocalKainosPalette.current.hair)
+    DesktopToggle("Start the source's radio from Search",
+        "Play Spotify radio or YouTube Mix next. Turn off to continue with results from that source.",
+        settings.searchRadioEnabled) { enabled ->
+        presenter.change { it.copy(searchRadioEnabled = enabled) }
+    }
+    HorizontalDivider(color = LocalKainosPalette.current.hair)
+    DesktopDisclosure("How playback works", "Track transitions, volume and equalizer settings.", details) { details = !details }
+    if (details) {
+        SetupNote(PLAYBACK_BEHAVIOUR_NOTE)
+        SetupNote(levellingNote(platformLabel()))
+        SetupNote(equalizerNote(platformLabel(), 0, 0))
+    }
 }

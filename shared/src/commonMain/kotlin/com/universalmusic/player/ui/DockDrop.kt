@@ -429,8 +429,7 @@ private fun CarryCard(light: Color, content: @Composable () -> Unit) {
         Box(Modifier.albumLightStrip(light, dark).widthIn(min = 200.dp, max = 280.dp)) { content() }
     }
     when (tokens.skin) {
-        Skin.FROST -> SkinPane(density = GlassDensity.Dense, content = body)
-        Skin.NYX -> SkinPane(density = GlassDensity.Dense, content = body)
+        Skin.FROST, Skin.STILLWATER, Skin.NYX -> SkinPane(density = GlassDensity.Dense, content = body)
         Skin.FOLIO -> Surface(
             shape = shape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,

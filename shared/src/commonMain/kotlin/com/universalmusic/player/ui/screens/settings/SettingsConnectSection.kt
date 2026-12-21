@@ -1,10 +1,19 @@
 package com.universalmusic.player.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -16,19 +25,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.platform.SpotifyWebPlaybackState
 import com.universalmusic.player.platform.openUrl
+import com.universalmusic.player.platform.platformLabel
 import com.universalmusic.player.ui.components.SectionRule
 import com.universalmusic.player.ui.reportsTextInputFocus
 import com.universalmusic.player.ui.theme.Accents
+import com.universalmusic.player.ui.theme.LocalKainosPalette
 
 internal const val SpotifyDashboardUrl = "https://developer.spotify.com/dashboard"
 internal const val YouTubeApiUrl = "https://console.cloud.google.com/apis/library/youtube.googleapis.com"
@@ -52,7 +67,17 @@ internal fun SettingsSpotifySection(
     var clientId by remember(settings.spotifyClientId, ready) { mutableStateOf(ui.config.spotifyClientId.orEmpty()) }
     val firstMove = remember { FocusRequester() }
 
-    SectionRule(MusicSource.Spotify.title, accent = Accents.spotify, trailing = { SourceStatusMark(readiness) })
+    if (platformLabel() == "Linux") {
+        val arrival = LocalSettingsArrival.current
+        var expanded by remember(arrival) {
+            mutableStateOf(arrival == SettingsTarget.SpotifyClientId || arrival == SettingsTarget.SpotifySignIn ||
+                arrival == SettingsTarget.SpotifyPlayback)
+        }
+        DesktopProviderRow(readiness, "Account, playback and Discover Weekly", expanded) { expanded = !expanded }
+        if (!expanded) return
+    } else {
+        SectionRule(MusicSource.Spotify.title, accent = Accents.spotify, trailing = { SourceStatusMark(readiness) })
+    }
     if (!connected) {
         SetupNote(
             "Spotify only lets an app in with a Client ID, and Kainos has no shared one. " +
@@ -179,7 +204,16 @@ internal fun SettingsYouTubeSection(
     var apiKey by remember(ui.settings.youtubeDataApiKey, ready) { mutableStateOf(ui.config.youtubeDataApiKey.orEmpty()) }
     val firstMove = remember { FocusRequester() }
 
-    SectionRule(MusicSource.YouTube.title, accent = Accents.youtube, trailing = { SourceStatusMark(readiness) })
+    if (platformLabel() == "Linux") {
+        val arrival = LocalSettingsArrival.current
+        var expanded by remember(arrival) {
+            mutableStateOf(arrival == SettingsTarget.YouTubeKey || arrival == SettingsTarget.YouTubePlayback)
+        }
+        DesktopProviderRow(readiness, "YouTube Data API key and playback", expanded) { expanded = !expanded }
+        if (!expanded) return
+    } else {
+        SectionRule(MusicSource.YouTube.title, accent = Accents.youtube, trailing = { SourceStatusMark(readiness) })
+    }
     if (!configured) {
         SetupNote(
             "Google only answers searches from an app with an API key, and Kainos has no shared one. " +
@@ -250,5 +284,26 @@ private fun CopyableValue(value: String) {
             clipboard.setText(AnnotatedString(value))
             copied = true
         }) { Text(if (copied) "Copied" else "Copy") }
+    }
+}
+
+@Composable
+private fun DesktopProviderRow(readiness: SourceReadiness, summary: String, expanded: Boolean, toggle: () -> Unit) {
+    HorizontalDivider(color = LocalKainosPalette.current.hair)
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle)
+            .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SourceTile(readiness.source)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(readiness.source.title, style = MaterialTheme.typography.titleMedium)
+            SetupNote(if (readiness.status == SourceStatus.Ready) summary else readiness.detail)
+        }
+        SourceStatusMark(readiness)
+        Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null,
+            tint = MaterialTheme.colorScheme.primary)
     }
 }
