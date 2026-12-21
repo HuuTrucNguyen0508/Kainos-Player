@@ -192,7 +192,7 @@ class CachedAudioSyncTest {
             val pc = Device(root, "pc", HEARTED_AUDIO_CACHE_MAX_BYTES, scope)
             val track = ytTrack("offered")
             pc.heart(track)
-            val offer = CachedAudioOffer(ownerCanonicalId = track.canonicalId, fileToken = "offered.m4a",
+            val offer = CachedAudioOffer(ownerCanonicalId = track.canonicalId, fileToken = "01".repeat(16) + ".m4a",
                 sizeBytes = 10, youtubeVideoId = "offered")
             val service = HomeLanSyncService(
                 scope, { settings }, { settings = it(settings) }, pc.library, KainosPlaylistRepository(),
