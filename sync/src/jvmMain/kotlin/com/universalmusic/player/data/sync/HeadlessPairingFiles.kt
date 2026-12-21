@@ -48,9 +48,27 @@ internal fun ensurePairingRequestDir(dir: Path) {
     Files.createDirectories(dataDir)
     checkDirectory(dataDir, GROUP_OR_OTHER_WRITE)
     createPrivateDirectory(homeLan)
+    dropGroupAndOtherWrite(homeLan)
     checkDirectory(homeLan, GROUP_OR_OTHER_WRITE)
     createPrivateDirectory(dir)
     checkDirectory(dir, GROUP_OR_OTHER)
+}
+
+/**
+ * `home-lan` is often created first by the device identity or hub lock under the user's umask
+ * (0775 with umask 002). Tighten it only when this user owns it and its parent, already checked,
+ * is not writable by anyone else, so no other user could have put it there.
+ */
+private fun dropGroupAndOtherWrite(dir: Path) {
+    val attrs = Files.readAttributes(dir, "unix:uid,mode", NOFOLLOW_LINKS)
+    val mode = attrs.getValue("mode") as Int
+    if ((mode and FILE_TYPE_MASK) != DIRECTORY || attrs["uid"] != libc.geteuid()) return
+    if ((mode and GROUP_OR_OTHER_WRITE) == 0) return
+    val permissions = Files.getPosixFilePermissions(dir, NOFOLLOW_LINKS).apply {
+        remove(java.nio.file.attribute.PosixFilePermission.GROUP_WRITE)
+        remove(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE)
+    }
+    Files.setPosixFilePermissions(dir, permissions)
 }
 
 internal fun validatePairingRequestDir(dir: Path) {

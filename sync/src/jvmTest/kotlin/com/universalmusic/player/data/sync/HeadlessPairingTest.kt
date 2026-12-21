@@ -224,7 +224,7 @@ class HeadlessPairingTest {
     fun writableDataAndRequestDirectoriesRefuseHeadlessApproval() = runBlocking {
         val approver = HeadlessPairingApprover(service, dir)
         approver.prepare()
-        for (unsafeDir in listOf(root, dir.parent, dir)) {
+        for (unsafeDir in listOf(root, dir)) {
             val original = Files.getPosixFilePermissions(unsafeDir)
             val writable = PosixFilePermissions.fromString("rwxrwxrwx")
             Files.setPosixFilePermissions(unsafeDir, writable)
@@ -237,6 +237,26 @@ class HeadlessPairingTest {
             } finally {
                 Files.setPosixFilePermissions(unsafeDir, original)
             }
+        }
+    }
+
+    @Test
+    fun umaskWritableHomeLanIsTightenedOnlyUnderAPrivateDataDir() = runBlocking {
+        val approver = HeadlessPairingApprover(service, dir)
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
+        Files.createDirectories(dir.parent, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxrwxr-x")))
+        Files.setPosixFilePermissions(dir.parent, PosixFilePermissions.fromString("rwxrwxr-x"))
+
+        approver.prepare()
+        assertEquals(PosixFilePermissions.fromString("rwxr-xr-x"), Files.getPosixFilePermissions(dir.parent))
+
+        Files.setPosixFilePermissions(dir.parent, PosixFilePermissions.fromString("rwxrwxr-x"))
+        Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwxrwxrwx"))
+        try {
+            assertFailsWith<IllegalStateException> { approver.prepare() }
+            assertEquals(PosixFilePermissions.fromString("rwxrwxr-x"), Files.getPosixFilePermissions(dir.parent))
+        } finally {
+            Files.setPosixFilePermissions(root, PosixFilePermissions.fromString("rwx------"))
         }
     }
 
