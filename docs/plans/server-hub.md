@@ -100,18 +100,17 @@ over Tailscale adb from the Echo mirror.
 
 ## What step 1 added (branch `feat/server-hub-code`)
 
-- `kainos-player --hub-only` logs each pairing attempt (escaped peer name, attempt ID and six-digit code; never a
-  nonce, key or fingerprint) and prints its pairing link at start (`Kainos pairing link: kainos-pair:3?…`).
-- `kainos-player --pair-confirm <attempt-id> <code>`, `--pair-reject <attempt-id>` and `--pair-link` write independent requests into
-  `<data dir>/home-lan/pairing-requests/` (mode 0700, files 0600, a request older than 15 s is dropped),
-  which the hub-only process checks every second and answers in a matching result file; the command prints the
-  answer on the terminal (the launcher does not send these to the log) and exits non-zero on failure.
-  The Linux hub checks the owner and permissions on the open request and reads at most 4 KiB.
-  The data directory and its Home sync directory must belong to the hub user and grant write access
-  only to that user. The request directory must be private to the hub user.
-  A stale attempt ID leaves the current pairing alone.
-  A wrong code rejects the attempt rather than leaving it open, so the other device starts again.
-  Only a `--hub-only` process answers; a GUI hub keeps its Confirm button.
+- `kainos-player --hub-only` logs the escaped peer name, attempt ID and six-digit code for each
+  pairing attempt. At startup it prints its pairing link (`Kainos pairing link: kainos-pair:3?…`).
+- `kainos-player --pair-confirm <attempt-id> <code>`, `--pair-reject <attempt-id>` and `--pair-link`
+  publish independent requests in `<data dir>/home-lan/pairing-requests/` (mode 0700, files 0600).
+  The hub checks for requests every second and answers each in its own result file. The command
+  prints the answer on the terminal and exits non-zero on failure.
+  The Linux hub checks the owner and permissions on the open request and rejects requests over 4 KiB
+  or older than 15 seconds. The data directory and its Home sync directory must belong to the hub
+  user and grant write access only to that user. The request directory must be private to the hub user.
+  A stale attempt ID leaves the current pairing alone. A wrong code for the active attempt ends it,
+  so the other device starts again. A GUI hub uses its own Confirm button.
 - `KAINOS_HUB_ADVERTISE_HOST` sets the pairing link's host (an RFC 1918 or `100.64.0.0/10` IPv4
   literal; anything else is ignored with a warning). The stored hub address is probed first and mDNS is
   the fallback, as before; nothing else filters a `100.x` address.
