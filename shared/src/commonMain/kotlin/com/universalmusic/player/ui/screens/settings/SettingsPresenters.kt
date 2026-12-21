@@ -342,6 +342,15 @@ internal class SettingsSyncPresenter(
         )
     }
 
+    /** A pairing link read from the clipboard goes the same way as a scanned code. */
+    fun pasted(raw: String?) {
+        if (session != null) return
+        if (raw.isNullOrBlank()) {
+            pairingJob?.cancel()
+            pairing.value = PairingUiState.Failed("The clipboard is empty. Copy the hub's pairing link, then tap Paste pairing link.")
+        } else scanned(raw)
+    }
+
     /** The camera could not scan, for example because the permission was refused. */
     fun scanUnavailable(reason: String) {
         if (session == null) pairing.value = PairingUiState.Failed(reason)

@@ -61,7 +61,10 @@ internal fun SettingsDevicesSection(
     val syncNotice = syncUi.notice
     val pairingLink by remember(visible) { if (visible) syncPresenter.pairingLink else MutableStateFlow(null) }.collectAsState()
     var scanning by remember { mutableStateOf(false) }
-    var pastingLink by remember { mutableStateOf(false) }
+    @Suppress("DEPRECATION") // LocalClipboard needs a platform ClipEntry; this is the common text path.
+    val clipboard = LocalClipboardManager.current
+    @Suppress("DEPRECATION")
+    val pasteClipboard = { syncPresenter.pasted(clipboard.getText()?.text) }
     PlatformBackHandler(enabled = scanning) { scanning = false }
     val isDesktop = platformLabel() == "Linux"
     // A PC either runs the hub or, like a phone, pairs with another one (an always-on server).
@@ -183,12 +186,9 @@ internal fun SettingsDevicesSection(
             },
         )
         OutlinedButton(onClick = { scanning = false }) { Text("Cancel") }
-    } else if (canStartPairing && (isDesktop || pastingLink)) {
-        PastePairingLink(enabled = !syncBusy, onUse = { raw ->
-            pastingLink = false
-            syncPresenter.scanned(raw)
-        }, onSearch = syncPresenter::search)
-        if (pastingLink) OutlinedButton(onClick = { pastingLink = false }) { Text("Cancel") }
+    } else if (canStartPairing && isDesktop) {
+        PastePairingLink(enabled = !syncBusy, onUse = syncPresenter::scanned, onPaste = pasteClipboard,
+            onSearch = syncPresenter::search)
     } else if (canStartPairing) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !syncBusy, onClick = { syncPresenter.search() }) { Text("Pair with a PC") }
@@ -196,7 +196,8 @@ internal fun SettingsDevicesSection(
                 OutlinedButton(enabled = !syncBusy, onClick = { scanning = true }) { Text("Scan pairing code") }
             }
             // A hub without a window (an always-on server) prints its link; the phone cannot scan its own screen.
-            OutlinedButton(enabled = !syncBusy, onClick = { pastingLink = true }) { Text("Paste pairing link") }
+            // One tap reads the clipboard, so the keyboard never opens.
+            OutlinedButton(enabled = !syncBusy, onClick = pasteClipboard) { Text("Paste pairing link") }
         }
     }
     (listOfNotNull(syncUi.trust.hub) + syncUi.trust.peers).forEach { peer ->
@@ -375,7 +376,7 @@ private fun HubRoleOption(title: String, detail: String, selected: Boolean, enab
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PastePairingLink(enabled: Boolean, onUse: (String) -> Unit, onSearch: () -> Unit) {
+private fun PastePairingLink(enabled: Boolean, onUse: (String) -> Unit, onPaste: () -> Unit, onSearch: () -> Unit) {
     var pasted by remember { mutableStateOf("") }
     Text("Pair with your hub", style = MaterialTheme.typography.titleSmall)
     Text(
@@ -396,6 +397,7 @@ private fun PastePairingLink(enabled: Boolean, onUse: (String) -> Unit, onSearch
             onUse(pasted)
             pasted = ""
         }) { Text("Use link") }
+        OutlinedButton(enabled = enabled, onClick = onPaste) { Text("Paste from clipboard") }
         OutlinedButton(enabled = enabled, onClick = onSearch) { Text("Find a hub on Wi-Fi") }
     }
 }

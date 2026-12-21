@@ -141,6 +141,23 @@ class SettingsSyncPresenterTest {
     }
 
     @Test
+    fun aPastedLinkListsItsHubLikeAScanAndAnEmptyClipboardSaysSo() = runTest {
+        val pastedHub = DiscoveredHub("ab".repeat(32), "pc-7f3a", "192.168.1.20", 43822, "Kainos on studio")
+        val service = FakeSyncController(pastedHub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        presenter.pasted("  ")
+        runCurrent()
+        assertEquals(
+            PairingUiState.Failed("The clipboard is empty. Copy the hub's pairing link, then tap Paste pairing link."),
+            presenter.state.value.pairing,
+        )
+        presenter.pasted("kainos-pair:3?fp=${"ab".repeat(32)}&id=pc-7f3a&host=192.168.1.20&port=43822&name=Kainos%20on%20studio\n")
+        runCurrent()
+        assertEquals(PairingUiState.Found(listOf(pastedHub), scanned = true), presenter.state.value.pairing)
+        assertEquals(emptyList(), service.pairedWith)
+    }
+
+    @Test
     fun aScannedCodeThatIsNotAPairingLinkSaysWhy() = runTest {
         val service = FakeSyncController(hub, peer)
         val presenter = SettingsSyncPresenter(service, backgroundScope)
