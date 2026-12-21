@@ -191,6 +191,11 @@ class HomeLanSyncService(
     }
 
     suspend fun setHubAutostartEnabled(enabled: Boolean): Result<Unit> = autostartMutex.withLock {
+        if (enabled && !shouldRunHub()) {
+            val refused = IllegalStateException("This device syncs through another hub, so it starts no hub at login.")
+            _status.update { it.copy(hubAutostartError = refused.message) }
+            return@withLock Result.failure(refused)
+        }
         val configured = try {
             configureHubAutostart(enabled)
             Result.success(Unit)
@@ -232,6 +237,29 @@ class HomeLanSyncService(
                 if (!enabled) stopHubLocked()
             }
             if (enabled) startHubIfNeeded()
+        }
+        caller.ensureActive()
+    }
+
+    override suspend fun setRole(role: HomeLanSyncRole) {
+        require(isDesktop) { "Only a PC chooses whether it is the hub" }
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        invalidateResolution()
+        withContext(scope.coroutineContext.job) {
+            mutex.withLock {
+                caller.ensureActive()
+                updateSettings { it.copy(homeLanSyncRole = role) }
+                _status.update { it.copy(role = role, lastError = null, hubAutostartError = null) }
+                if (!shouldRunHub(role)) stopHubLocked()
+                reconcileTrust()
+            }
+            if (shouldRunHub(role)) {
+                startHubIfNeeded()
+            } else if (settings().homeLanSyncHubAutostart || runCatching { hubAutostartEnabled() }.getOrNull() == true) {
+                // Otherwise the login unit would start a hub again (and the GUI restarts it on close).
+                setHubAutostartEnabled(false)
+            }
         }
         caller.ensureActive()
     }

@@ -31,6 +31,12 @@ interface HomeLanSyncController {
     /** The phone asking this PC to pair right now, if any. */
     val incomingPairing: StateFlow<PairingAttempt?>
     suspend fun enable(enabled: Boolean)
+    /**
+     * Desktop only: [HomeLanSyncRole.HUB] runs this PC's own hub; [HomeLanSyncRole.CLIENT] stops it,
+     * turns off its start at login and syncs through the hub this PC pairs with.
+     */
+    suspend fun setRole(role: HomeLanSyncRole): Unit =
+        throw UnsupportedOperationException("This device cannot change its Home sync role")
     /** Hubs advertised on the LAN, as they resolve, until the collector stops. */
     fun discoverHubs(): Flow<DiscoveredHub>
     /** Starts pairing with [hub] and returns once both sides can show the code. */

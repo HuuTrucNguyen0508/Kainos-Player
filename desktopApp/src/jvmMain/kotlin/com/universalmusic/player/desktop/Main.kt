@@ -214,6 +214,9 @@ private fun runGui(onContainer: (AppContainer) -> Unit, httpClient: CompletableF
                 false
             },
         ) {
+            // Focus is the desktop's resume: a PC that syncs through another hub syncs then (throttled).
+            val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+            LaunchedEffect(container, focused) { if (focused) container.onDesktopWindowFocused() }
             Box(Modifier.fillMaxSize().drawWithContent {
                 drawContent()
                 if (firstDraw.compareAndSet(false, true) && System.getenv("KAINOS_PERF_MARKERS") == "1") {

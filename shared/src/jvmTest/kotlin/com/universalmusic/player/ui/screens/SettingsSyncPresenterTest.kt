@@ -3,6 +3,7 @@ package com.universalmusic.player.ui.screens
 import com.universalmusic.player.data.sync.CertFingerprint
 import com.universalmusic.player.data.sync.DiscoveredHub
 import com.universalmusic.player.data.sync.HomeLanSyncController
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.HomeLanSyncStatus
 import com.universalmusic.player.data.sync.HomeLanTrust
 import com.universalmusic.player.data.sync.HubPairingSession
@@ -176,6 +177,43 @@ class SettingsSyncPresenterTest {
         assertEquals(null, presenter.pairingLink.value)
     }
 
+    @Test
+    fun aPcThatSyncsThroughAnotherHubPairsByPastingTheHubsLink() = runTest {
+        val serverHub = DiscoveredHub("cd".repeat(32), "server", "100.100.80.93", 43822, "Kainos on trucserver")
+        val service = FakeSyncController(serverHub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        presenter.setRole(HomeLanSyncRole.CLIENT)
+        runCurrent()
+        assertEquals(listOf(HomeLanSyncRole.CLIENT), service.roles)
+        assertEquals("This PC no longer runs a hub. Pair it with your hub to sync.", presenter.state.value.notice)
+        presenter.setRole(HomeLanSyncRole.CLIENT)
+        runCurrent()
+        assertEquals(listOf(HomeLanSyncRole.CLIENT), service.roles)
+
+        presenter.scanned("  kainos-pair:3?fp=${"cd".repeat(32)}&id=server&host=100.100.80.93&port=43822&name=Kainos%20on%20trucserver\n")
+        runCurrent()
+        assertEquals(PairingUiState.Found(listOf(serverHub), scanned = true), presenter.state.value.pairing)
+        presenter.pair(serverHub)
+        runCurrent()
+        assertEquals(listOf(serverHub), service.pairedWith)
+        assertEquals(PairingUiState.Confirming("attempt-1", serverHub, PairingCode("012345")), presenter.state.value.pairing)
+
+        presenter.setRole(HomeLanSyncRole.HUB)
+        runCurrent()
+        assertEquals(listOf(HomeLanSyncRole.CLIENT, HomeLanSyncRole.HUB), service.roles)
+        assertEquals(PairingUiState.Idle, presenter.state.value.pairing)
+        assertEquals(1, service.cancelled)
+    }
+
+    @Test
+    fun choosingTheHubOnAnAutoPcChangesNothing() = runTest {
+        val service = FakeSyncController(hub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        presenter.setRole(HomeLanSyncRole.HUB)
+        runCurrent()
+        assertEquals(emptyList(), service.roles)
+    }
+
     private class FakeSyncController(val hub: DiscoveredHub, val peer: PairedPeer, val emitHub: Boolean = true) : HomeLanSyncController {
         override val status = MutableStateFlow(HomeLanSyncStatus())
         override val trust = MutableStateFlow(HomeLanTrust())
@@ -188,6 +226,11 @@ class SettingsSyncPresenterTest {
         var address = "192.168.1.20"
         override fun pairingLink() = "kainos-pair:3?host=$address".takeIf { status.value.hubListening }
         override suspend fun enable(enabled: Boolean) { status.value = status.value.copy(enabled = enabled) }
+        val roles = mutableListOf<HomeLanSyncRole>()
+        override suspend fun setRole(role: HomeLanSyncRole) {
+            roles += role
+            status.value = status.value.copy(role = role)
+        }
         override fun discoverHubs() = flow { if (emitHub) emit(hub); awaitCancellation() }
         override suspend fun pairWith(hub: DiscoveredHub) = object : HubPairingSession {
             init { pairedWith += hub }

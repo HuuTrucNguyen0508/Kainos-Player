@@ -121,6 +121,7 @@ import com.universalmusic.player.domain.playback.NowPlayingRecorder
 import com.universalmusic.player.domain.playback.SleepTimerController
 import com.universalmusic.player.domain.provider.MusicProvider
 import com.universalmusic.player.domain.search.UnifiedSearch
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.HomeLanSyncService
 import com.universalmusic.player.data.sync.HttpHomeLanSyncClient
 import com.universalmusic.player.data.sync.basenameFromLocalLocation
@@ -653,8 +654,11 @@ class AppContainer(
                 if (loaded != raw) settingsStore.write(loaded)
                 _settings.value = loaded
                 homeLanSync.hydrateFromSettings(loaded)
-                if (loaded.homeLanSyncHubAutostart) {
-                    homeLanSync.setHubAutostartEnabled(true)
+                // A PC that syncs through another hub never starts its own at login. A hub-only
+                // process in that state leaves its unit alone and exits (see runHubOnly).
+                val syncsThroughAnotherHub = loaded.homeLanSyncRole == HomeLanSyncRole.CLIENT
+                if (loaded.homeLanSyncHubAutostart && !(hubOnly && syncsThroughAnotherHub)) {
+                    homeLanSync.setHubAutostartEnabled(!syncsThroughAnotherHub)
                 }
                 player.updatePreferences(loaded.toPlaybackPreferences())
                 player.setVolume(loaded.playbackVolume)
@@ -1055,6 +1059,14 @@ class AppContainer(
         foreground.isVisible = true
         remoteControl.onAppVisible()
         if (_ready.value) homeLanSync.onAppForeground()
+    }
+
+    /**
+     * A desktop that syncs through another hub treats its window gaining focus as the phone treats
+     * a resume: the throttled foreground sync runs. A PC that is the hub has nothing to pull.
+     */
+    fun onDesktopWindowFocused() {
+        if (_ready.value && _settings.value.homeLanSyncRole == HomeLanSyncRole.CLIENT) homeLanSync.onAppForeground()
     }
 
     suspend fun onAppBackground() {

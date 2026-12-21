@@ -8,6 +8,7 @@ import com.universalmusic.player.data.library.folderPinDisplayName
 import com.universalmusic.player.data.settings.AppSettings
 import com.universalmusic.player.data.sync.HOME_LAN_SYNC_DEFAULT_PORT
 import com.universalmusic.player.data.sync.HomeLanSyncController
+import com.universalmusic.player.data.sync.HomeLanSyncRole
 import com.universalmusic.player.data.sync.HomeLanTrust
 import com.universalmusic.player.data.sync.DiscoveredHub
 import com.universalmusic.player.data.sync.PairedPeer
@@ -398,6 +399,22 @@ internal class SettingsSyncPresenter(
     }
 
     fun enable(enabled: Boolean) = run { controller.enable(enabled); "Home sync ${if (enabled) "enabled" else "disabled"}." }
+
+    /** Desktop: whether this PC runs the hub or pairs with another one, like a phone. */
+    fun setRole(role: HomeLanSyncRole) {
+        val current = controller.status.value.role
+        if (role == current || (role == HomeLanSyncRole.HUB && current == HomeLanSyncRole.AUTO)) return
+        run {
+            pairingJob?.cancelAndJoin()
+            pairing.value = PairingUiState.Idle
+            controller.setRole(role)
+            if (role == HomeLanSyncRole.CLIENT) {
+                "This PC no longer runs a hub. Pair it with your hub to sync."
+            } else {
+                "This PC is the hub again. Pair your phone with it."
+            }
+        }
+    }
     fun confirmIncoming(attemptId: String) = run { controller.confirmIncomingPairing(attemptId).getOrThrow(); "Confirmed. Waiting for the phone." }
     fun rejectIncoming(attemptId: String) = run { controller.rejectIncomingPairing(attemptId).getOrThrow(); "Pairing rejected." }
     fun removeDevice(deviceId: String) = run {
