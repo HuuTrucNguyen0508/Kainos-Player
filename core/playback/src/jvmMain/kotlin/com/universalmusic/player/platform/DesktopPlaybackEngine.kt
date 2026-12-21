@@ -234,9 +234,14 @@ class DesktopPlaybackEngine internal constructor(
         }
         val restart = synchronized(transport.lock) {
             val current = transport.current
-            if (current.status != EngineStatus.PAUSED) return
+            val restartingPaused = current.status == EngineStatus.BUFFERING && transport.userPaused
+            if (current.status != EngineStatus.PAUSED && !restartingPaused) return
             transport.userPaused = false
             val epoch = ++slot.epoch
+            if (restartingPaused) {
+                // Supersede the in-flight seek restart, which would otherwise finish paused.
+                return@synchronized resumeRestartLocked(current) ?: return
+            }
             val active = slot.active
             if (active?.process?.isAlive == true) {
                 // Optimistically resume so a quick pause() after resume() is honoured; if mpv does

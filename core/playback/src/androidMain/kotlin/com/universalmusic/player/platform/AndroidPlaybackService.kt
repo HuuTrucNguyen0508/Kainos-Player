@@ -34,6 +34,7 @@ import java.io.IOException
 class AndroidPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var forwardingPlayer: KainosForwardingPlayer? = null
+    private var audioEffectSession: AudioEffectSessionAnnouncer? = null
     private val favoriteCommand = SessionCommand(COMMAND_TOGGLE_FAVORITE, Bundle.EMPTY)
     private val repeatCommand = SessionCommand(COMMAND_CYCLE_REPEAT, Bundle.EMPTY)
     private var mediaButtonState = MediaButtonState()
@@ -63,6 +64,18 @@ class AndroidPlaybackService : MediaSessionService() {
             addListener(exoTrace)
             addAnalyticsListener(exoAnalyticsTrace)
         }
+        val effects = AudioEffectSessionAnnouncer(this)
+        audioEffectSession = effects
+        exo.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                trace("audioSession=$audioSessionId")
+                effects.open(audioSessionId)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) effects.open(exo.audioSessionId)
+            }
+        })
         val player = KainosForwardingPlayer(exo, levelling)
         forwardingPlayer = player
         AndroidMediaControls.attachPlayer(player)
@@ -267,6 +280,8 @@ class AndroidPlaybackService : MediaSessionService() {
         )
         AndroidMediaControls.attachPlayer(null)
         AndroidMediaControls.attachButtonStateListener(null)
+        audioEffectSession?.close()
+        audioEffectSession = null
         mediaSession?.run {
             player.release()
             release()
