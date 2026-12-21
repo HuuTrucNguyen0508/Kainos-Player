@@ -5,6 +5,11 @@ import com.universalmusic.player.data.playlist.KainosPlaylistRepository
 import com.universalmusic.player.data.settings.AppSettings
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -16,6 +21,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A PC that stops being the hub and syncs through another one, such as an always-on server. */
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeLanRoleTest {
     private val directory = Files.createTempDirectory("kainos-role").toFile()
     private val phone = PairedPeer("phone", "Phone", CertFingerprint.parse("bb".repeat(32))!!, pairedAtMs = 1L)
@@ -31,7 +37,16 @@ class HomeLanRoleTest {
         directory.deleteRecursively()
     }
 
-    private fun service(scope: CoroutineScope, isDesktop: Boolean = true) = HomeLanSyncService(scope, { settings }, { settings = it(settings) },
+    private fun service(
+        scope: CoroutineScope,
+        isDesktop: Boolean = true,
+        requireOwnership: suspend () -> Unit = {},
+        beforeSave: suspend (AppSettings) -> Unit = {},
+    ) = HomeLanSyncService(scope, { settings }, { transform ->
+        val next = transform(settings)
+        beforeSave(next)
+        settings = next
+    },
         LibraryRepository(), KainosPlaylistRepository(),
         hubFactory = {
             object : HomeLanSyncHub {
@@ -47,7 +62,7 @@ class HomeLanRoleTest {
         vaultStore = JvmHomeLanVaultStore({ null }, directory.resolve("vault-state.json").toPath()),
         refreshLocalLibrary = {}, isDesktop = isDesktop, hubPort = 43824, lanAddress = { "192.168.1.20" }, deviceName = { "studio" },
         configureHubAutostart = { enabled -> autostartCalls += enabled; unitEnabled = enabled },
-        hubAutostartEnabled = { unitEnabled })
+        hubAutostartEnabled = { unitEnabled }, requireLocalHubOwnership = requireOwnership)
 
     @Test
     fun syncingThroughAnotherHubStopsThisHubAndItsLoginStartAndOffersNoPairingLink() = runTest {
@@ -105,6 +120,58 @@ class HomeLanRoleTest {
         assertEquals(emptyList(), autostartCalls)
         assertEquals("kainos-pair:3?fp=${"aa".repeat(32)}&id=pc&host=192.168.1.20&port=43824&name=Kainos%20on%20studio",
             service.pairingLink())
+    }
+
+    @Test
+    fun aDifferentHubOwnerBlocksTheRoleChange() = runTest {
+        val service = service(backgroundScope, requireOwnership = { error(HUB_ROLE_CHANGE_BLOCKED) })
+        service.hydrateFromSettings(settings)
+        val blocked = assertFailsWith<IllegalStateException> { service.setRole(HomeLanSyncRole.CLIENT) }
+        assertEquals(HUB_ROLE_CHANGE_BLOCKED, blocked.message)
+        assertEquals(HomeLanSyncRole.AUTO, settings.homeLanSyncRole)
+        assertEquals(HomeLanSyncRole.AUTO, service.status.value.role)
+        assertTrue(autostartCalls.isEmpty())
+    }
+
+    @Test
+    fun aHeadlessHubObservesAChangeInPersistedRole() = runTest {
+        val watching = async { awaitHubOnlyClientRole(pollMs = 100) { settings.homeLanSyncRole } }
+        runCurrent()
+        assertFalse(watching.isCompleted)
+        settings = settings.copy(homeLanSyncRole = HomeLanSyncRole.CLIENT)
+        advanceTimeBy(101)
+        watching.await()
+    }
+
+    @Test
+    fun enablingAutostartAndSwitchingToClientCannotInterleave() = runTest {
+        unitEnabled = false
+        settings = settings.copy(homeLanSyncHubAutostart = false)
+        val savingAutostart = CompletableDeferred<Unit>()
+        val allowSave = CompletableDeferred<Unit>()
+        val service = service(backgroundScope, beforeSave = {
+            if (it.homeLanSyncHubAutostart) {
+                savingAutostart.complete(Unit)
+                allowSave.await()
+            }
+        })
+        service.hydrateFromSettings(settings)
+
+        val enabling = async { service.setHubAutostartEnabled(true) }
+        savingAutostart.await()
+        val switching = async { service.setRole(HomeLanSyncRole.CLIENT) }
+        runCurrent()
+        assertFalse(switching.isCompleted)
+        assertEquals(HomeLanSyncRole.AUTO, settings.homeLanSyncRole)
+        assertEquals(listOf(true), autostartCalls)
+
+        allowSave.complete(Unit)
+        enabling.await().getOrThrow()
+        switching.await()
+        assertEquals(HomeLanSyncRole.CLIENT, settings.homeLanSyncRole)
+        assertFalse(settings.homeLanSyncHubAutostart)
+        assertEquals(listOf(true, false), autostartCalls)
+        assertTrue(service.setHubAutostartEnabled(true).isFailure)
     }
 
     @Test

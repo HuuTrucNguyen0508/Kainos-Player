@@ -183,6 +183,7 @@ class AppContainer(
      * queue a media key could start invisibly, no hearted-audio downloads racing the GUI's.
      */
     private val hubOnly: Boolean = false,
+    requireLocalHubOwnership: suspend () -> Unit = {},
 ) {
     val failures = AppFailures.open
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + AppFailures.handler)
@@ -317,6 +318,7 @@ class AppContainer(
     )
     val homeLanSync: HomeLanSyncService = HomeLanSyncService(
         scope = scope,
+        requireLocalHubOwnership = requireLocalHubOwnership,
         settings = { _settings.value },
         updateSettings = { transform -> updateSettings(transform) },
         library = library,
@@ -656,10 +658,7 @@ class AppContainer(
                 homeLanSync.hydrateFromSettings(loaded)
                 // A PC that syncs through another hub never starts its own at login. A hub-only
                 // process in that state leaves its unit alone and exits (see runHubOnly).
-                val syncsThroughAnotherHub = loaded.homeLanSyncRole == HomeLanSyncRole.CLIENT
-                if (loaded.homeLanSyncHubAutostart && !(hubOnly && syncsThroughAnotherHub)) {
-                    homeLanSync.setHubAutostartEnabled(!syncsThroughAnotherHub)
-                }
+                homeLanSync.reconcileHubAutostart(hubOnly)
                 player.updatePreferences(loaded.toPlaybackPreferences())
                 player.setVolume(loaded.playbackVolume)
                 applyProviderSettings(loaded, clearSessionOnChange = false)
@@ -1441,10 +1440,11 @@ lateinit var appContainer: AppContainer
 fun ensureAppContainer(
     httpClient: io.ktor.client.HttpClient? = null,
     hubOnly: Boolean = false,
+    requireLocalHubOwnership: suspend () -> Unit = {},
     startupMark: (String) -> Unit = {},
 ): AppContainer {
     if (!::appContainer.isInitialized) {
-        appContainer = AppContainer(httpClient, startupMark, hubOnly)
+        appContainer = AppContainer(httpClient, startupMark, hubOnly, requireLocalHubOwnership)
     }
     return appContainer
 }

@@ -33,6 +33,7 @@ import com.universalmusic.player.data.sync.requestHeadlessPairing
 import com.universalmusic.player.data.sync.HubOwnership
 import com.universalmusic.player.data.sync.HubProcessMode
 import com.universalmusic.player.data.sync.hubOnlyExitStatus
+import com.universalmusic.player.data.sync.awaitHubOnlyClientRole
 import com.universalmusic.player.platform.desktopHubOwnership
 import com.universalmusic.player.app.UiRequest
 import com.universalmusic.player.app.ensureAppContainer
@@ -41,7 +42,6 @@ import com.universalmusic.player.platform.installCrashLogging
 import com.universalmusic.player.platform.mprisBusName
 import com.universalmusic.player.platform.unbindPlatformMediaControls
 import com.universalmusic.player.ui.UniversalMusicApp
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -104,7 +104,7 @@ fun main(args: Array<String>) {
         } else if (mode != HubProcessMode.GUI) {
             runHubOnly(ensureAppContainer(hubOnly = true).also(container::set), ownership)
         } else {
-            runGui(container::set, httpClient)
+            runGui(container::set, httpClient, ownership)
             0
         }
     } finally {
@@ -113,11 +113,18 @@ fun main(args: Array<String>) {
     if (exitCode != 0) exitProcess(exitCode)
 }
 
-private fun runGui(onContainer: (AppContainer) -> Unit, httpClient: CompletableFuture<HttpClient>?) {
+private fun runGui(
+    onContainer: (AppContainer) -> Unit,
+    httpClient: CompletableFuture<HttpClient>?,
+    ownership: HubOwnership,
+) {
     val icon = BitmapPainter(useResource("icon.png", ::loadImageBitmap))
     application {
         if (System.getenv("KAINOS_PERF_MARKERS") == "1") println("PERF\tcontainer_begin\t${System.nanoTime()}")
-        val container = ensureAppContainer(httpClient = httpClient?.join()) { name ->
+        val container = ensureAppContainer(
+            httpClient = httpClient?.join(),
+            requireLocalHubOwnership = ownership::requireGuiOwnershipForClientRole,
+        ) { name ->
             if (System.getenv("KAINOS_PERF_MARKERS") == "1") println("PERF\t$name\t${System.nanoTime()}")
         }.also(onContainer)
         if (System.getenv("KAINOS_PERF_MARKERS") == "1") println("PERF\tcontainer_end\t${System.nanoTime()}")
@@ -273,8 +280,17 @@ private fun runHubOnly(
         dir = pairingRequestDir(DesktopIsolation.current.dataDir),
         log = { println("Kainos pairing: $it") },
     )
-    launch { approver.run() }
-    CompletableDeferred<Int>().await()
+    val approval = launch { approver.run() }
+    try {
+        awaitHubOnlyClientRole {
+            val current = container.settings.value.homeLanSyncRole
+            if (current == HomeLanSyncRole.CLIENT) current else container.settingsStore.read().homeLanSyncRole
+        }
+        System.err.println("kainos-player --hub-only: role changed to CLIENT; stopping the hub")
+        0
+    } finally {
+        approval.cancel()
+    }
 }
 
 /**

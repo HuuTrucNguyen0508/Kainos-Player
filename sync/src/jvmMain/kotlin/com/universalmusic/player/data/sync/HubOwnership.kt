@@ -6,6 +6,8 @@ import com.universalmusic.player.platform.HubStopOutcome
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,6 +54,16 @@ class HubOwnership(
         val lock = HubOwnerLock.acquire(isolation.dataDir, mode.lockTimeoutMs)
         state = lock?.let(State::Owned) ?: State.Unavailable
         lock != null
+    }
+
+    suspend fun requireGuiOwnershipForClientRole() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            check(mode == HubProcessMode.GUI)
+            if (state is State.Unavailable) {
+                HubOwnerLock.acquire(isolation.dataDir, 0)?.let { state = State.Owned(it) }
+            }
+            check(state is State.Owned) { HUB_ROLE_CHANGE_BLOCKED }
+        }
     }
 
     suspend fun startHub(start: suspend () -> Unit) = mutex.withLock {
@@ -120,3 +132,14 @@ class HubOwnership(
 
 /** Only contention on our data-directory owner lock is a successful handoff. */
 fun hubOnlyExitStatus(ownerLockAcquired: Boolean): Int = if (ownerLockAcquired) 1 else 0
+
+const val HUB_ROLE_CHANGE_BLOCKED =
+    "Another Kainos process owns the Home sync hub. Stop it, then choose Sync through another hub again."
+
+/** A separate process can persist a role change while this container holds an older snapshot. */
+suspend fun awaitHubOnlyClientRole(
+    pollMs: Long = 1_000,
+    readRole: suspend () -> HomeLanSyncRole,
+) {
+    while (readRole() != HomeLanSyncRole.CLIENT) delay(pollMs)
+}

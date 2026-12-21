@@ -100,6 +100,7 @@ class HomeLanSyncService(
     private val localScanFreshMs: Long = LOCAL_SCAN_FRESH_MS,
     /** A resume syncs again only after this long, unless hearts, playlists or pins changed here. */
     private val foregroundSyncIntervalMs: Long = FOREGROUND_SYNC_INTERVAL_MS,
+    private val requireLocalHubOwnership: suspend () -> Unit = {},
 ) : HomeLanSyncController {
     private val _status = MutableStateFlow(HomeLanSyncStatus())
     override val status: StateFlow<HomeLanSyncStatus> = _status.asStateFlow()
@@ -191,10 +192,21 @@ class HomeLanSyncService(
     }
 
     suspend fun setHubAutostartEnabled(enabled: Boolean): Result<Unit> = autostartMutex.withLock {
+        setHubAutostartLocked(enabled)
+    }
+
+    suspend fun reconcileHubAutostart(hubOnly: Boolean) = autostartMutex.withLock {
+        val runHub = shouldRunHub()
+        if (settings().homeLanSyncHubAutostart && (!hubOnly || runHub)) {
+            setHubAutostartLocked(runHub)
+        }
+    }
+
+    private suspend fun setHubAutostartLocked(enabled: Boolean): Result<Unit> {
         if (enabled && !shouldRunHub()) {
             val refused = IllegalStateException("This device syncs through another hub, so it starts no hub at login.")
             _status.update { it.copy(hubAutostartError = refused.message) }
-            return@withLock Result.failure(refused)
+            return Result.failure(refused)
         }
         val configured = try {
             configureHubAutostart(enabled)
@@ -222,7 +234,7 @@ class HomeLanSyncService(
             }
         }
         _status.update { it.copy(hubAutostartError = message) }
-        failure?.let { Result.failure(it) } ?: Result.success(Unit)
+        return failure?.let { Result.failure(it) } ?: Result.success(Unit)
     }
 
     override suspend fun enable(enabled: Boolean) {
@@ -245,23 +257,30 @@ class HomeLanSyncService(
         require(isDesktop) { "Only a PC chooses whether it is the hub" }
         val caller = currentCoroutineContext()
         caller.ensureActive()
-        invalidateResolution()
         withContext(scope.coroutineContext.job) {
-            mutex.withLock {
-                caller.ensureActive()
-                updateSettings { it.copy(homeLanSyncRole = role) }
-                _status.update { it.copy(role = role, lastError = null, hubAutostartError = null) }
-                if (!shouldRunHub(role)) stopHubLocked()
-                reconcileTrust()
-            }
-            if (shouldRunHub(role)) {
-                startHubIfNeeded()
-            } else if (settings().homeLanSyncHubAutostart || runCatching { hubAutostartEnabled() }.getOrNull() == true) {
-                // Otherwise the login unit would start a hub again (and the GUI restarts it on close).
-                setHubAutostartEnabled(false)
+            autostartMutex.withLock {
+                mutex.withLock {
+                    caller.ensureActive()
+                    if (!shouldRunHub(role)) prepareDesktopClientRole()
+                    invalidateResolution()
+                    updateSettings { it.copy(homeLanSyncRole = role) }
+                    _status.update { it.copy(role = role, lastError = null, hubAutostartError = null) }
+                    if (!shouldRunHub(role)) stopHubLocked()
+                    reconcileTrust()
+                }
+                if (shouldRunHub(role)) startHubIfNeeded()
             }
         }
         caller.ensureActive()
+    }
+
+    /** Runs with both the autostart and sync mutexes held, before committing the role. */
+    private suspend fun prepareDesktopClientRole() {
+        if (!isDesktop) return
+        requireLocalHubOwnership()
+        if (settings().homeLanSyncHubAutostart || hubAutostartEnabled() == true) {
+            setHubAutostartLocked(false).getOrThrow()
+        }
     }
 
     override fun discoverHubs(): Flow<DiscoveredHub> {
@@ -371,23 +390,26 @@ class HomeLanSyncService(
     override suspend fun rejectIncomingPairing(attemptId: String): Result<Unit> =
         pairingHost.rejectFromPc(attemptId).toResult()
 
-    private suspend fun trustHub(peer: PairedPeer, generation: Long) = mutex.withLock {
-        check(!resetBlocked() && generation == pairingAttemptGeneration.value) { "Identity changed during pairing. Pair again." }
-        invalidateResolution()
-        updateSettings {
-            it.copy(
-                homeLanSyncEnabled = true,
-                homeLanSyncRole = HomeLanSyncRole.CLIENT,
-                homeLanSyncHub = peer,
-                homeLanSyncRepairNeeded = false,
-                homeLanSyncLastError = null,
-            )
+    private suspend fun trustHub(peer: PairedPeer, generation: Long) = autostartMutex.withLock {
+        mutex.withLock {
+            check(!resetBlocked() && generation == pairingAttemptGeneration.value) { "Identity changed during pairing. Pair again." }
+            if (_status.value.role != HomeLanSyncRole.CLIENT) prepareDesktopClientRole()
+            invalidateResolution()
+            updateSettings {
+                it.copy(
+                    homeLanSyncEnabled = true,
+                    homeLanSyncRole = HomeLanSyncRole.CLIENT,
+                    homeLanSyncHub = peer,
+                    homeLanSyncRepairNeeded = false,
+                    homeLanSyncLastError = null,
+                )
+            }
+            reconcileTrust()
+            _status.update {
+                it.copy(enabled = true, role = HomeLanSyncRole.CLIENT, lastError = null, lastDetail = "Paired with ${peer.displayName}")
+            }
+            stopHubLocked()
         }
-        reconcileTrust()
-        _status.update {
-            it.copy(enabled = true, role = HomeLanSyncRole.CLIENT, lastError = null, lastDetail = "Paired with ${peer.displayName}")
-        }
-        stopHubLocked()
     }
 
     private suspend fun trustPeer(peer: PairedPeer) {

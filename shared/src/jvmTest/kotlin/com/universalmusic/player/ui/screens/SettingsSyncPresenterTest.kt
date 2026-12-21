@@ -214,6 +214,17 @@ class SettingsSyncPresenterTest {
         assertEquals(emptyList(), service.roles)
     }
 
+    @Test
+    fun aRoleChangeBlockedByAnotherProcessShowsTheBlocker() = runTest {
+        val service = FakeSyncController(hub, peer)
+        val presenter = SettingsSyncPresenter(service, backgroundScope)
+        service.roleFailure = "Another Kainos process owns the Home sync hub. Stop it and try again."
+        presenter.setRole(HomeLanSyncRole.CLIENT)
+        runCurrent()
+        assertEquals(service.roleFailure, presenter.state.value.notice)
+        assertEquals(HomeLanSyncRole.AUTO, service.status.value.role)
+    }
+
     private class FakeSyncController(val hub: DiscoveredHub, val peer: PairedPeer, val emitHub: Boolean = true) : HomeLanSyncController {
         override val status = MutableStateFlow(HomeLanSyncStatus())
         override val trust = MutableStateFlow(HomeLanTrust())
@@ -227,7 +238,9 @@ class SettingsSyncPresenterTest {
         override fun pairingLink() = "kainos-pair:3?host=$address".takeIf { status.value.hubListening }
         override suspend fun enable(enabled: Boolean) { status.value = status.value.copy(enabled = enabled) }
         val roles = mutableListOf<HomeLanSyncRole>()
+        var roleFailure: String? = null
         override suspend fun setRole(role: HomeLanSyncRole) {
+            roleFailure?.let { error(it) }
             roles += role
             status.value = status.value.copy(role = role)
         }
