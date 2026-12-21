@@ -75,6 +75,45 @@ over Tailscale adb from the Echo mirror.
 ## Known costs
 
 - Phone↔PC remote control and listening handoff stop (a `--hub-only` process never exposes a player).
-- Loudness and per-track EQ: the PC measured them as hub. Whether a `--hub-only` server runs the
-  measuring pass, and whether a desktop client sends its measurements to a hub, is not checked yet.
-  The server has no host `ffmpeg`.
+- Loudness and per-track EQ (checked in code, 2026-12-21). A `--hub-only` process does run the
+  measuring pass: `AppContainer` scans the local library at start whatever the mode, and
+  `refreshLocalLibraryAndAwait` → `startAnalysisPasses` runs `LocalLoudnessPass` and `LocalEqPass`
+  with no hub-only gate. Both analysers exist only when `ffmpeg` is on `PATH`
+  (`createLocalLoudnessAnalyzer` / `createLocalEqAnalyzer` return null otherwise), and the server has no
+  host `ffmpeg`, so today the server hub measures nothing. A desktop client does send its own
+  measurements: Sync now posts `port.export(deviceId)` on `/v3/loudness` and `/v3/eq` and imports the
+  reply, and the hub imports the PC's rows for files it has. But nothing relays: `exportLoudness` sends
+  only rows the sender measured itself (`LoudnessOrigin.MEASURED`), and `exportEq` sends only the
+  sender's own auto curves (edits do travel and relay, newest edit wins). So the phone gets levelling and
+  auto EQ through the server hub only for files the server measured itself. Fix by installing `ffmpeg` on
+  the server (it then measures `~/Music/Playlist` and the vault at nice 19 / idle I/O), or by letting the
+  hub re-export synced rows; the first needs no code.
+- Relay through the hub. Hearts, Kainos playlists and Home pins merge into the hub's own database and the
+  hub answers with the merged document, so they pass from one client to another through the hub
+  (transitive). Exceptions: Spotify-scoped app hearts and Spotify playlist pins cross only between
+  documents with the same `spotifyAccountId` (`mergeHeartOps` drops them when the hub has no Spotify
+  login, see blocker 4); device `local:` hearts stay on the device and travel as portable
+  `localfile:<basename>` ops, which the hub keeps until a file matches. Files do not relay on their own:
+  a vault file or cached audio the PC has reaches the phone only after the PC's Sync now offers it to the
+  hub (Transfer ↑) and then the phone's offers it from the hub (Transfer ↓); each is a confirmation on that
+  device. Portable local hearts count as hearted for the hub's "hearted only" vault filter.
+
+## What step 1 added (branch `feat/server-hub-code`)
+
+- `kainos-player --hub-only` logs each pairing attempt (peer name, then the six-digit code; never a
+  nonce, key or fingerprint) and prints its pairing link at start (`Kainos pairing link: kainos-pair:3?…`).
+- `kainos-player --pair-confirm <code>`, `--pair-reject` and `--pair-link` write one request into
+  `<data dir>/home-lan/pairing-requests/` (mode 0700, files 0600, a request older than 15 s is dropped),
+  which the hub-only process reads every second and answers in a result file; the command prints the
+  answer on the terminal (the launcher does not send these to the log) and exits non-zero on failure.
+  A wrong code rejects the attempt rather than leaving it open, so the other device starts again.
+  Only a `--hub-only` process answers; a GUI hub keeps its Confirm button.
+- `KAINOS_HUB_ADVERTISE_HOST` sets the pairing link's host (an RFC 1918 or `100.64.0.0/10` IPv4
+  literal; anything else is ignored with a warning). The stored hub address is probed first and mDNS is
+  the fallback, as before; nothing else filters a `100.x` address.
+- A `--hub-only` process whose role is CLIENT exits 0 with a message, so an enabled unit does not loop.
+- Settings → Devices and sync on desktop: "This PC is the hub" / "Sync through another hub". The latter
+  stops the hub, disables its start at login (the GUI no longer re-enables it at startup while the role is
+  CLIENT, and a client refuses to turn it on), and pairs by pasting the hub's link. A desktop client
+  syncs on window focus with the same 10-minute throttle as a phone resume. Remote control on a desktop
+  client points at the server hub, which has no player ("running Home sync without the player").
