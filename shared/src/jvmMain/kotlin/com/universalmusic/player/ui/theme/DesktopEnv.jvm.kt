@@ -20,27 +20,45 @@ actual fun watchDesktopLook(scope: CoroutineScope): StateFlow<DesktopLook> {
     val wallpaper = StateFileWatcher(wallpaperPathFile(), scope) { text -> text?.trim().orEmpty() }.state
     val frostManifest = frostStylePath()
     val nyxManifest = nyxStylePath()
-    return combine(env, wallpaper) { skin, wall -> desktopLook(skin, wall?.ifEmpty { null }, frostManifest, nyxManifest) }
-        .flowOn(Dispatchers.IO)
+    val stillwaterManifest = stillwaterStylePath()
+    return combine(env, wallpaper) { skin, wall ->
+        desktopLook(skin, wall?.ifEmpty { null }, frostManifest, nyxManifest, stillwaterManifest)
+    }.flowOn(Dispatchers.IO)
         .stateIn(scope, SharingStarted.Eagerly, DesktopLook(env.value))
 }
 
 internal fun parseDesktopEnv(text: String?): Skin =
     if (text?.trim() == "folio") Skin.FOLIO else Skin.CAELESTIA
 
-/** The shell picks its style from the wallpaper, so Nyx or Frost wins whenever its manifest claims that file. */
+/** A shell style can be installed before the player has a matching skin. */
+internal enum class WallpaperStyle(val skin: Skin?) {
+    NYX(Skin.NYX),
+    FROST(Skin.FROST),
+    STILLWATER(null),
+}
+
+internal fun wallpaperStyle(
+    wallpaper: String?,
+    frostManifest: Path,
+    nyxManifest: Path?,
+    stillwaterManifest: Path?,
+): WallpaperStyle? = when {
+    wallpaper == null -> null
+    nyxManifest != null && styleClaims(nyxManifest, wallpaper) -> WallpaperStyle.NYX
+    styleClaims(frostManifest, wallpaper) -> WallpaperStyle.FROST
+    stillwaterManifest != null && styleClaims(stillwaterManifest, wallpaper) -> WallpaperStyle.STILLWATER
+    else -> null
+}
+
 internal fun desktopLook(
     env: Skin?,
     wallpaper: String?,
     frostManifest: Path,
     nyxManifest: Path? = null,
+    stillwaterManifest: Path? = null,
 ): DesktopLook {
-    val skin = when {
-        wallpaper != null && nyxManifest != null && styleClaims(nyxManifest, wallpaper) -> Skin.NYX
-        wallpaper != null && styleClaims(frostManifest, wallpaper) -> Skin.FROST
-        else -> env
-    }
-    return DesktopLook(skin, wallpaper)
+    val style = wallpaperStyle(wallpaper, frostManifest, nyxManifest, stillwaterManifest)
+    return DesktopLook(style?.skin ?: env, wallpaper)
 }
 
 internal fun styleClaims(manifest: Path, wallpaper: String): Boolean = try {
@@ -64,6 +82,11 @@ internal fun nyxStylePath(
     environment: (String) -> String? = System::getenv,
     home: String = System.getProperty("user.home"),
 ): Path = styleManifestPath("KAINOS_NYX_STYLE_FILE", "nyx", environment, home)
+
+internal fun stillwaterStylePath(
+    environment: (String) -> String? = System::getenv,
+    home: String = System.getProperty("user.home"),
+): Path = styleManifestPath("KAINOS_STILLWATER_STYLE_FILE", "stillwater", environment, home)
 
 private fun styleManifestPath(
     overrideVariable: String,
