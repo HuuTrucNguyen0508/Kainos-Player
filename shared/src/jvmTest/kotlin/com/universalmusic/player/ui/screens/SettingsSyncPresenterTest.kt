@@ -11,6 +11,7 @@ import com.universalmusic.player.data.sync.PairedPeer
 import com.universalmusic.player.data.sync.PairingAttempt
 import com.universalmusic.player.data.sync.PairingCode
 import com.universalmusic.player.data.sync.PendingCopyKey
+import com.universalmusic.player.data.sync.HomeSyncPlanBinding
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -259,15 +260,15 @@ class SettingsSyncPresenterTest {
         override suspend fun removeDevice(deviceId: String) = Unit
         override suspend fun resetIdentity() = Unit
         override suspend fun syncNow() = Result.success("Synced")
-        override suspend fun confirmVaultTransfers(only: Set<PendingCopyKey>?) = Result.success("Transferred")
-        override suspend fun dismissVaultTransfers(only: Set<PendingCopyKey>?) = Result.success("Skipped")
+        override suspend fun confirmVaultTransfers(only: Set<PendingCopyKey>?, plan: HomeSyncPlanBinding?) = Result.success("Transferred")
+        override suspend fun dismissVaultTransfers(only: Set<PendingCopyKey>?, plan: HomeSyncPlanBinding?) = Result.success("Skipped")
         override suspend fun startHubIfNeeded() = Unit
         override suspend fun stopHub() = Unit
         override suspend fun tombstoneVaultPath(relPath: String) = Result.success("Removed")
         val resolved = mutableListOf<String>()
         var failingPath: String? = null
-        override suspend fun resolveConflictKeepLocal(relPath: String) = keep("local", relPath)
-        override suspend fun resolveConflictKeepRemote(relPath: String) = keep("remote", relPath)
+        override suspend fun resolveConflictKeepLocal(relPath: String, plan: HomeSyncPlanBinding?) = keep("local", relPath)
+        override suspend fun resolveConflictKeepRemote(relPath: String, plan: HomeSyncPlanBinding?) = keep("remote", relPath)
         private fun keep(side: String, relPath: String): Result<String> =
             if (relPath == failingPath) Result.failure(IllegalStateException("Local file missing"))
             else Result.success("Kept $side").also { resolved += "$side:$relPath" }

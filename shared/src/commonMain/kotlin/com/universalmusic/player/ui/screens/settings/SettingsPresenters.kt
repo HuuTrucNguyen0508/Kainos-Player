@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withTimeoutOrNull
 import com.universalmusic.player.data.sync.HomeLanSyncStatus
 import com.universalmusic.player.data.sync.PendingCopyKey
+import com.universalmusic.player.data.sync.HomeSyncPlanBinding
 import com.universalmusic.player.data.sync.SkippedCopy
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.Track
@@ -430,17 +431,17 @@ internal class SettingsSyncPresenter(
     }
     fun syncNow() = run { controller.syncNow().getOrThrow() }
     /** Copies ([confirm]) or skips the pending copies [only] names, or every pending one when null. */
-    fun transferCopies(only: Set<PendingCopyKey>?, confirm: Boolean) = run {
-        (if (confirm) controller.confirmVaultTransfers(only) else controller.dismissVaultTransfers(only)).getOrThrow()
+    fun transferCopies(only: Set<PendingCopyKey>?, confirm: Boolean, plan: HomeSyncPlanBinding?) = run {
+        (if (confirm) controller.confirmVaultTransfers(only, plan) else controller.dismissVaultTransfers(only, plan)).getOrThrow()
     }
-    fun unskip(copies: List<SkippedCopy>) = run {
-        val offered = copies.map { controller.unskipCopy(it.kind, it.subject, it.direction).getOrThrow() }
+    fun unskip(copies: List<SkippedCopy>, plan: HomeSyncPlanBinding?) = run {
+        val offered = copies.map { controller.unskipCopy(it.kind, it.subject, it.direction, plan).getOrThrow() }
         offered.singleOrNull() ?: "Un-skipped ${copies.size} copies"
     }
     /** Keeps this device's copy ([keepLocal]) or the other device's for each conflicting path, one after another. */
-    fun resolve(paths: Set<String>, keepLocal: Boolean) = run {
+    fun resolve(paths: Set<String>, keepLocal: Boolean, plan: HomeSyncPlanBinding? = null) = run {
         val failures = paths.mapNotNull { path ->
-            (if (keepLocal) controller.resolveConflictKeepLocal(path) else controller.resolveConflictKeepRemote(path))
+            (if (keepLocal) controller.resolveConflictKeepLocal(path, plan) else controller.resolveConflictKeepRemote(path, plan))
                 .exceptionOrNull()?.let { "$path: ${it.message ?: it}" }
         }
         val side = if (keepLocal) "local" else "remote"

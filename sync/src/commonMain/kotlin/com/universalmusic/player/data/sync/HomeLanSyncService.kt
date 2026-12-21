@@ -173,6 +173,13 @@ class HomeLanSyncService(
 
     private fun invalidateResolution() = synchronized(resolutionLock) {
         resolutionGeneration++
+        _status.update { it.copy(
+            pendingPlan = null,
+            pendingTransfers = emptyList(),
+            pendingConflicts = emptyList(),
+            pendingCachedAudio = emptyList(),
+            skippedCopies = emptyList(),
+        ) }
         // A new pairing or role syncs on the next resume.
         lastSyncMark = null
     }
@@ -430,14 +437,16 @@ class HomeLanSyncService(
     }
 
     override suspend fun removeDevice(deviceId: String) {
-        invalidateResolution()
-        updateSettings {
-            it.copy(
-                homeLanSyncHub = it.homeLanSyncHub?.takeUnless { hub -> hub.deviceId == deviceId },
-                homeLanSyncPeers = it.homeLanSyncPeers.filterNot { peer -> peer.deviceId == deviceId },
-            )
+        mutex.withLock {
+            invalidateResolution()
+            updateSettings {
+                it.copy(
+                    homeLanSyncHub = it.homeLanSyncHub?.takeUnless { hub -> hub.deviceId == deviceId },
+                    homeLanSyncPeers = it.homeLanSyncPeers.filterNot { peer -> peer.deviceId == deviceId },
+                )
+            }
+            reconcileTrust()
         }
-        reconcileTrust()
     }
 
     private enum class ResetPhase { NOT_STARTED, TRUST_BLOCKED, ROTATED, PRESERVED, RESTORED }
@@ -644,21 +653,27 @@ class HomeLanSyncService(
                                 homeLanSyncLastDetail = detail,
                             )
                         }
-                        _status.update {
-                            it.copy(
-                                lastSyncAtMs = now,
-                                lastError = null,
-                                lastDetail = detail,
-                                vaultProgress = null,
-                                pendingConflicts = conflicts,
-                                pendingTransfers = pending,
-                                pendingCachedAudio = pendingAudio,
-                                skippedCopies = kept.skipped,
-                                bytesTransferred = 0,
-                                bytesTotal = 0,
-                            )
+                        synchronized(resolutionLock) {
+                            check(isCurrent(source) && settings().matches(source)) { PENDING_PLAN_CHANGED }
+                            _status.update {
+                                it.copy(
+                                    lastSyncAtMs = now,
+                                    lastError = null,
+                                    lastDetail = detail,
+                                    vaultProgress = null,
+                                    pendingPlan = HomeSyncPlanBinding(
+                                        target.deviceId, target.fingerprint, source.role, source.generation,
+                                    ),
+                                    pendingConflicts = conflicts,
+                                    pendingTransfers = pending,
+                                    pendingCachedAudio = pendingAudio,
+                                    skippedCopies = kept.skipped,
+                                    bytesTransferred = 0,
+                                    bytesTotal = 0,
+                                )
+                            }
+                            lastSyncMark = SyncMark(now, exchangedState)
                         }
-                        lastSyncMark = SyncMark(now, exchangedState)
                         detail
                     }
                 }
@@ -706,15 +721,24 @@ class HomeLanSyncService(
         return executeCachedAudioTransfer(copies, client, transfer, { library.isFavorite(owner) }, onProgress)
     }
 
+    private fun pendingTarget(expected: HomeSyncPlanBinding?): PairedPeer? = synchronized(resolutionLock) {
+        val current = settings()
+        val binding = _status.value.pendingPlan ?: return@synchronized null
+        if (expected != null && binding != expected) return@synchronized null
+        current.effectiveTarget()?.takeIf {
+            current.homeLanSyncEnabled && binding.generation == resolutionGeneration &&
+                binding.matches(it, current.homeLanSyncRole)
+        }
+    }
+
     /**
      * Copies the pending vault and cached-audio transfers [only] names (every one when null) over one
      * client. A failed file stays pending and the batch moves on, but
      * [VAULT_BATCH_MAX_CONSECUTIVE_FAILURES] failures in a row stop it (the hub is likely gone) instead
      * of waiting out a timeout per remaining file.
      */
-    override suspend fun confirmVaultTransfers(only: Set<PendingCopyKey>?): Result<String> = mutex.withLock {
-        val target = syncTarget()
-            ?: return Result.failure(IllegalStateException("Not paired"))
+    override suspend fun confirmVaultTransfers(only: Set<PendingCopyKey>?, plan: HomeSyncPlanBinding?): Result<String> = mutex.withLock {
+        val target = pendingTarget(plan) ?: return Result.failure(IllegalStateException(PENDING_PLAN_CHANGED))
         val vaultBatch = _status.value.pendingTransfers.filter { only == null || it.key in only }
         val audioBatch = _status.value.pendingCachedAudio.filter { only == null || it.key in only }
         val batchSize = vaultBatch.size + audioBatch.size
@@ -792,10 +816,11 @@ class HomeLanSyncService(
         }
     }
 
-    override suspend fun dismissVaultTransfers(only: Set<PendingCopyKey>?): Result<String> = mutex.withLock {
+    override suspend fun dismissVaultTransfers(only: Set<PendingCopyKey>?, plan: HomeSyncPlanBinding?): Result<String> = mutex.withLock {
+        val target = pendingTarget(plan) ?: return Result.failure(IllegalStateException(PENDING_PLAN_CHANGED))
         val vault = _status.value.pendingTransfers.filter { only == null || it.key in only }
         val audio = _status.value.pendingCachedAudio.filter { only == null || it.key in only }
-        rememberSkips(vault, audio)
+        rememberSkips(target.deviceId, vault, audio)
         val count = vault.size + audio.size
         Result.success("Skipped $count ${if (count == 1) "transfer" else "transfers"}")
     }
@@ -804,11 +829,14 @@ class HomeLanSyncService(
         kind: SkippedCopyKind,
         subject: String,
         direction: VaultCopyDirection,
+        plan: HomeSyncPlanBinding?,
     ): Result<String> = mutex.withLock {
-        val peer = syncTarget()?.deviceId ?: return Result.failure(IllegalStateException("Not paired"))
+        val target = pendingTarget(plan) ?: return Result.failure(IllegalStateException(PENDING_PLAN_CHANGED))
+        val binding = _status.value.pendingPlan
         runCatching {
-            val restored = skips.unskip(peer, kind, subject, direction)
+            val restored = skips.unskip(target.deviceId, kind, subject, direction)
             _status.update { status ->
+                if (binding == null || status.pendingPlan != binding) return@update status
                 status.copy(
                     pendingTransfers = status.pendingTransfers + listOfNotNull(restored.vault),
                     pendingCachedAudio = status.pendingCachedAudio + listOfNotNull(restored.audio),
@@ -820,15 +848,13 @@ class HomeLanSyncService(
     }
 
     /**
-     * Drops [vault] and [audio] from the pending list and remembers them for the current peer, so
-     * the next Sync now does not offer them again. Without a peer they are dropped for this run only.
+     * Drops [vault] and [audio] from the pending list and remembers them for the peer that offered them.
      */
-    private suspend fun rememberSkips(vault: List<PendingVaultTransfer>, audio: List<PendingCachedAudioTransfer>) {
+    private suspend fun rememberSkips(peer: String, vault: List<PendingVaultTransfer>, audio: List<PendingCachedAudioTransfer>) {
         _status.update {
             it.copy(pendingTransfers = it.pendingTransfers - vault.toSet(), pendingCachedAudio = it.pendingCachedAudio - audio.toSet())
         }
         if (vault.isEmpty() && audio.isEmpty()) return
-        val peer = syncTarget()?.deviceId ?: return
         try {
             val skipped = skips.skip(peer, vault, audio)
             _status.update { it.copy(skippedCopies = skipped) }
@@ -857,11 +883,12 @@ class HomeLanSyncService(
         }
     }
 
-    override suspend fun resolveConflictKeepLocal(relPath: String): Result<String> = mutex.withLock {
+    override suspend fun resolveConflictKeepLocal(relPath: String, plan: HomeSyncPlanBinding?): Result<String> = mutex.withLock {
         val path = relPath.normalizeVaultRelPath()
         runCatching {
-            val target = syncTarget() ?: error("Not paired")
+            val target = pendingTarget(plan) ?: error(PENDING_PLAN_CHANGED)
             require(vaultStore.isConfigured()) { "Vault not configured" }
+            check(_status.value.pendingConflicts.any { it.relPath == path }) { "No pending conflict for $path" }
             val size = vaultStore.localSize(path) ?: error("Local file missing for $path")
             val transfer = PendingVaultTransfer(path, VaultCopyDirection.TO_REMOTE, sizeBytes = size)
             withVaultSyncForeground("Vault conflict") {
@@ -879,10 +906,10 @@ class HomeLanSyncService(
         }.onFailure { err -> conflictFailed(err) }
     }
 
-    override suspend fun resolveConflictKeepRemote(relPath: String): Result<String> = mutex.withLock {
+    override suspend fun resolveConflictKeepRemote(relPath: String, plan: HomeSyncPlanBinding?): Result<String> = mutex.withLock {
         val path = relPath.normalizeVaultRelPath()
         runCatching {
-            val target = syncTarget() ?: error("Not paired")
+            val target = pendingTarget(plan) ?: error(PENDING_PLAN_CHANGED)
             require(vaultStore.isConfigured()) { "Vault not configured" }
             val conflict = _status.value.pendingConflicts.firstOrNull { it.relPath == path }
                 ?: error("No pending conflict for $path")
@@ -1274,6 +1301,7 @@ internal fun trustFailureOf(err: Throwable): String? {
 }
 
 private const val VAULT_BATCH_MAX_CONSECUTIVE_FAILURES = 3
+private const val PENDING_PLAN_CHANGED = "The Home sync offers changed. Sync again and review the current offers."
 
 /** A resume within this long of the last sync, with nothing changed here, does not sync again. */
 const val FOREGROUND_SYNC_INTERVAL_MS = 10 * 60_000L

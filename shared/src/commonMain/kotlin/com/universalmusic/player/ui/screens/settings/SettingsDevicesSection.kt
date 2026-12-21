@@ -306,13 +306,13 @@ internal fun SettingsDevicesSection(
             enabled = !syncBusy,
             shownAtFirst = 8,
             actions = listOf(
-                CopyAction("Transfer", primary = true) { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = true) },
-                CopyAction("Skip") { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = false) },
+                CopyAction("Transfer", primary = true) { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = true, plan = syncStatus.pendingPlan) },
+                CopyAction("Skip") { keys: Set<PendingCopyKey> -> syncPresenter.transferCopies(keys, confirm = false, plan = syncStatus.pendingPlan) },
             ),
         )
     }
     if (syncStatus.skippedCopies.isNotEmpty()) {
-        SkippedCopies(syncStatus.skippedCopies, enabled = !syncBusy, onUnskip = syncPresenter::unskip)
+        SkippedCopies(syncStatus.skippedCopies, enabled = !syncBusy, onUnskip = { syncPresenter.unskip(it, syncStatus.pendingPlan) })
     }
     if (syncStatus.pendingConflicts.isNotEmpty()) {
         Text(
@@ -328,8 +328,8 @@ internal fun SettingsDevicesSection(
             enabled = !syncBusy,
             shownAtFirst = 5,
             actions = listOf(
-                CopyAction("Keep local", allLabel = "Keep all local") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = true) },
-                CopyAction("Keep remote", allLabel = "Keep all remote") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = false) },
+                CopyAction("Keep local", allLabel = "Keep all local") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = true, plan = syncStatus.pendingPlan) },
+                CopyAction("Keep remote", allLabel = "Keep all remote") { paths: Set<String> -> syncPresenter.resolve(paths, keepLocal = false, plan = syncStatus.pendingPlan) },
             ),
         )
     }

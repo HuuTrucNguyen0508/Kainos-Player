@@ -64,6 +64,23 @@ class HomeLanBatchTransferTest {
     }
 
     @Test
+    fun forgettingTheHubClearsThePendingBatchAndRefusesAnOldTransfer() = runTest {
+        val names = listOf("a.flac")
+        val (service, root, created) = serviceWithPending(this, names) {
+            FakeVaultClient(remoteBytes, remoteIndex(names))
+        }
+        val plan = assertNotNull(service.status.value.pendingPlan)
+        val keys = service.status.value.pendingTransfers.map { it.key }.toSet()
+        service.removeDevice("hub")
+
+        assertTrue(service.status.value.pendingTransfers.isEmpty())
+        assertTrue(service.confirmVaultTransfers(keys, plan).isFailure)
+        assertTrue(service.dismissVaultTransfers(keys, plan).isFailure)
+        assertTrue(created.isEmpty())
+        assertTrue(Files.notExists(root.resolve("a.flac")))
+    }
+
+    @Test
     fun transferAllCopiesEveryPendingFileOverOneClient() = runTest {
         val names = listOf("a.flac", "b.flac", "c.flac")
         val (service, root, created) = serviceWithPending(this, names) {
