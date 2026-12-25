@@ -147,6 +147,14 @@ internal class StationMemory(spec: RadioSpec) {
         refreshed = true
     }
 
+    fun takenBack(tracks: List<Track>): Unit = synchronized(lock) {
+        val ids = tracks.mapTo(hashSetOf()) { it.canonicalId }
+        val keys = unheard.flatMap { it.songs }.filter { it.id in ids }.flatMapTo(hashSetOf()) { it.keys }
+        tracks.mapTo(keys) { it.identify().key }
+        spec = spec.copy(played = spec.played.filterNot(keys::contains), reasons = spec.reasons.filterKeys { it !in ids })
+        unheard = unheard.map { batch -> Handover(batch.songs.filter { it.id !in ids }, arrived = true) }.filter { it.songs.isNotEmpty() }
+    }
+
     /**
      * Gives back songs nobody could have heard: those the session dropped for a refresh, and a whole
      * batch it never queued. A single song missing from a batch was removed by the listener and

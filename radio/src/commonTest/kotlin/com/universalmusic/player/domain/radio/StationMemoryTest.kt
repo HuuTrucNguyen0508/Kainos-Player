@@ -60,6 +60,16 @@ class StationMemoryTest {
     }
 
     @Test
+    fun songsTheSessionTakesBackMayBeChosenAgainEvenAfterARestart() {
+        val before = StationMemory(stationOf(seedSong))
+        before.handOver(chosen(0), chosen(1))
+        val restored = StationMemory(before.current)
+        restored.takenBack(listOf(songs[0]))
+        assertEquals(setOf(songs[1].canonicalId), restored.current.reasons.keys)
+        assertEquals(listOf(songs[1].identify().key), restored.current.played)
+    }
+
+    @Test
     fun twoQuickSkipsInARowAskForARefresh() {
         val memory = StationMemory(stationOf(seedSong))
         memory.handOver(chosen(0), chosen(1), chosen(2), chosen(3), chosen(4))

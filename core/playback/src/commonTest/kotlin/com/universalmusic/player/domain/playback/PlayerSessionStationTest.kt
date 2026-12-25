@@ -649,6 +649,41 @@ class PlayerSessionStationTest {
         assertEquals(2, rig.engine.starts)
     }
 
+    // Starting from the current song
+
+    @Test
+    fun aStationAboutTheSongPlayingLeavesItPlaying() = runTest {
+        val rig = rig()
+        rig.session.play(listOf(song("seed"), song("next")))
+        runCurrent()
+        rig.station.answer("a", "b", "c")
+        rig.session.playStation(song("seed"), rig.station)
+        runCurrent()
+        assertEquals(1, rig.engine.starts)
+        assertEquals(listOf("seed", "a", "b", "c"), rig.titles())
+        assertNotNull(rig.session.station.value)
+    }
+
+    @Test
+    fun aStationAboutAnotherOrAPausedSongStartsIt() = runTest {
+        val rig = rig()
+        rig.session.play(listOf(song("seed"), song("next")))
+        runCurrent()
+        rig.session.pauseTransport()
+        runCurrent()
+        rig.station.answer("a", "b", "c")
+        rig.session.playStation(song("seed"), rig.station)
+        runCurrent()
+        assertTrue(rig.session.nowPlaying.value.isPlaying)
+        assertEquals(listOf("seed", "a", "b", "c"), rig.titles())
+
+        val other = FakeStation(stationSpec("other")).also { it.answer("x", "y", "z") }
+        rig.session.playStation(song("other"), other)
+        runCurrent()
+        assertEquals("other", rig.title())
+        assertEquals(listOf("other", "x", "y", "z"), rig.titles())
+    }
+
     // Rewind
 
     @Test

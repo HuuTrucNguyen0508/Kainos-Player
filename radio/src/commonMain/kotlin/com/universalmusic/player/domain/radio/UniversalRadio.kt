@@ -57,6 +57,9 @@ class UniversalRadio(
     /** A heart tapped on this device while [track] was on the station. */
     fun heart(track: Track) = memory.heart(track.withPersistedSourcesOnly().toPersisted(clock()))
 
+    /** Songs the session took out unheard may come back, also after a restart, when only it knows them. */
+    override fun takenBack(tracks: List<Track>) = memory.takenBack(tracks)
+
     override suspend fun nextBatch(queue: PlaybackQueue): List<Track> {
         val view = memory.begin(queue.items.mapTo(hashSetOf()) { it.track.canonicalId })
         val music = OwnMusic(library(), SongIdentities.Shared)

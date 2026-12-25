@@ -27,7 +27,7 @@ class DefaultSourceResolver(private val networkAvailable: () -> Boolean = { com.
             error("No playable sources for ${track.title}")
         }
 
-        val forced = forcedProvider(preferences.sourceSelection)
+        val forced = preferences.sourceSelection.forcedProvider
         if (forced != null) {
             val source = playable.firstOrNull { it.provider == forced }
                 ?: error("${forced.displayName} is not available for this track")
@@ -95,12 +95,6 @@ class DefaultSourceResolver(private val networkAvailable: () -> Boolean = { com.
     private fun preferredFromMode(mode: SourceSelectionMode): ProviderId? = when (mode) {
         SourceSelectionMode.PREFER_SPOTIFY, SourceSelectionMode.FORCE_SPOTIFY -> ProviderId.SPOTIFY
         SourceSelectionMode.PREFER_YOUTUBE_MUSIC, SourceSelectionMode.FORCE_YOUTUBE_MUSIC -> ProviderId.YOUTUBE_MUSIC
-        else -> null
-    }
-
-    private fun forcedProvider(mode: SourceSelectionMode): ProviderId? = when (mode) {
-        SourceSelectionMode.FORCE_SPOTIFY -> ProviderId.SPOTIFY
-        SourceSelectionMode.FORCE_YOUTUBE_MUSIC -> ProviderId.YOUTUBE_MUSIC
         else -> null
     }
 

@@ -520,6 +520,28 @@ class PlayerSession(
     }
 
     /**
+     * Plays [first] and lets [station] continue it. When [first] is the song already playing it
+     * goes on where it is, and only what was queued after it makes way.
+     */
+    fun playStation(first: Track, station: QueueContinuation) = onSession {
+        val now = _nowPlaying.value
+        val current = queue.queue.value.current
+        val audible = now.isPlaying || now.buffering
+        if (!audible || current == null || current.id != now.queueItemId || current.track.canonicalId != first.canonicalId) {
+            play(listOf(first), continuation = station)
+            return@onSession
+        }
+        trace("playStation: the current song goes on")
+        refiller.drop()
+        queue.clearUpcoming()
+        refiller.attach(station)
+        refiller.refillIfLow()
+        // As in refreshStation: the engine may be about to cross into a removed entry.
+        prefetcher.onQueueChanged()
+        ledger.record(ListeningChange.LOCAL_INTENT)
+    }
+
+    /**
      * Play the already-queued item at [index] without rebuilding the queue.
      * Under shuffle, starts a fresh random order with that track first so short sessions
      * do not keep walking the same leftover permutation.

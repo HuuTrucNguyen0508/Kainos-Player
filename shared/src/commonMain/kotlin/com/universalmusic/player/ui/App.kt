@@ -121,6 +121,7 @@ import com.universalmusic.player.ui.screens.CollectionNavigator
 import com.universalmusic.player.ui.screens.CollectionRef
 import com.universalmusic.player.ui.screens.HomeScreen
 import com.universalmusic.player.ui.screens.LocalRadioBindings
+import com.universalmusic.player.ui.screens.RadioBindings
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.LocalTrackActions
@@ -155,7 +156,20 @@ import kotlinx.coroutines.launch
 fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
     val settings by container.settings.collectAsState()
     KainosTheme(settings) {
-        CompositionLocalProvider(LocalTextInputFocus provides container::setTextInputFocused) {
+        val radio = remember(container) {
+            RadioBindings(
+                station = container.player.station,
+                startStation = container::startStation,
+                setStationDials = container::setStationDials,
+                waveformOf = container::waveformOf,
+                listeningSittings = container::pastSittings,
+                loadPaused = { tracks -> container.player.loadPaused(tracks) },
+            )
+        }
+        CompositionLocalProvider(
+            LocalTextInputFocus provides container::setTextInputFocused,
+            LocalRadioBindings provides radio,
+        ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val android = platformLabel() == "Android"
                 AppContent(
@@ -280,7 +294,9 @@ private fun AppContent(
             }
         }
     }
+    val station by container.player.station.collectAsState()
     val canSkipNext = run {
+        station
         queue.shuffle
         queue.repeat
         queue.items.size
@@ -453,9 +469,8 @@ private fun AppContent(
         collections.stack(destination).push(ref)
     }
 
-    val radio = LocalRadioBindings.current
     fun startRadio(seeds: List<Track>, title: String?): Boolean {
-        val started = radio?.startStation?.invoke(seeds, title) ?: container.startRadio(seeds.first())
+        val started = container.startStation(seeds, title)
         if (started) {
             container.library.recordPlay(seeds.first())
             openNowPlaying()

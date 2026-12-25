@@ -93,9 +93,12 @@ fun SeekTrack(
         PlainSeekTrack(fraction, durationMs, isPlaying, modifier, enabled, scrubbing, kind)
         return
     }
+    // Peaks of a loud master sit within a few dB of each other and would draw as a block, so the
+    // bars are cubed against the song's own loudest one.
     val levels = remember(bars) {
         val samples = bars.bars
-        FloatArray(Waveform.BARS) { samples[it] / 255f }
+        val loudest = samples.max().coerceAtLeast(1).toFloat()
+        FloatArray(Waveform.BARS) { (samples[it] / loudest).let { level -> level * level * level } }
     }
     val effects = tokens.motion.effects
     var ready by remember { mutableStateOf(false) }
