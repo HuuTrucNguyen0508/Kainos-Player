@@ -54,6 +54,12 @@ internal class CollectionCatalog(
 ) : CollectionPages {
 
     override fun open(ref: CollectionRef, scope: CoroutineScope): CollectionPresenter = when (ref) {
+        is CollectionRef.History -> CollectionPresenter(
+            header = CollectionHeader(CollectionKind.History, ref.title, SourceKind.Kainos, "Rewind"),
+            source = CollectionSource.History(ref),
+            scope = scope,
+            dispatcher = ioDispatcher,
+        )
         is CollectionRef.LocalAlbum -> CollectionPresenter(
             header = CollectionHeader(CollectionKind.Album, ref.title, SourceKind.Local, "Local album"),
             source = CollectionSource.Live(localAlbum(ref)),

@@ -84,6 +84,7 @@ internal fun ActionTrackRow(
     trailing: @Composable (() -> Unit)? = null,
     extras: List<TrackMenuExtra> = emptyList(),
     highlighted: Boolean = false,
+    reason: String? = null,
     controlsModifier: Modifier = Modifier,
     dragHandle: @Composable (() -> Unit)? = null,
 ) {
@@ -101,6 +102,7 @@ internal fun ActionTrackRow(
         compact = compact,
         availability = availability,
         highlighted = highlighted,
+        reason = reason,
         onLongClick = { menuOpen = true },
         trailing = {
             if (dragHandle == null) {

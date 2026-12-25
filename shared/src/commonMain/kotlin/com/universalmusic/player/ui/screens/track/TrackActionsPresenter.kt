@@ -4,7 +4,6 @@ import com.universalmusic.player.app.AppContainer
 import com.universalmusic.player.data.library.LibraryRepository
 import com.universalmusic.player.data.playlist.KainosPlaylistRepository
 import com.universalmusic.player.data.playlist.PersistedKainosPlaylist
-import com.universalmusic.player.domain.continuation.radioProvider
 import com.universalmusic.player.domain.matching.DuplicateGroups
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.PlayerSession
@@ -31,8 +30,8 @@ internal class TrackActionsPresenter(
     private val createPlaylistWith: (String, List<Track>) -> PersistedKainosPlaylist,
     /** Opens an album or artist page; null where no page can open (the menu then hides Go to). */
     private val openCollection: ((CollectionRef) -> Unit)? = null,
-    /** Plays the track with its own source's radio after it; null hides Start radio. */
-    private val startRadioAction: ((Track) -> Unit)? = null,
+    /** Starts a station from one or more songs; null hides Start radio. */
+    private val startStationAction: ((List<Track>, String?) -> Boolean)? = null,
     /** Copies Hide duplicates leaves out: a heart on any copy shows on, and is removed from, the one listed. */
     private val duplicates: StateFlow<DuplicateGroups> = MutableStateFlow(DuplicateGroups.NONE),
     private val unheartTrackIds: (Set<String>) -> Unit = {},
@@ -105,14 +104,26 @@ internal class TrackActionsPresenter(
         openCollection?.invoke(ref)
     }
 
-    /** Only Spotify and YouTube have a radio, and it never crosses sources, so local files have none. */
-    fun canStartRadio(track: Track): Boolean = startRadioAction != null && track.radioProvider() != null
+    fun canStartRadio(track: Track): Boolean = startStationAction != null && canQueue(track)
 
-    fun startRadio(track: Track) {
-        if (!canStartRadio(track)) return
-        startRadioAction?.invoke(track)
-        announce("Radio from ${track.title}")
+    fun startRadio(track: Track) = startRadio(listOf(track), null)
+
+    fun startRadio(tracks: List<Track>, title: String?) {
+        val start = startStationAction ?: return
+        val seeds = stationSeeds(tracks)
+        if (seeds.isEmpty() || !start(seeds, title)) {
+            announce("Couldn’t start radio")
+            return
+        }
+        announce("Radio from ${title ?: seeds.first().title}")
     }
+
+    fun saveSitting(title: String, tracks: List<Track>) {
+        val saved = createPlaylistWith(title, tracks)
+        announce("Saved “${saved.title}”")
+    }
+
+    fun loadedSitting() = announce("Loaded into Queue · Paused")
 
     fun dismissNotice(id: Long) {
         _notice.update { if (it?.id == id) null else it }
@@ -126,10 +137,10 @@ internal class TrackActionsPresenter(
         fun from(
             container: AppContainer,
             openCollection: ((CollectionRef) -> Unit)? = null,
-            startRadio: ((Track) -> Unit)? = null,
+            startStation: ((List<Track>, String?) -> Boolean)? = null,
         ): TrackActionsPresenter =
             from(
-                container.library, container.player, container.kainosPlaylists, openCollection, startRadio,
+                container.library, container.player, container.kainosPlaylists, openCollection, startStation,
                 container.duplicateGroups, container::catalogTrack,
             )
 
@@ -138,7 +149,7 @@ internal class TrackActionsPresenter(
             player: PlayerSession,
             playlists: KainosPlaylistRepository,
             openCollection: ((CollectionRef) -> Unit)? = null,
-            startRadio: ((Track) -> Unit)? = null,
+            startStation: ((List<Track>, String?) -> Boolean)? = null,
             duplicates: StateFlow<DuplicateGroups> = MutableStateFlow(DuplicateGroups.NONE),
             /** Listed copies by id, so a hidden copy's heart can be removed with its own track. */
             catalogTrack: (String) -> Track? = { id -> library.savedTracks.value.firstOrNull { it.canonicalId == id } },
@@ -152,7 +163,7 @@ internal class TrackActionsPresenter(
             addTracksToPlaylist = { id, tracks -> playlists.addTracks(id, tracks) },
             createPlaylistWith = { name, tracks -> playlists.create(name, tracks) },
             openCollection = openCollection,
-            startRadioAction = startRadio,
+            startStationAction = startStation,
             duplicates = duplicates,
             unheartTrackIds = { ids ->
                 ids.forEach { id ->

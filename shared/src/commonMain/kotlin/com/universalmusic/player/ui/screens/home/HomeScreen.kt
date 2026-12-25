@@ -58,8 +58,12 @@ internal fun HomeScreen(
 ) {
     val scope = rememberCoroutineScope()
     val presenter = remember(container) { HomePresenter.from(container, scope) }
+    val bindings = LocalRadioBindings.current
+    val rewind = remember(container, bindings) {
+        bindings?.let { RewindPresenter(container.listeningHistory.history, it.listeningSittings, scope) }
+    }
     LaunchedEffect(container) { container.recheckSourceTools() }
-    HomeContent(presenter, onPlayTracks, onOpenNowPlaying, onOpenSettings, onOpenSearch, onOpenLibrary, playerPaneVisible, trackActions)
+    HomeContent(presenter, onPlayTracks, onOpenNowPlaying, onOpenSettings, onOpenSearch, onOpenLibrary, playerPaneVisible, trackActions, rewind)
 }
 
 @Composable
@@ -72,8 +76,11 @@ internal fun HomeContent(
     onOpenLibrary: () -> Unit,
     playerPaneVisible: Boolean = false,
     trackActions: TrackActionsPresenter? = null,
+    rewind: RewindPresenter? = null,
 ) {
     val ui = presenter.state.collectAsState().value
+    val history = rewind?.entries?.collectAsState()?.value.orEmpty()
+    val empty = ui.empty && history.isEmpty()
     var editingPins by remember { mutableStateOf(false) }
     val sessionFocus = ui.sessionFocus
     val showSessionCard = homeSessionCardVisible(playerPaneVisible, sessionFocus)
@@ -99,7 +106,7 @@ internal fun HomeContent(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val firstRunTop = (maxHeight * .1f).coerceIn(28.dp, 96.dp)
-        val hasHistory = ui.shelves.isNotEmpty() || ui.mixes.isNotEmpty() ||
+        val hasHistory = history.isNotEmpty() || ui.shelves.isNotEmpty() || ui.mixes.isNotEmpty() ||
             continueListeningTracks(ui.recent, ui.sessionFocus, playerPaneVisible).isNotEmpty()
         val layout = homeColumns(maxWidth, hasHistory)
         // Each grid is sized against the column it sits in, not the page.
@@ -211,6 +218,9 @@ internal fun HomeContent(
         }
         // "Pick up where you left off": what you played, today's mixes, and the history shelves.
         val recent: @Composable ColumnScope.() -> Unit = {
+            if (trackActions != null) {
+                RewindEntryPoint(history) { trackActions.goTo(CollectionRef.Rewind(history)) }
+            }
             ContinueListeningSection(
                 tracks = continueListening,
                 columns = columns,
@@ -269,7 +279,7 @@ internal fun HomeContent(
         }
 
         val body: @Composable BoxScope.() -> Unit = body@{
-            if (!ui.empty && layout.end == null) {
+            if (!empty && layout.end == null) {
                 singleColumn()
                 return@body
             }
@@ -282,7 +292,7 @@ internal fun HomeContent(
                     .padding(start = layout.sidePad, end = layout.sidePad, bottom = 24.dp),
             ) {
                 // Until saved data loads, an empty Home could still be a returning listener's.
-                if (ui.empty) {
+                if (empty) {
                     if (ui.ready) FirstRun(ui.sources, act, Modifier.padding(top = firstRunTop))
                     return@Column
                 }
@@ -306,7 +316,7 @@ internal fun HomeContent(
 
         if (nyx) {
             Column(Modifier.fillMaxSize()) {
-                if (!ui.empty) {
+                if (!empty) {
                     Box(Modifier.fillMaxWidth()) {
                         Column(
                             Modifier
@@ -318,7 +328,7 @@ internal fun HomeContent(
                     }
                     HorizontalDivider(color = NyxLightTokens.hair)
                 }
-                if (!ui.empty || ui.ready) {
+                if (!empty || ui.ready) {
                     Box(Modifier.weight(1f).fillMaxWidth().background(NyxLightTokens.slab), content = body)
                 }
             }

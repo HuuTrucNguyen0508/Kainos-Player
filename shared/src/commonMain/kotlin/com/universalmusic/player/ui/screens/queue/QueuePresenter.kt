@@ -75,6 +75,7 @@ internal class QueuePresenter(
     private val clearUpcomingItems: () -> Unit = {},
     private val stopRadioAction: () -> Unit = {},
     val undoableEdit: StateFlow<QueueEdit?>,
+    val station: StationPresenter? = null,
 ) {
     // Radio state is read from the session's flow; only session calls change it.
     val state: StateFlow<QueueUiState> = combine(queue, radio, ::queueUiState)
@@ -127,7 +128,7 @@ internal class QueuePresenter(
     }
 
     companion object {
-        fun from(container: AppContainer, scope: CoroutineScope): QueuePresenter = QueuePresenter(
+        fun from(container: AppContainer, scope: CoroutineScope, bindings: RadioBindings? = null): QueuePresenter = QueuePresenter(
             queue = container.player.queueState,
             undoableEdit = container.player.undoableQueueEdit,
             playIndex = container.player::playQueueIndex,
@@ -138,6 +139,7 @@ internal class QueuePresenter(
             savePlaylist = container.kainosPlaylists::saveQueueAsPlaylist,
             scope = scope,
             radio = container.player.radio,
+            station = bindings?.let { StationPresenter(it.station, container.player.queueState, it.setStationDials, scope) },
             clearUpcomingItems = container.player::clearUpcoming,
             stopRadioAction = container.player::stopRadio,
         )

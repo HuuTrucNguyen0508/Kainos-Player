@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -245,6 +246,11 @@ internal fun CollectionScreen(
     } else Modifier
     Column(Modifier.widthIn(max = SingleTrackTableMaxWidth).fillMaxSize()) {
         CollectionTopBar(state, backLabel, onBack, openLink, presenter)
+        val history = presenter.history
+        if (history is CollectionRef.Rewind) {
+            RewindList(history.entries, listState, onOpen)
+            return@Column
+        }
         state.removed?.let { removed ->
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -263,10 +269,15 @@ internal fun CollectionScreen(
         CompositionLocalProvider(LocalTrackTable provides table) {
             LazyColumn(state = listState, modifier = Modifier.weight(1f).then(gestures), contentPadding = PaddingValues(bottom = 8.dp)) {
                 item(key = "header") {
-                    CollectionHeaderSlip(
+                    if (history is CollectionRef.Sitting) {
+                        SittingHeader(history.entry, trackActions, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    } else CollectionHeaderSlip(
                         state = state,
                         onPlay = { presenter.play(0, shuffle = false, onPlay) },
                         onShuffle = { presenter.play(0, shuffle = true, onPlay) },
+                        onRadio = if (state.tracks.any(trackActions::canStartRadio)) {
+                            { presenter.play(0, false) { tracks, _, _ -> trackActions.startRadio(tracks, header.title) } }
+                        } else null,
                         onOpen = onOpen,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
@@ -434,6 +445,7 @@ private fun CollectionHeaderSlip(
     state: CollectionState,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    onRadio: (() -> Unit)?,
     onOpen: (CollectionRef) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -476,7 +488,8 @@ private fun CollectionHeaderSlip(
             }
             Spacer(Modifier.height(14.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onPlay, enabled = canPlay) {
+                val padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                Button(onClick = onPlay, enabled = canPlay, contentPadding = padding) {
                     if (state.preparingPlay) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
@@ -487,13 +500,23 @@ private fun CollectionHeaderSlip(
                         Text("Play", maxLines = 1)
                     }
                 }
-                FilledTonalButton(onClick = onShuffle, enabled = canPlay) {
+                FilledTonalButton(onClick = onShuffle, enabled = canPlay, contentPadding = padding) {
                     Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Shuffle", maxLines = 1)
                 }
+                if (onRadio != null) StartRadioButton(onRadio, enabled = canPlay)
             }
         }
+    }
+}
+
+@Composable
+internal fun StartRadioButton(onRadio: () -> Unit, enabled: Boolean = true) {
+    TextButton(onClick = onRadio, enabled = enabled) {
+        Icon(Icons.Default.Radio, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Start radio")
     }
 }
 
@@ -559,6 +582,7 @@ private fun CollectionFooter(state: CollectionState, onRetry: () -> Unit) {
         CollectionKind.Album -> "album"
         CollectionKind.Artist -> "artist page"
         CollectionKind.Playlist -> "playlist"
+        CollectionKind.History -> "listening history"
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
