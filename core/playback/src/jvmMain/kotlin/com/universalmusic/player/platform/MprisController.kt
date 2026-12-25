@@ -55,7 +55,9 @@ class MprisController(
                         session.nowPlaying,
                         session.queueState,
                         session.volume,
-                    ) { now, queue, _ -> now to queue }
+                        // CanGoNext follows the station once nothing is queued.
+                        session.station,
+                    ) { now, queue, _, _ -> now to queue }
                         .collectLatest { (now, queue) ->
                             facade.publish(now, queue.shuffle, queue.repeat)
                             emitPropertiesChanged(conn)

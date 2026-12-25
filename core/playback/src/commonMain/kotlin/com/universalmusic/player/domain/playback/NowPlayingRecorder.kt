@@ -21,6 +21,7 @@ import com.universalmusic.player.data.session.toSessionSnapshot
 import com.universalmusic.player.domain.model.PlaybackQueue
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.QueueItem
+import com.universalmusic.player.domain.radio.RadioSpec
 import com.universalmusic.player.platform.PlaybackTrace
 import com.universalmusic.player.platform.currentTimeMillis
 import com.universalmusic.player.platform.secureRandomBytes
@@ -59,6 +60,7 @@ internal class SessionCapture(
     val origin: PublicationOrigin,
     val remoteSession: RemoteSession?,
     val radio: ProviderId?,
+    val station: RadioSpec?,
 )
 
 private class PersistenceIntent(val private: SessionCapture, val local: SessionCapture?) {
@@ -114,8 +116,9 @@ class NowPlayingRecorder(
         local: Boolean,
         remoteSession: RemoteSession?,
         radio: ProviderId?,
+        station: RadioSpec?,
     ): Long {
-        val capture = SessionCapture(++sequence, queue, positionMs, isPlaying, capturedAtMs, lastActiveAtMs, origin, remoteSession, radio)
+        val capture = SessionCapture(++sequence, queue, positionMs, isPlaying, capturedAtMs, lastActiveAtMs, origin, remoteSession, radio, station)
         val intent = PersistenceIntent(capture, capture.takeIf { local })
         pending.update { waiting -> waiting?.then(intent) ?: intent }
         return capture.sequence
@@ -216,7 +219,8 @@ class NowPlayingRecorder(
         return ListeningCommit(
             writerId = writerId,
             sequence = private.sequence,
-            snapshot = private.queue.toSessionSnapshot(persisted(private.queue), private.positionMs).copy(remoteSession = private.remoteSession, radio = private.radio),
+            snapshot = private.queue.toSessionSnapshot(persisted(private.queue), private.positionMs)
+                .copy(remoteSession = private.remoteSession, radio = private.radio, station = private.station),
             origin = private.origin,
             local = local,
             committedAtMs = clock(),

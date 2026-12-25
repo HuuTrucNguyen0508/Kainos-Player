@@ -4,6 +4,7 @@ import com.universalmusic.player.data.session.PublicationOrigin
 import com.universalmusic.player.data.session.RemoteSession
 import com.universalmusic.player.domain.model.PlaybackQueue
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.radio.RadioSpec
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -26,6 +27,7 @@ internal class ListeningLedger(
     private val queue: StateFlow<PlaybackQueue>,
     private val nowPlaying: StateFlow<NowPlayingState>,
     private val radio: () -> ProviderId?,
+    private val station: () -> RadioSpec?,
     private val scope: CoroutineScope,
     private val sessionContext: CoroutineContext,
     private val clock: () -> Long,
@@ -111,6 +113,7 @@ internal class ListeningLedger(
         local = local,
         remoteSession = remoteSession,
         radio = radio(),
+        station = station(),
     )
 
     private fun restartCheckpoints(playing: Boolean) {
