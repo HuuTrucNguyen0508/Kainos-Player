@@ -34,6 +34,7 @@ kotlin {
             api(project(":provider:spotify"))
             api(project(":provider:youtube"))
             api(project(":sync"))
+            api(project(":radio"))
 
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)

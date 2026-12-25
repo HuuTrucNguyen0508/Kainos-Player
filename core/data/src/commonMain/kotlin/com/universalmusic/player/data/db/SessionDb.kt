@@ -7,6 +7,7 @@ import com.universalmusic.player.data.session.SESSION_SNAPSHOT_FORMAT_VERSION
 import com.universalmusic.player.data.session.RemoteSession
 import com.universalmusic.player.data.session.SessionSnapshot
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.radio.RadioSpec
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -23,6 +24,8 @@ internal fun KainosDatabase.readSessionSnapshot(): SessionSnapshot {
         positionMs = state.position_ms,
         remoteSession = state.remote_session_json?.let { storageJson.decodeFromString<RemoteSession>(it) },
         radio = state.radio_provider?.let { name -> runCatching { ProviderId.valueOf(name) }.getOrNull() },
+        // A station another build wrote in a form this one cannot read just ends the radio.
+        station = state.station_json?.let { text -> runCatching { storageJson.decodeFromString<RadioSpec>(text) }.getOrNull() },
     )
 }
 
@@ -72,6 +75,7 @@ internal fun KainosDatabase.writeSessionSnapshot(
         origin.name,
         snapshot.remoteSession?.let { storageJson.encodeToString(it) },
         snapshot.radio?.name,
+        snapshot.station?.let { storageJson.encodeToString(it) },
     )
     return StoredQueue(rows, queue)
 }

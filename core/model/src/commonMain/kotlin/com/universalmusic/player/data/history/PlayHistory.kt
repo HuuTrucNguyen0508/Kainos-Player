@@ -22,12 +22,37 @@ const val REDISCOVER_AFTER_MS = 60 * DAY_MS
 /** Most rows one Home shelf shows. */
 const val HOME_SHELF_LIMIT = 12
 
+/** What ended a listen. Only [SKIPPED] says the listener did not want the song. */
+enum class EndReason {
+    /** Played to its end. */
+    FINISHED,
+
+    /** Next was pressed. */
+    SKIPPED,
+
+    /** Previous was pressed. */
+    WENT_BACK,
+
+    /** The listener started something else. */
+    REPLACED,
+
+    /** The source failed and the queue moved on. */
+    FAILED,
+
+    /** Playback was stopped or the queue cleared. */
+    STOPPED,
+
+    /** Recorded before schema 12, or by a path that does not know. */
+    UNKNOWN,
+}
+
 /** One listen of one track on this device, recorded when the listener moves on from it. */
 data class PlayEvent(
     val track: Track,
     val startedAtMs: Long,
     val listenedMs: Long,
     val completed: Boolean,
+    val endReason: EndReason = if (completed) EndReason.FINISHED else EndReason.UNKNOWN,
 )
 
 /** One listen as Smart mixes read it; the track's metadata is in [ListenLog.tracks]. */
@@ -36,6 +61,7 @@ data class Listen(
     val startedAtMs: Long,
     val listenedMs: Long,
     val completed: Boolean,
+    val endReason: EndReason = if (completed) EndReason.FINISHED else EndReason.UNKNOWN,
 ) {
     val counted: Boolean get() = completed || listenedMs >= COUNTED_PLAY_MS
 }

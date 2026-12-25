@@ -1,0 +1,17 @@
+-- Cached answers of the radio's public metadata lookups (identities and neighbours), including
+-- misses (null answer), so a song is asked about once. Metadata only, never stream URLs.
+
+CREATE TABLE radio_lookup (
+    lookup_key TEXT NOT NULL PRIMARY KEY,
+    answer_json TEXT,
+    fetched_at_ms INTEGER NOT NULL
+);
+
+find:
+SELECT answer_json, fetched_at_ms FROM radio_lookup WHERE lookup_key = ?;
+
+store:
+INSERT OR REPLACE INTO radio_lookup (lookup_key, answer_json, fetched_at_ms) VALUES (?, ?, ?);
+
+deleteBefore:
+DELETE FROM radio_lookup WHERE fetched_at_ms < ?;

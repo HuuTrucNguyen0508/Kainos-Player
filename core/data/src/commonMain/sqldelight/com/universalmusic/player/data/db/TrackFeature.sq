@@ -1,0 +1,29 @@
+-- Tempo, energy, spectrum, waveform and ISRC of local files. Keyed by playback location, like
+-- track_loudness. All measures are null for a file analysis could not read. origin is 'measured'
+-- (this device ran ffmpeg) or 'synced' (from the Home sync hub).
+
+CREATE TABLE track_feature (
+    location TEXT NOT NULL PRIMARY KEY,
+    content_length INTEGER,
+    file_modified_ms INTEGER,
+    version INTEGER NOT NULL,
+    bpm REAL,
+    bpm_confidence REAL,
+    energy_db REAL,
+    dynamics_db REAL,
+    onset_rate REAL,
+    bands TEXT,
+    waveform TEXT,
+    isrc TEXT,
+    origin TEXT NOT NULL
+);
+
+selectAll:
+SELECT * FROM track_feature;
+
+upsert:
+INSERT OR REPLACE INTO track_feature (
+    location, content_length, file_modified_ms, version, bpm, bpm_confidence, energy_db, dynamics_db,
+    onset_rate, bands, waveform, isrc, origin
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);

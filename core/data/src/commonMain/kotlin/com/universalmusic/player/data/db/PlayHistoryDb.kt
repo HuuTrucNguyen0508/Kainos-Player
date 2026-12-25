@@ -1,6 +1,7 @@
 package com.universalmusic.player.data.db
 
 import com.universalmusic.player.data.history.COUNTED_PLAY_MS
+import com.universalmusic.player.data.history.EndReason
 import com.universalmusic.player.data.history.HOME_SHELF_LIMIT
 import com.universalmusic.player.data.history.ON_REPEAT_MIN_PLAYS
 import com.universalmusic.player.data.history.ON_REPEAT_WINDOW_MS
@@ -18,6 +19,9 @@ import com.universalmusic.player.domain.failure.StorageArea
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 
+private fun endReason(stored: String?, completed: Boolean): EndReason =
+    EndReason.entries.firstOrNull { it.name == stored } ?: if (completed) EndReason.FINISHED else EndReason.UNKNOWN
+
 class DbPlayHistoryStore(storage: KainosStorage) : PlayHistoryStore {
     private val storage = AreaStorage(storage, StorageArea.HISTORY)
 
@@ -25,7 +29,7 @@ class DbPlayHistoryStore(storage: KainosStorage) : PlayHistoryStore {
         val queries = db.playHistoryQueries
         val track = event.track.withPersistedSourcesOnly().toPersisted(event.startedAtMs)
         queries.upsertTrack(track.canonicalId, storageJson.encodeToString(track))
-        queries.insertEvent(track.canonicalId, event.startedAtMs, event.listenedMs, event.completed)
+        queries.insertEvent(track.canonicalId, event.startedAtMs, event.listenedMs, event.completed, event.endReason.name)
         if (queries.deleteEventsBefore(keepSinceMs).value > 0) queries.deleteOrphanTracks()
     }
 
@@ -55,7 +59,7 @@ class DbPlayHistoryStore(storage: KainosStorage) : PlayHistoryStore {
         val queries = db.playHistoryQueries
         ListenLog(
             listens = queries.allEvents().executeAsList().map { row ->
-                Listen(row.canonical_id, row.started_at_ms, row.listened_ms, row.completed)
+                Listen(row.canonical_id, row.started_at_ms, row.listened_ms, row.completed, endReason(row.end_reason, row.completed))
             },
             tracks = queries.allTracks().executeAsList().mapNotNull { row ->
                 readStorageRow(strict = false) { storageJson.decodeFromString<PersistedTrack>(row.track_json).toDomain() }

@@ -4,7 +4,9 @@ CREATE TABLE play_event (
     canonical_id TEXT NOT NULL,
     started_at_ms INTEGER NOT NULL,
     listened_ms INTEGER NOT NULL CHECK (listened_ms >= 0),
-    completed INTEGER AS kotlin.Boolean NOT NULL
+    completed INTEGER AS kotlin.Boolean NOT NULL,
+    -- EndReason name; null for listens recorded before schema 12.
+    end_reason TEXT
 );
 
 CREATE INDEX play_event_track ON play_event (canonical_id, started_at_ms);
@@ -19,7 +21,7 @@ CREATE TABLE play_history_track (
 );
 
 insertEvent:
-INSERT INTO play_event (canonical_id, started_at_ms, listened_ms, completed) VALUES (?, ?, ?, ?);
+INSERT INTO play_event (canonical_id, started_at_ms, listened_ms, completed, end_reason) VALUES (?, ?, ?, ?, ?);
 
 upsertTrack:
 INSERT OR REPLACE INTO play_history_track (canonical_id, track_json) VALUES (?, ?);
@@ -44,7 +46,7 @@ lastPlayed:
 SELECT canonical_id, max(started_at_ms) AS last_played_at_ms FROM play_event GROUP BY canonical_id;
 
 allEvents:
-SELECT canonical_id, started_at_ms, listened_ms, completed FROM play_event ORDER BY started_at_ms, id;
+SELECT canonical_id, started_at_ms, listened_ms, completed, end_reason FROM play_event ORDER BY started_at_ms, id;
 
 allTracks:
 SELECT canonical_id, track_json FROM play_history_track;
