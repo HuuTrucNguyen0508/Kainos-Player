@@ -29,9 +29,9 @@ class DeezerSource(private val lookups: RadioLookups) : RadioSource {
         // Stores reuse codes now and then, so even a hit by ISRC is checked.
         val byCode = song.isrc?.let { ask("/track/isrc:$it") }?.takeIf { song.isSameAs(it.facts()) }
         if (byCode != null) return byCode["artist"]["id"].number
-        for (reading in song.readings) {
-            val found = ask("/search", mapOf("q" to reading.searchText, "limit" to SEARCH_LIMIT))["data"].items
-                .firstOrNull { song.isSameAs(it.facts()) }
+        for (search in song.searches) {
+            val listed = ask("/search", mapOf("q" to search, "limit" to SEARCH_LIMIT))["data"].items
+            val found = song.identify(listed, { listOf(it.facts().artist) }) { it.facts() }
             if (found != null) return found["artist"]["id"].number
         }
         return null

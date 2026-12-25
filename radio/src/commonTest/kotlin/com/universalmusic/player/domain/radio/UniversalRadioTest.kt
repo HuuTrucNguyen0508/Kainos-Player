@@ -111,22 +111,17 @@ class UniversalRadioTest {
     }
 
     @Test
-    fun cancellingABatchCancelsIt() = runTest {
-        var cancelled = false
-        val lane = Lane(RadioLane.YOUTUBE) {
-            try {
-                awaitCancellation()
-            } catch (error: CancellationException) {
-                cancelled = true
-                throw error
-            }
-        }
-        val batch = launch { radio(sources = listOf(lane)).nextBatch(queueOf(seedSong)) }
+    fun cancellingABatchEndsItAndKeepsWhatWasAskedForTheNext() = runTest {
+        val slow = Lane(RadioLane.YOUTUBE) { delay(2_000); suggestions("yt", 10) }
+        val radio = radio(sources = listOf(slow))
+        val batch = launch { radio.nextBatch(queueOf(seedSong)) }
         runCurrent()
         batch.cancelAndJoin()
-        runCurrent()
-        assertTrue(cancelled && batch.isCancelled)
+        assertTrue(batch.isCancelled)
         assertEquals(0, currentTime)
+        assertEquals(3, radio.nextBatch(queueOf(seedSong)).size)
+        assertEquals(1, slow.asked.size)
+        assertEquals(2_000, currentTime)
     }
 
     // --- Budgets -------------------------------------------------------------------------------
@@ -135,9 +130,34 @@ class UniversalRadioTest {
     fun aHungLaneHoldsTheBatchNoLongerThanItsDeadline() = runTest {
         // Blocking code does not notice a cancellation, which is what NonCancellable stands for.
         val hung = Lane(RadioLane.LISTENBRAINZ) { withContext(NonCancellable) { delay(60_000) }; emptyList() }
-        val radio = radio(sources = listOf(hung, Lane(RadioLane.YOUTUBE) { suggestions("yt", 20) }))
+        val radio = radio(sources = listOf(hung, Lane(RadioLane.YOUTUBE) { suggestions("yt", 10) }))
         assertEquals(3, radio.nextBatch(queueOf(seedSong)).size)
         assertEquals(8_000, currentTime)
+    }
+
+    @Test
+    fun enoughSuggestionsEndTheWaitAndTheLateAnswerCountsForTheNextBatch() = runTest {
+        val late = Lane(RadioLane.LISTENBRAINZ) { delay(6_000); suggestions("late", 40) }
+        val quick = Lane(RadioLane.YOUTUBE) { delay(500); suggestions("yt", 20) }
+        val radio = radio(sources = listOf(late, quick))
+        val first = radio.nextBatch(queueOf(seedSong))
+        assertEquals(3, first.size)
+        assertEquals(2_000, currentTime)
+        delay(10_000)
+        val second = radio.nextBatch(queueOf(listOf(seedSong) + first))
+        assertEquals(12_000, currentTime)
+        assertEquals(1, late.asked.size)
+        assertTrue((first + second).any { it.title.startsWith("late") })
+    }
+
+    @Test
+    fun aSeedWithLittleToOfferGoesOnFromTheSongsItLedTo() = runTest {
+        val lane = Lane(RadioLane.YOUTUBE) { if (it.canonicalId == seedSong.canonicalId) suggestions("near", 3) else suggestions("on from ${it.title}", 10) }
+        val radio = radio(sources = listOf(lane))
+        var queue = listOf(seedSong)
+        repeat(4) { queue = queue + radio.nextBatch(queueOf(queue)) }
+        assertEquals(13, queue.size)
+        assertTrue(queue.any { it.title.startsWith("on from near song") })
     }
 
     @Test

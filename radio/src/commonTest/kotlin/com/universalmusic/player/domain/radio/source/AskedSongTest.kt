@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AskedSongTest {
@@ -46,6 +47,42 @@ class AskedSongTest {
         assertFalse(song.isSameAs(RecordingFacts("Careless Whisper (Live in Paris, 1988)", "George Michael", 300_000)))
         assertFalse(song.isSameAs(RecordingFacts("Careless Whisper", "Seether", 300_000)))
         assertFalse(song.isSameAs(RecordingFacts("Careless Whisper", "George Michael", 390_000)))
+    }
+
+    private fun AskedSong.pick(vararg listed: Pair<RecordingFacts, List<String>>) =
+        identify(listed.toList(), { it.second }) { it.first }?.first?.artist
+
+    private fun listing(title: String, vararg artists: String, durationMs: Long = 200_000) =
+        RecordingFacts(title, artists.first(), durationMs) to artists.toList()
+
+    @Test
+    fun aSeedIsFoundUnderAnotherCreditOfTheSameSong() {
+        val song = AskedSong.of(localSong("Tainted Notes, Fractured Verses", "Minase", 200_000))
+        val store = listing("Tainted Notes, Fractured Verses", "Wuthering Waves", "Minase")
+
+        assertEquals("Wuthering Waves", song.pick(listing("Tainted Notes, Fractured Verses", "Cover Band"), store))
+        assertFalse(song.isSameAs(store.first), "a copy to play needs the stricter answer")
+        assertNull(song.pick(listing("Tainted Notes, Fractured Verses", "Wuthering Waves", "Minase", durationMs = 260_000)))
+        assertNull(song.pick(listing("Another Song", "Wuthering Waves", "Minase")))
+    }
+
+    @Test
+    fun aSeedIsFoundWithItsArtistInAnotherScript() {
+        val song = AskedSong.of(localSong("Stellar Stellar", "Hoshimachi Suisei", 200_000))
+
+        assertEquals("星街すいせい", song.pick(listing("Stellar Stellar", "Some Singer"), listing("Stellar Stellar", "星街すいせい")))
+        assertNull(song.pick(listing("Stellar Stellar", "Some Singer")))
+        assertNull(song.pick(listing("Stellar Stellar", "星街すいせい", durationMs = 150_000)))
+    }
+
+    @Test
+    fun anUntaggedFileIsFoundWhenItsNameHoldsTitleAndArtist() {
+        val song = AskedSong.of(localSong("Nightcore Dirty Thoughts lyrics Chloe Adams", null, 150_000))
+
+        assertTrue(song.isAskable)
+        assertEquals(listOf("dirty thoughts chloe adams"), song.searches)
+        assertEquals("Chloe Adams", song.pick(listing("Dirty Thoughts", "Somebody Else"), listing("Dirty", "Thoughtful"), listing("Dirty Thoughts", "Chloe Adams")))
+        assertNotEquals(song.cacheKey, AskedSong.of(localSong("Nightcore Dirty Laundry Chloe Adams", null, 150_000)).cacheKey)
     }
 
     @Test

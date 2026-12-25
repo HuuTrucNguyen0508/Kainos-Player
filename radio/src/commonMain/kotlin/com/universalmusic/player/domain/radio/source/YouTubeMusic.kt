@@ -29,7 +29,7 @@ class YouTubeMusicSource(lookups: RadioLookups) : RadioSource {
 
     override suspend fun similarTo(seed: Track): List<RadioCandidate> {
         val videoId = seed.sourceFor(ProviderId.YOUTUBE_MUSIC)?.providerTrackId
-            ?: catalog.find(AskedSong.of(seed))?.videoId
+            ?: catalog.identify(AskedSong.of(seed))?.videoId
             ?: return emptyList()
         return catalog.radio(videoId).map { song ->
             RadioCandidate(song.title, song.artists, song.durationMs, track = song.toTrack())
@@ -55,6 +55,15 @@ internal class YouTubeMusicCatalog(private val lookups: RadioLookups) {
             song.readings.firstNotNullOfOrNull { reading ->
                 search(reading.searchText).firstOrNull { song.isSameAs(it.facts()) }
             }
+        }
+    }
+
+    /** The song a station starts from, which may be listed under another credit; see [AskedSong.identify]. */
+    suspend fun identify(song: AskedSong): YouTubeSong? {
+        if (song.searches.isEmpty()) return null
+        // The strict answer comes first because the finder asks for it too, so the two share a search.
+        return find(song) ?: lookups.remembered("ytm-seed:${song.cacheKey}", YouTubeSong.serializer()) {
+            song.searches.firstNotNullOfOrNull { words -> song.identify(search(words).toList(), { it.artists }) { it.facts() } }
         }
     }
 

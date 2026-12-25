@@ -2,6 +2,7 @@ package com.universalmusic.player.domain.radio
 
 import com.universalmusic.player.domain.matching.DuplicateTracks
 import com.universalmusic.player.domain.matching.TrackNormalizer
+import com.universalmusic.player.domain.model.Track
 
 /**
  * Throws out what suggestion services list beside real songs: slowed uploads, loops, hour mixes,
@@ -128,3 +129,9 @@ internal fun bareTitle(title: String, lead: String?): String {
         .filter { it.isNotEmpty() }
     return parts.firstOrNull { it != lead } ?: parts.firstOrNull() ?: TrackNormalizer.fold(title)
 }
+
+/** Nightcore and sped-up versions, a style of their own whoever the song is by. */
+internal fun isSpedUp(track: Track): Boolean =
+    (track.artists.map { it.name } + track.title).any { spedUpStyle.containsMatchIn(TrackNormalizer.fold(it)) }
+
+private val spedUpStyle = Regex("""\b(night ?core|sped ?up)\b""")

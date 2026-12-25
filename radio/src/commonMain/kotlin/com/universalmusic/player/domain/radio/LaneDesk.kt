@@ -3,32 +3,41 @@ package com.universalmusic.player.domain.radio
 import com.universalmusic.player.domain.matching.TrackNormalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Asks the lanes for each seed and keeps what they answered for the station's life. */
+/**
+ * Asks the lanes for each seed and keeps what they answered for the station's life. Once there is
+ * enough to choose from, a batch gives the others only a moment more; their answers still arrive
+ * and count for the next batch.
+ */
 internal class LaneDesk(sources: List<RadioSource>, private val trace: (String) -> Unit) {
     private val online = sources.filter { it !is OwnMusicSource }
     private val own = sources.filterIsInstance<OwnMusicSource>()
     private val kept = LinkedHashMap<RadioPath, List<Suggestion>>()
     private val owned = HashMap<String, Suggestion>()
 
+    /** Questions on their way, also from batches that did not wait for them. */
+    private val underway = HashMap<RadioPath, Job>()
+    private val spotifyTurn = Mutex()
+
     /** Every answer for the seeds asked about, and whether some lane could not say. */
     class Answers(val songs: Map<RadioPath, List<Suggestion>>, val incomplete: Boolean)
 
     suspend fun ask(seeds: List<StationSeed>, music: OwnMusic): Answers {
-        coroutineScope {
-            online.map { source ->
-                async {
-                    // Reading a Spotify radio costs a request per song, so its seeds take turns.
-                    if (source.lane == RadioLane.SPOTIFY) {
-                        withTimeoutOrNull(DEADLINE_MS) { seeds.forEach { ask(source, it) } }
-                    } else {
-                        seeds.map { seed -> async { withTimeoutOrNull(DEADLINE_MS) { ask(source, seed) } } }.awaitAll()
-                    }
-                }
-            }.awaitAll()
+        val calls = online.flatMap { source -> seeds.mapNotNull { seed -> question(source, seed) } }
+        withTimeoutOrNull(DEADLINE_MS) {
+            val all = async { calls.joinAll() }
+            while (all.isActive && answers(seeds) < ENOUGH) select { (calls.filter { it.isActive } + all).forEach { call -> call.onJoin {} } }
+            if (all.isActive) withTimeoutOrNull(GRACE_MS) { all.join() }
+            all.cancel()
         }
         val songs = HashMap<RadioPath, List<Suggestion>>()
         val silent = mutableListOf<RadioPath>()
@@ -57,10 +66,30 @@ internal class LaneDesk(sources: List<RadioSource>, private val trace: (String) 
         return Answers(songs, incomplete = silent.isNotEmpty())
     }
 
+    /** The call asking [source] about [seed], unless its answer is already here. */
+    private suspend fun question(source: RadioSource, seed: StationSeed): Job? {
+        val path = RadioPath(source.lane, seed.id)
+        val context = currentCoroutineContext().minusKey(Job)
+        return synchronized(kept) {
+            if (path in kept) return null
+            underway[path]?.takeIf { it.isActive } ?: CoroutineScope(context).launch {
+                val answered = withTimeoutOrNull(CALL_LIMIT_MS) {
+                    // Reading a Spotify radio costs a request per song, so its seeds take turns.
+                    if (source.lane == RadioLane.SPOTIFY) spotifyTurn.withLock { ask(source, seed) } else ask(source, seed)
+                }
+                if (answered == null) trace("station lane ${path.key} gave up")
+            }.also { underway[path] = it }
+        }
+    }
+
+    private fun answers(seeds: List<StationSeed>): Int = synchronized(kept) {
+        val ids = seeds.map { it.id }
+        kept.entries.sumOf { (path, songs) -> if (path.seedId in ids) songs.size else 0 }
+    }
+
     /** Only an answer is kept; a failure or a timeout leaves the lane to be asked again. */
     private suspend fun ask(source: RadioSource, seed: StationSeed) {
         val path = RadioPath(source.lane, seed.id)
-        if (synchronized(kept) { path in kept }) return
         when (val reply = askAbandonably { source.similarTo(seed.track) }) {
             is Reply.Answer -> clean(reply.value.mapNotNull(::suggestion), seed).let { keep(path, it) }
             is Reply.Failure -> trace("station lane ${path.key} failed: ${reply.cause.message}")
@@ -115,6 +144,13 @@ internal class LaneDesk(sources: List<RadioSource>, private val trace: (String) 
 
     private companion object {
         const val DEADLINE_MS = 8_000L
+
+        /** With this many suggestions in, only [GRACE_MS] more is waited for the lanes still out. */
+        const val ENOUGH = 20
+        const val GRACE_MS = 1_500L
+
+        /** A call nobody waits for any more still ends, or a hung service would never be asked again. */
+        const val CALL_LIMIT_MS = 30_000L
         const val RELATED_DEPTH = 40
         const val MOST_KEPT = 200
     }

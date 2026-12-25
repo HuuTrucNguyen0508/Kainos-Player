@@ -25,6 +25,7 @@ class LibrarySource(private val library: suspend () -> RadioLibrary) : OwnMusicS
         val related = relatedArtists.mapNotNull(DuplicateTracks::artistKey).distinct()
             .withIndex().associate { (rank, artist) -> artist to RELATED / (1 + RELATED_DECAY * rank) }
         val sound = music.featuresOf(seed)
+        val spedUp = isSpedUp(seed)
 
         val linked = music.songs
             .filter { it.track.canonicalId !in own }
@@ -35,6 +36,8 @@ class LibrarySource(private val library: suspend () -> RadioLibrary) : OwnMusicS
                     if (credits.any { it in seedPeople }) SAME_GUEST else 0.0,
                     if (song.albumArtists.any { it in albumArtists || it in seedPeople } || credits.any { it in albumArtists }) SAME_ALBUM_ARTIST else 0.0,
                     credits.maxOfOrNull { related[it] ?: 0.0 } ?: 0.0,
+                    // Often the only thing known about such a file, and exactly what its listener is after.
+                    if (spedUp && isSpedUp(song.track)) NIGHTCORE else 0.0,
                 ).max()
                 val genre = song.genres.filter { it in genres }.maxOfOrNull { GENRE * (music.genreRarity[it] ?: 0.0) } ?: 0.0
                 if (people + genre <= 0.0) null
@@ -70,6 +73,7 @@ class LibrarySource(private val library: suspend () -> RadioLibrary) : OwnMusicS
         const val SAME_GUEST = 2.5
         const val SAME_ALBUM_ARTIST = 2.3
         const val RELATED = 2.2
+        const val NIGHTCORE = 2.0
         const val RELATED_DECAY = 0.04
         const val GENRE = 1.0
         const val SOUND = 0.4

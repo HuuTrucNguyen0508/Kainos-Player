@@ -116,16 +116,29 @@ class UniversalRadio(
         suspend fun choose(): List<ChosenSong> {
             val seeds = seedsForThisTurn().toMutableList()
             var pool = poolFrom(seeds)
-            val passing = view.lastFinished?.takeIf { last -> (originals + liked).none { it.id == last.canonicalId } }
-            if (eligible(pool) < RUNNING_SHORT && passing != null) {
-                seeds += StationSeed(passing.withParsedArtist(), music.identity(passing), SeedRole.PASSING)
+            val passing = passingSeeds()
+            if (eligible(pool) < RUNNING_SHORT && passing.isNotEmpty()) {
+                seeds += passing.first()
                 pool = poolFrom(seeds)
             }
             val chosen = pick(pool)
-            val unasked = (originals + liked).filter { it !in seeds }
+            val unasked = (originals + liked + passing).filter { it !in seeds }
             if (chosen.isNotEmpty() || unasked.isEmpty()) return chosen
             // Only a station that has asked about all of its seeds may call itself finished.
             return pick(poolFrom(seeds + unasked))
+        }
+
+        /**
+         * Station songs to go on from while the seeds have too little to offer: the last one heard to
+         * its end, then the newest in the queue. A file no service knows still gets a station this
+         * way as long as one song could be found for it.
+         */
+        private fun passingSeeds(): List<StationSeed> {
+            val recent = queue.items.map(QueueItem::track).filter { it.canonicalId in view.spec.reasons }.asReversed()
+            return (listOfNotNull(view.lastFinished) + recent).distinctBy { it.canonicalId }
+                .filter { track -> (originals + liked).none { it.id == track.canonicalId } }
+                .take(PASSING_SEEDS)
+                .map { StationSeed(it.withParsedArtist(), music.identity(it), SeedRole.PASSING) }
         }
 
         /** Two originals, taking turns when there are more, then the newest hearted songs. */
@@ -216,8 +229,8 @@ class UniversalRadio(
 
         private fun reasonFor(drawn: PoolSong): RadioReason {
             val paths = drawn.song.shares.entries.sortedByDescending { it.value }.map { it.key }
-            val seedTitle = (originals + liked).firstOrNull { it.id == paths.first().seedId }?.track?.title
-            return RadioReason(paths, seedTitle ?: view.lastFinished?.title.orEmpty(), drawn.known)
+            val seed = (originals + liked + passingSeeds()).firstOrNull { it.id == paths.first().seedId }
+            return RadioReason(paths, seed?.track?.title.orEmpty(), drawn.known)
         }
     }
 
@@ -227,6 +240,7 @@ class UniversalRadio(
         private const val SEEDS_PER_BATCH = 3
         private const val ORIGINALS_PER_BATCH = 2
         private const val RUNNING_SHORT = 12
+        private const val PASSING_SEEDS = 3
         private const val COPY_BUDGET_MS = 10_000L
         private const val REST_MS = 4 * 60 * 60_000L
     }

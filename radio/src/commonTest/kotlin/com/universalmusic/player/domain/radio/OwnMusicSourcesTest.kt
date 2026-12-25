@@ -56,6 +56,17 @@ class OwnMusicSourcesTest {
     }
 
     @Test
+    fun aNightcoreFileNobodyIsCreditedForLeadsToTheOthers() = runTest {
+        val library = libraryOf(listOf(
+            song("local:plain", "Angel With A Shotgun", null),
+            song("local:nightcore", "Nightcore - Angel With A Shotgun", null),
+            song("local:sped", "Rockefeller Street (Sped Up)", null),
+        ))
+        assertEquals(setOf("local:nightcore", "local:sped"), ids(LibrarySource { library }.similarTo(song("local:x", "Nightcore Dirty Thoughts", null))).toSet())
+        assertEquals(emptyList(), LibrarySource { library }.similarTo(song("local:y", "Dirty Thoughts", null)))
+    }
+
+    @Test
     fun artistsTheServicesNamedLinkSongsTheLibraryAloneCouldNot() {
         val library = libraryOf(listOf(song("local:1", "One", "Neighbour"), song("local:2", "Two", "Closer Neighbour"), song("local:3", "Three", "Nobody")))
         val music = OwnMusic(library, SongIdentities())
