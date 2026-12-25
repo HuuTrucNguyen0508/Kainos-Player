@@ -21,28 +21,35 @@ data class RadioDials(
 @Serializable
 enum class RadioLane { SPOTIFY, YOUTUBE, DEEZER, LISTENBRAINZ, SOUND, LIBRARY }
 
+/** One route a suggestion came by: [lane] offered the song for the seed with canonical id [seedId]. */
+@Serializable
+data class RadioPath(val lane: RadioLane, val seedId: String) {
+    /** Key in [RadioSteering.pathWeights]. */
+    val key: String get() = "${lane.name}|$seedId"
+}
+
 /**
- * Why one song is on the station. [path] names what a quick skip counts against: the suggestion
- * route (`"LANE|seed canonical id"`), never the artist, so skipping one song does not ban its singer.
+ * Why one song is on the station. A quick skip counts against [paths], the routes that really
+ * suggested it, never the artist, so skipping one song does not ban its singer.
  */
 @Serializable
 data class RadioReason(
-    val lanes: Set<RadioLane>,
-    /** Title of the seed this song was suggested for. */
+    /** Strongest first. Two lanes may have suggested the song for two different seeds. */
+    val paths: List<RadioPath>,
+    /** Title of the seed of the strongest path. */
     val seedTitle: String,
-    val seedId: String,
     /** Set when the listener already has the song: a local file, a like or a play. */
     val known: Boolean = false,
 ) {
-    val paths: List<String> get() = lanes.map { "${it.name}|$seedId" }
+    val lanes: Set<RadioLane> get() = paths.mapTo(linkedSetOf()) { it.lane }
 }
 
 /** What the listener's reactions did to the station so far. */
 @Serializable
 data class RadioSteering(
-    /** Hearted or finished station songs, newest last; they seed later batches beside the originals. */
+    /** Hearted station songs, newest last; they seed later batches beside the originals. */
     val liked: List<PersistedTrack> = emptyList(),
-    /** Suggestion route to its weight factor; 1 is neutral and absent. */
+    /** [RadioPath.key] to its weight factor; 1 is neutral and absent. */
     val pathWeights: Map<String, Double> = emptyMap(),
 )
 
@@ -61,6 +68,11 @@ data class RadioSpec(
     val reasons: Map<String, RadioReason> = emptyMap(),
     /** Songs this station already queued, as recording keys, newest [MAX_PLAYED], so none comes back. */
     val played: List<String> = emptyList(),
+    /**
+     * Queue entry ids the station appended and nobody has played or moved, so a dial change after a
+     * restart still knows which entries are its own. Filled in by the session when it saves the spec.
+     */
+    val queued: List<String> = emptyList(),
 ) {
     companion object {
         const val MAX_REASONS = 60

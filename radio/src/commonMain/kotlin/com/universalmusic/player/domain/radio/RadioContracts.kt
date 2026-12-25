@@ -22,7 +22,11 @@ interface RadioSource {
     suspend fun similarTo(seed: Track): List<RadioCandidate>
 }
 
-/** Finds a playable copy of a candidate on one streaming provider; null when it has none. */
+/**
+ * Finds a playable copy of a candidate on one streaming provider; null when it definitely has none.
+ * Throws when it could not ask, so an outage is never remembered as a missing song. The copy must
+ * pass `RecordingMatch`.
+ */
 fun interface RadioTrackFinder {
     suspend fun find(candidate: RadioCandidate): Track?
 }

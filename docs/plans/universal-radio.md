@@ -31,28 +31,60 @@ So ListenBrainz is one weak vote, not the base; YouTube Music, Deezer and Spotif
 - Never write to Spotify Liked. Never store stream URLs. Never send listening history anywhere; lookups carry only a song's title, artist and ISRC.
 - Requests use the generic user agent `MusicRadio/1.0`.
 - Spotify's Web API search is the last resort for finding a copy, and one 429 closes it for the batch.
-- One failing lane never fails a batch. A batch throws only when no lane answered and nothing local fits; the session then keeps the station and asks again at the next song.
-- A mismatched song is worse than a missing one: a finder accepts a copy only through `DuplicateTracks`/`TrackMatcher` rules (title, lead artist, version words, duration when known).
+- One failing lane never fails a batch. An empty batch means the station is finished, so it is returned only when every lane and finder really answered. If the batch is empty and any of them failed, timed out or was skipped for its budget, it throws: the session keeps the station and asks again.
+- A mismatched song is worse than a missing one. `RecordingMatch` is the only test, for joining suggestions and for accepting a copy; never `TrackMatcher`, which accepts another edition with the same album name.
+- Lookups are bounded. One batch may spend at most 12 finder calls and 10 s finding copies; past that it returns the one or two songs it has. The same question asked twice at once is one request. Only a definite "not found" is cached as a miss, never a failure or a timeout.
+- Spotify traffic is bounded too. Radio playlists for a station read at most 12 tracks' metadata per seed, one seed at a time (Search radio keeps its own limit). A `Retry-After` from the Web API is shared by every optional call, which checks it before sending.
 
 ## The station (`radio` module, package `domain.radio`)
 
 `UniversalRadio(spec, sources, finders, library, clock, random) : QueueContinuation`.
 
-1. **Seeds.** The spec's 1 to 5 seeds, plus up to 5 liked station songs. A batch asks for at most 3 seeds: always one original, then the newest liked. Originals hold at least 60 % of the total seed weight, so the station cannot drift away.
-2. **Suggest.** All lanes in parallel, each with a deadline (8 s). Answers are kept for the station's life, so a second batch usually needs no network.
-3. **Fuse.** Weighted reciprocal rank fusion, `weight / (60 + rank)`, summed over lanes and seeds. A song is one recording key (`DuplicateTracks.key`, or folded title and lead artist). Lane weights: Spotify 1.0, YouTube 1.0, Deezer 0.7, ListenBrainz 0.5, sound 0.6 (1.0 when no online lane answered), library 0.8.
-4. **Dials.** *Distance* scales the lanes and the depth sampled: Close favours top ranks and agreement between lanes, Far flattens rank and samples deeper. *Familiarity* sets the share of known songs: Mine 100 %, Mixed about 40 %, New 0 % (known means a file, a like, a heart or a counted play). Mine never streams a song the listener does not know.
-5. **Choose.** Sample without replacement by score, drop anything already played, keep one song per lead artist within any 4 in a row, and rest songs played in the last 4 hours.
-6. **Find a copy.** Local file, then Spotify, then YouTube, for only as many songs as the batch needs. A candidate that already has a playable copy keeps it as the last resort.
-7. **Batch.** 3 songs, asked for when 2 or fewer remain, so a reaction is heard within a few songs.
+Numbers below come from a simulation over the 100 benchmark seeds (Gemini review, 2026-12-25). The first draft (`k = 60`, sampling in proportion to the score) took only 17 % of the first 12 songs from the ten best suggestions, and let two rank-35 votes beat one rank-1 vote.
 
-`steer(event)`: Next within 30 s multiplies the weight of each of that song's paths by 0.6 (floor 0.1). A finish multiplies by 1.1 (cap 1.5). A heart multiplies by 1.3 (cap 1.5) and adds the song to `liked`. Nothing else steers: a failure, a stop or picking another song says nothing about taste.
+1. **Seeds.** The spec's 1 to 5 seeds, plus up to 5 hearted station songs. A batch asks for at most 3 seeds: two originals when there are two (rotating through all of them), then the newest hearted. Originals hold at least 60 % of the seed weight, measured after steering is applied. When fewer than 12 unplayed suggestions remain, the last finished station song joins as a temporary seed at no more than 25 %.
+2. **Know the seed.** A lane looks a seed up only by ISRC or by a result that passes `RecordingMatch` with it. An acoustic take is not the studio song. A seed without an artist is read as "Artist - Title" when it has that shape, and is otherwise not looked up by title alone: a guess turns the whole station into something else.
+3. **Suggest.** All lanes in parallel, each with a deadline (8 s). Answers are kept for the station's life, so a second batch usually needs no network.
+4. **Clean.** Junk goes before ranks are counted (below).
+5. **Fuse.** Weighted reciprocal rank fusion, `weight / (k + rank)`, summed over lanes and seeds. One song is one `RecordingMatch.key`, split where known lengths conflict. Lane weights: Spotify 1.0, YouTube 1.0, ListenBrainz 0.85 (rare, but the most precise), library 0.8, sound 0.6 (1.0 when no online lane answered), Deezer 0.55 (it knows the artist, not the song). Within a lane, the m-th further song by one lead artist counts `1 / (1 + 0.5 m)`. Deezer gives at most 2 songs by the seed's own artist (1 on Far), and nothing when it returned fewer than 5 songs all by that artist, unless no other lane answered.
+6. **Distance.** Songs are drawn without replacement with probability proportional to `score ^ gamma`:
+
+   | Dial | k | Depth (Deezer) | gamma | Seed artist factor |
+   | --- | --- | --- | --- | --- |
+   | Close | 12 | 15 (12) | 2.5 | 1.0 |
+   | Balanced | 20 | 30 (20) | 1.8 | 0.85 |
+   | Far | 35 | 50 (35) | 1.0 | 0.5 |
+
+   Depth widens by itself when the pool runs dry.
+7. **Familiarity.** The pool is split into known and unknown (known means a file, a like, a heart or a counted play). Mine draws only known songs, New only unknown ones, and Mixed keeps a running 40 % known, since only 2 to 3 % of online suggestions are owned. A side that runs out lends its place in Mixed, never in Mine or New. Known songs still need a link to a seed: artist, genre or sound.
+8. **Choose.** Drop anything already played, keep one song per lead artist within any 4 in a row, and rest songs played in the last 4 hours.
+9. **Find a copy.** Local file, then Spotify, then YouTube, for only as many songs as the batch needs. A candidate that already has a playable copy keeps it as the last resort. When more than one copy is already verified, the queued track carries all of them in `sources` (best first), so a Spotify outage falls back instead of pausing; no extra lookup is made only for that. A provider the listener has forced in settings limits which copies count.
+10. **Batch.** 3 songs, asked for when 2 or fewer remain, so a reaction is heard within a few songs.
+
+### Junk
+
+The listener loves Nightcore, so it is never junk. Always dropped: slowed or reverbed versions, 8D/16D/360 audio, bass-boosted uploads, loops, hour mixes, full albums and compilations, songs under 45 s, and songs over 15 minutes unless a seed runs over 12. Dropped unless a seed is one: sped-up versions (a Nightcore seed counts), karaoke, off-vocal and instrumental *versions* (a note after the title; an instrumental soundtrack has no such note and stays). The seeds themselves and their re-uploads under another version note are dropped too. Patterns must not catch real titles such as "Best of You", "Best of Me" or "Loop". For a Nightcore seed, prefer versions like it.
+
+### Steering
+
+A reason records the real (lane, seed) pairs behind a song, and steering touches only those. Next within 30 s multiplies their weight by 0.72, a finish by 1.06, a heart by 1.25, within 0.25 to 1.6. After every station song all weights move 5 % of the way back to 1. (With the draft's 0.6 and 1.1, a normal 20 % skip rate sank the best lane below the worst in 42 % of simulated two-hour sessions.) A heart also adds the song to `liked`. A quick skip halves that lead artist's chance for the next 8 songs, never a ban. Two quick skips in a row ask the session to refresh the station: `steer` returns true, and the songs it queued but nobody heard are chosen again.
+
+Nothing else steers: a failure, a stop or picking another song says nothing about taste. The cause comes from the session's explicit end reason, never from the position (a seek near the end followed by Next is a skip). Only a heart tapped on this device steers; one arriving by Home sync does not.
 
 Changing a dial drops the station's own songs that have not played yet and asks again. Songs the listener queued stay.
 
+### In the session
+
+- Every refill carries the station's revision. A dial change or refresh raises it; an answer for an older revision is dropped whole, queue entries and bookkeeping together. Before appending, the live tail is read again, so a song the listener just queued is not added twice.
+- When the queue runs out during a refill, playback waits for the refill that is current then, not the one that was running when it ran out: replacing a refill must not wake the waiter into stopping. Pause and Stop end the wait.
+- Next stays available (Android included) while a station is attached, even with nothing queued; pressed there, it asks the station again at once.
+- A removed successor must never be heard. Dropping it invalidates the prepared item, and if the engine has already crossed into it, that playback stops before the session waits for a replacement.
+- Undo after Clear upcoming must not bring back songs from an older dial setting: refreshing the station prunes its own entries, by queue entry id, from the undo copy too.
+- The spec is saved in the same commit as the queue. A change of dials or steering alone is saved at once.
+
 ## Track analysis (B1, B2)
 
-`LocalFeaturePass` runs after the EQ pass, only where ffmpeg exists (the PC and the server hub). One full decode per file to mono 22,050 Hz float gives tempo, energy, dynamics, onset rate, the 10-band octave spectrum and the 64-bar waveform; ffprobe gives the ISRC. Results reach the phone on `/kainos-sync/v3/features`, matched like EQ. A phone without the data shows the ordinary seek bar and skips the sound lane.
+`LocalFeaturePass` runs after the EQ pass, only where ffmpeg exists (the PC and the server hub). One full decode per file to mono 22,050 Hz float gives tempo, energy, dynamics, onset rate, the 10-band octave spectrum and the 64-bar waveform; ffprobe gives the ISRC. Results reach the phone on `/kainos-sync/v3/features`, matched by content key; by file name alone only when the lengths agree within a second and the titles match, since an ISRC or waveform from another version would send the station the wrong way (EQ is more lenient on purpose). A phone without the data shows the ordinary seek bar and skips the sound lane.
 
 ## Rewind (C1)
 
@@ -63,7 +95,7 @@ Changing a dial drops the station's own songs that have not played yet and asks 
 | Lane | Owns |
 | --- | --- |
 | Engine | `radio/` except `domain/radio/source/` |
-| Sources | `radio/**/domain/radio/source/`, `provider/youtube` music catalogue, `DbRadioLookupCache` |
+| Sources | `radio/**/domain/radio/source/`, `provider/youtube` music catalogue, `provider/spotify` radio limit and shared `Retry-After`, `DbRadioLookupCache` |
 | Session | `core/playback`, `ListenTracker` end reasons, station persistence, `core/model/**/domain/history` sittings |
 | Analysis | `provider/local` feature pass, `core/data` feature store and repository, `FeatureSync`, `sync` route |
 | Interface | `shared/**/ui` |
