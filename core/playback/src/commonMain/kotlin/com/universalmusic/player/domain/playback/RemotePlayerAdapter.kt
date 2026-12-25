@@ -41,7 +41,8 @@ class RemotePlayerAdapter(
     private val clock: () -> Long = ::currentTimeMillis,
 ) : RemotePlayer {
     override val state: StateFlow<RemotePlayerState?> =
-        combine(session.nowPlaying, session.queueState, session.volume) { now, queue, volume ->
+        // The station decides whether Next is possible at the end of the queue.
+        combine(session.nowPlaying, session.queueState, session.volume, session.station) { now, queue, volume, _ ->
             capture(now, queue, volume, session.canSkipNext())
         }.stateIn(scope, SharingStarted.Eagerly, null)
 

@@ -19,4 +19,6 @@ data class NowPlayingState(
     val syncWarning: String? = null,
     /** What volume levelling does to this track; null when it does not apply (Spotify, nothing playing). */
     val levelling: Levelling? = null,
+    /** Why the listen before this state ended; null until an entry that was heard has been left. */
+    val ended: ListenEnd? = null,
 )

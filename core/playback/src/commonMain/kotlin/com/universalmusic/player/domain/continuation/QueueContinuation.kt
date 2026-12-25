@@ -24,4 +24,11 @@ interface QueueContinuation {
      * that may pass (no network, a rate limit) throws, which keeps the continuation for a retry.
      */
     suspend fun nextBatch(queue: PlaybackQueue): List<Track>
+
+    /**
+     * Songs of earlier batches that nobody heard: a station refresh removed them, or their batch
+     * came too late to be queued. They may be offered again. Songs the listener removed are not
+     * among them. Called between two [nextBatch] calls, never during one.
+     */
+    fun takenBack(tracks: List<Track>) = Unit
 }

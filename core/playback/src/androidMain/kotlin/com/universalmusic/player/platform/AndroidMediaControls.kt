@@ -58,7 +58,8 @@ object AndroidMediaControls {
         syncJob = scope.launch {
             // Metadata / transport: skip HyperOS island rebuilds on position ticks.
             launch {
-                combine(session.nowPlaying, session.queueState) { now, queue -> now to queue }
+                // The station too: it keeps Next available with nothing queued, and can end by itself.
+                combine(session.nowPlaying, session.queueState, session.station) { now, queue, _ -> now to queue }
                     .distinctUntilChangedBy { (now, queue) -> sessionIdentity(now, queue) }
                     .collectLatest { (now, queue) -> publish(now, queue) }
             }
