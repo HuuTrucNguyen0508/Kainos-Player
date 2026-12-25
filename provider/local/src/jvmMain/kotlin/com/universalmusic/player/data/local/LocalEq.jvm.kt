@@ -2,17 +2,7 @@ package com.universalmusic.player.data.local
 
 import com.universalmusic.player.data.loudness.LoudnessSubject
 import com.universalmusic.player.data.loudness.loudnessLocationKey
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.Locale
 
 actual fun createLocalEqAnalyzer(): LocalEqAnalyzer? =
@@ -28,46 +18,8 @@ internal class FfmpegSpectrumAnalyzer(private val ffmpeg: String, private val ni
     override suspend fun bandLevels(subject: LoudnessSubject): List<Double>? {
         val path = loudnessLocationKey(subject.location)
         if (!File(path).isFile) return null
-        val process = ProcessBuilder(command(path, subject.durationMs))
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        val shutdown = Thread({ process.destroyForcibly() }, "kainos-eq-stop")
-        Runtime.getRuntime().addShutdownHook(shutdown)
-        process.outputStream.close()
-        return try {
-            coroutineScope {
-                // A blocked pipe read ignores interrupts; killing ffmpeg is what ends it on cancel.
-                val killer = launch { try { awaitCancellation() } finally { process.destroyForcibly() } }
-                val spectrum = async(Dispatchers.IO) { readSpectrum(process) }
-                spectrum.await().also { killer.cancel() }
-            }
-        } finally {
-            if (process.isAlive) process.destroyForcibly()
-            try { Runtime.getRuntime().removeShutdownHook(shutdown) } catch (_: IllegalStateException) {
-                // JVM shutdown is already running this hook.
-            }
-        }
-    }
-
-    private suspend fun readSpectrum(process: Process): List<Double>? {
         val spectrum = OctaveSpectrum(SAMPLE_RATE)
-        val bytes = ByteArray(64 * 1024)
-        val floats = FloatArray(bytes.size / 4)
-        var carry = 0
-        process.inputStream.use { input ->
-            while (true) {
-                val read = input.read(bytes, carry, bytes.size - carry)
-                if (read < 0) break
-                val available = carry + read
-                val whole = available / 4
-                ByteBuffer.wrap(bytes, 0, whole * 4).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(floats, 0, whole)
-                spectrum.add(floats, whole)
-                carry = available - whole * 4
-                bytes.copyInto(bytes, 0, whole * 4, available)
-                currentCoroutineContext().ensureActive()
-            }
-        }
-        val exit = withContext(Dispatchers.IO) { process.waitFor() }
+        val exit = decodePcm(command(path, subject.durationMs)) { samples, count -> spectrum.add(samples, count) }
         return if (exit == 0) spectrum.bandLevelsDb() else null
     }
 

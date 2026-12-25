@@ -49,6 +49,7 @@ class HomeLanMutualTlsTest {
             onHomePins = { it },
             onLoudness = { it },
             onEq = { it },
+            onFeatures = { it },
             vault = JvmHomeLanVaultStore({ directory.resolve("vault").apply { mkdirs() }.path }, directory.resolve("vault-state.json").toPath()),
             heartedVaultFileNames = { null },
         ),
@@ -177,7 +178,7 @@ class HomeLanMutualTlsTest {
         client(phone).use { http ->
             for (path in listOf(HOME_LAN_SYNC_PATH_HEARTS, HOME_LAN_SYNC_PATH_V2_HEARTS,
                 HOME_LAN_SYNC_PATH_PLAYLISTS, HOME_LAN_SYNC_PATH_V2_PLAYLISTS,
-                HOME_LAN_SYNC_PATH_V3_PINS, HOME_LAN_SYNC_PATH_V3_LOUDNESS, HOME_LAN_SYNC_PATH_V3_EQ,
+                HOME_LAN_SYNC_PATH_V3_PINS, HOME_LAN_SYNC_PATH_V3_LOUDNESS, HOME_LAN_SYNC_PATH_V3_EQ, HOME_LAN_SYNC_PATH_V3_FEATURES,
                 HOME_LAN_SYNC_PATH_VAULT_INDEX, HOME_LAN_SYNC_PATH_V2_VAULT_INDEX)) {
                 assertEquals(400, http.postJson(path, "{not json").status.value, path)
                 assertEquals(400, http.postJson(path, "[]").status.value, path)

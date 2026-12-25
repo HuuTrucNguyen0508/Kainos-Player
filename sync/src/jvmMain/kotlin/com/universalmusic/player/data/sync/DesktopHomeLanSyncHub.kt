@@ -273,6 +273,15 @@ class DesktopHomeLanSyncHub(
                         call.respondText(json.encodeToString(onEq(remote)), ContentType.Application.Json)
                     }
                 }
+                config.onFeatures?.let { onFeatures ->
+                    post(HOME_LAN_SYNC_PATH_V3_FEATURES) {
+                        call.pairedPeer() ?: return@post
+                        touchActivity()
+                        val body = call.receiveOrRespondTooLarge(MAX_LIBRARY_BODY_BYTES) ?: return@post
+                        val remote = call.decodeOrRespondBadRequest<FeatureSyncDocument>(body) ?: return@post
+                        call.respondText(json.encodeToString(onFeatures(remote)), ContentType.Application.Json)
+                    }
+                }
                 config.cachedAudio?.let { host ->
                     post(HOME_LAN_SYNC_PATH_V3_CACHED_AUDIO) {
                         val peer = call.pairedPeer() ?: return@post
@@ -560,4 +569,4 @@ internal fun parseHubBlobRange(header: String?, size: Long): LongRange? {
 }
 
 // Room for large libraries while bounding authenticated document buffering.
-private const val MAX_LIBRARY_BODY_BYTES = 64L * 1024 * 1024
+internal const val MAX_LIBRARY_BODY_BYTES = 64L * 1024 * 1024
