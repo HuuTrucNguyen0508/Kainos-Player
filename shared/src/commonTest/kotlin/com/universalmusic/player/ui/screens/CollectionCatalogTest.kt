@@ -123,7 +123,7 @@ class CollectionCatalogTest {
     }
 
     @Test
-    fun startRadioIsOfferedOnlyForSourcesWithARadio() {
+    fun startRadioIsOfferedForEveryPlayableSource() {
         val actions = TrackActionsPresenter(
             favorites = MutableStateFlow(emptySet()),
             playlists = MutableStateFlow(emptyList<PersistedKainosPlaylist>()),
@@ -133,10 +133,11 @@ class CollectionCatalogTest {
             syncNowPlayingFavorite = { _, _ -> },
             addTracksToPlaylist = { _, _ -> null },
             createPlaylistWith = { _, _ -> error("unused") },
-            startRadioAction = {},
+            startStationAction = { _, _ -> true },
         )
         assertTrue(actions.canStartRadio(track("A", "B", provider = ProviderId.SPOTIFY)))
         assertTrue(actions.canStartRadio(track("A", "B", provider = ProviderId.YOUTUBE_MUSIC)))
-        assertFalse(actions.canStartRadio(track("A", "B", provider = ProviderId.LOCAL)))
+        assertTrue(actions.canStartRadio(track("A", "B", provider = ProviderId.LOCAL)))
+        assertFalse(actions.canStartRadio(track("A", "B", provider = ProviderId.LOCAL, playable = false)))
     }
 }

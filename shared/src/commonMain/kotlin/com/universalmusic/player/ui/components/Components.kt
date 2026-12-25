@@ -278,6 +278,7 @@ fun TrackRow(
     compact: Boolean = false,
     availability: TrackAvailabilityInfo? = null,
     highlighted: Boolean = false,
+    reason: String? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
     val artSize = if (compact) 40.dp else 48.dp
@@ -324,6 +325,14 @@ fun TrackRow(
                 if (source != null) SourceMark(SourceKind.of(source), source.shortLabel)
             }
             TrackTableTrailing(table) { trailing?.invoke() }
+        } else if (reason != null) {
+            // Let the explanation use the space beneath the menu and drag handle as well.
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StackedTrackCells(track, compact, availability, status, needsNetwork, source, trailing)
+                }
+                RadioReasonLine(reason)
+            }
         } else {
             StackedTrackCells(track, compact, availability, status, needsNetwork, source, trailing)
         }
@@ -360,6 +369,17 @@ private fun RowScope.StackedTrackCells(
         SourceMark(SourceKind.of(source), source.shortLabel)
     }
     trailing?.invoke()
+}
+
+@Composable
+internal fun RadioReasonLine(reason: String) {
+    Text(
+        reason,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

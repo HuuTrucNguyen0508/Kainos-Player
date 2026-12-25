@@ -15,6 +15,18 @@ internal sealed interface CollectionRef {
     val key: String
     val title: String
 
+    // A snapshot keeps Back stable even when another counted play changes the latest sitting.
+    sealed interface History : CollectionRef
+    class Rewind(val entries: List<RewindEntry>) : History {
+        override val key = "rewind"
+        override val title = "Rewind"
+    }
+
+    class Sitting(val entry: RewindEntry) : History {
+        override val key = "sitting:${entry.sitting.id}"
+        override val title = entry.title
+    }
+
     /** An album of local files, keyed by the scanner's album id. */
     data class LocalAlbum(val albumId: String, override val title: String) : CollectionRef {
         override val key get() = "local-album:$albumId"

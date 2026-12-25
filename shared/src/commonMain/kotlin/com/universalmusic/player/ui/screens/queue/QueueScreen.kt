@@ -56,7 +56,8 @@ fun QueueScreen(
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val presenter = remember(container) { QueuePresenter.from(container, scope) }
+    val bindings = LocalRadioBindings.current
+    val presenter = remember(container, bindings) { QueuePresenter.from(container, scope, bindings) }
     val trackActions = LocalTrackActions.current ?: remember(container) { TrackActionsPresenter.from(container) }
     QueueContent(presenter, trackActions, dense, visible, onClose)
 }
@@ -76,10 +77,13 @@ internal fun QueueContent(
     onClose: () -> Unit,
 ) {
     val state = presenter.state.collectAsState().value
+    val stationPresenter = presenter.station
+    val station = stationPresenter?.state?.collectAsState()?.value
     val queue = state.queue
+    val reasons = remember(station?.spec?.reasons, queue.items) { station?.spec?.reasonsIn(queue) }
     val orderedItems = state.orderedItems
     var confirmClear by remember(visible) { mutableStateOf(false) }
-    var savePlaylistDraft by remember(visible) { mutableStateOf<String?>(null) }
+    var savePlaylist by remember(visible) { mutableStateOf(false) }
     var saveMessage by remember(visible) { mutableStateOf<String?>(null) }
     // Show new edits only. The session owns Undo, including across radio and shuffle updates.
     val previousEdit = remember(presenter, visible) { presenter.undoableEdit.value }
@@ -102,7 +106,7 @@ internal fun QueueContent(
         Row {
             TextButton(
                 onClick = {
-                    savePlaylistDraft = "Queue"
+                    savePlaylist = true
                 },
                 enabled = orderedItems.isNotEmpty(),
             ) { Text("Save as playlist") }
@@ -123,32 +127,10 @@ internal fun QueueContent(
                 modifier = Modifier.padding(bottom = 4.dp),
             )
         }
-        if (savePlaylistDraft != null) {
-            AlertDialog(
-                onDismissRequest = { savePlaylistDraft = null },
-                title = { Text("Save queue as playlist") },
-                text = {
-                    OutlinedTextField(
-                        value = savePlaylistDraft!!,
-                        onValueChange = { savePlaylistDraft = it },
-                        singleLine = true,
-                        label = { Text("Playlist name") },
-                        modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            val name = savePlaylistDraft?.trim().orEmpty().ifBlank { "Queue" }
-                            saveMessage = presenter.save(name)
-                            savePlaylistDraft = null
-                        },
-                    ) { Text("Save") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { savePlaylistDraft = null }) { Text("Cancel") }
-                },
-            )
+        if (savePlaylist) {
+            SavePlaylistDialog("Save queue as playlist", "Queue", onDismiss = { savePlaylist = false }) {
+                saveMessage = presenter.save(it)
+            }
         }
         undo?.takeUnless { it === previousEdit }?.message()?.let { message ->
             Row(
@@ -184,19 +166,20 @@ internal fun QueueContent(
                 "Play a track or add one from Search or Library.",
             )
         } else {
-            // Start at the current song on the first measure. A later scroll would build
-            // the start of the queue first, then replace those rows during the slide.
-            val listState = remember { LazyListState(state.currentRow.coerceAtLeast(0)) }
+            // Start at the song on first measure. Include its section heading above the
+            // taller station rows so a short queue can't expose a clipped heading.
+            val anchor = (state.currentRow - if (station != null) 1 else 0).coerceAtLeast(0)
+            val listState = remember { LazyListState(anchor) }
             // While parked, follow the current song so reopening still starts there.
-            LaunchedEffect(visible, state.currentRow) {
-                if (!visible) listState.requestScrollToItem(state.currentRow.coerceAtLeast(0))
+            LaunchedEffect(visible, anchor) {
+                if (!visible) listState.requestScrollToItem(anchor)
             }
             val edits = rememberEditableTrackList(listState, state.ids.size)
             val gestures = edits.gestures(state.ids) { from, to ->
                 presenter.drop(state.ids, from, to)
             }
             fun preview(row: QueueRow.Song) = orderedItems[edits.previewIndex(row.position, state.ids)].second
-            LazyColumn(modifier = gestures, state = listState) {
+            LazyColumn(modifier = Modifier.weight(1f).then(gestures), state = listState) {
                 items(state.rows.size, key = { index ->
                     when (val row = state.rows[index]) {
                         is QueueRow.Section -> row
@@ -210,7 +193,7 @@ internal fun QueueContent(
                         QueueRow.Section.UpNext -> SectionRule("Up next", header) {
                             TextButton(onClick = presenter::clearUpcoming) { Text("Clear upcoming") }
                         }
-                        QueueRow.Section.Radio -> SectionRule(
+                        QueueRow.Section.Radio -> if (station == null) SectionRule(
                             radioFooterLabel(requireNotNull(state.radio), state.upcomingCount),
                             Modifier.padding(top = 12.dp),
                             accent = AccentSlot.Purple,
@@ -221,13 +204,49 @@ internal fun QueueContent(
                             val item = preview(row)
                             QueueEntry(
                                 item, row.position, state, edits, dense, presenter, trackActions,
+                                reasons?.get(item.track.canonicalId)?.line(compact = true),
                             )
                         }
                     }
                 }
             }
         }
+        if (station != null) {
+            // Keep the footer reachable even with hundreds of upcoming songs. Leave space for
+            // the list on short windows, where the controls can scroll independently.
+            StationFooter(
+                station,
+                onChange = { stationPresenter.change(station.spec.id, it) },
+                onStop = presenter::stopRadio,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
     }
+}
+
+@Composable
+internal fun SavePlaylistDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                label = { Text("Playlist name") },
+                modifier = Modifier.fillMaxWidth().reportsTextInputFocus(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(draft.trim().ifBlank { initial })
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -239,6 +258,7 @@ private fun LazyItemScope.QueueEntry(
     desktop: Boolean,
     presenter: QueuePresenter,
     trackActions: TrackActionsPresenter,
+    reason: String?,
 ) {
     val current = item.id == state.queue.current?.id
     val title = item.track.title
@@ -254,6 +274,7 @@ private fun LazyItemScope.QueueEntry(
                 onClick = { presenter.play(item.id) },
                 compact = true,
                 highlighted = current,
+                reason = reason,
                 controlsModifier = controls,
                 trailing = if (desktop && !current) {
                     { IconButton(onClick = ::remove) { Icon(Icons.Default.Close, "Remove $title") } }

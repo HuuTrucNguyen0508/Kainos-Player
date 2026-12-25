@@ -1,6 +1,11 @@
 package com.universalmusic.player.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.graphics.graphicsLayer
+import com.universalmusic.player.data.feature.Waveform
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +21,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +63,13 @@ enum class SeekKind { Progress, Compact, Level }
 internal val CompactSeekHeight = 12.dp
 private const val WavePeriodMs = 2_000f
 
+private val SeekStyle.progressHeight: Dp
+    get() = when (this) {
+        SeekStyle.RULED -> 36.dp
+        SeekStyle.CELLS -> 32.dp
+        SeekStyle.WAVY, SeekStyle.LINE, SeekStyle.METER -> 40.dp
+    }
+
 /**
  * The skin's seek drawing. Folio rules the line like a ledger: 30 s ticks, minute ticks with serif
  * numerals, ink for the played part and an accent dot at the playhead. Caelestia draws the shell's
@@ -71,6 +85,89 @@ fun SeekTrack(
     enabled: Boolean = true,
     scrubbing: Boolean = false,
     kind: SeekKind = SeekKind.Progress,
+    waveform: Waveform? = null,
+) {
+    val tokens = LocalSkinTokens.current
+    val bars = if (kind == SeekKind.Progress && durationMs != null) waveform else null
+    if (bars == null) {
+        PlainSeekTrack(fraction, durationMs, isPlaying, modifier, enabled, scrubbing, kind)
+        return
+    }
+    val levels = remember(bars) {
+        val samples = bars.bars
+        FloatArray(Waveform.BARS) { samples[it] / 255f }
+    }
+    val effects = tokens.motion.effects
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { ready = true }
+    val fade = animateFloatAsState(if (ready) 1f else 0f, tween(effects.durationMs, easing = effects.easing))
+    val height = tokens.seek.progressHeight
+    val scheme = LocalKainosPalette.current.scheme
+    val active = when (tokens.seek) {
+        SeekStyle.CELLS -> NyxLightTokens.highlight
+        SeekStyle.METER -> Stillwater.tide
+        else -> scheme.primary
+    }
+    val quiet = scheme.onSurface.copy(alpha = .26f)
+    Box(modifier.fillMaxWidth().height(height)) {
+        // Remove the original layer entirely once faded, including Caelestia's frame clock.
+        val transitioning by remember { derivedStateOf { fade.value < 1f } }
+        if (transitioning) {
+            PlainSeekTrack(fraction, durationMs, false, Modifier.graphicsLayer { alpha = 1f - fade.value },
+                enabled, scrubbing, kind)
+        }
+        Canvas(Modifier.matchParentSize().graphicsLayer { alpha = fade.value }) {
+            drawWaveform(levels, fraction, tokens.seek, active, quiet, scheme.onSurface, scrubbing)
+        }
+    }
+}
+
+// One slot per measured peak. Folio uses fine rules, Frost a slim rounded line, Caelestia
+// capsules, Stillwater a bottom-aligned meter, and Nyx quantized square steps.
+private fun DrawScope.drawWaveform(
+    levels: FloatArray,
+    fraction: Float,
+    style: SeekStyle,
+    active: Color,
+    quiet: Color,
+    ink: Color,
+    scrubbing: Boolean,
+) {
+    val slot = size.width / Waveform.BARS
+    val x = fraction.coerceIn(0f, 1f) * size.width
+    val width = slot * when (style) {
+        SeekStyle.RULED -> .40f
+        SeekStyle.LINE -> .52f
+        SeekStyle.WAVY -> .68f
+        else -> .76f
+    }
+    val corner = CornerRadius(if (style == SeekStyle.LINE || style == SeekStyle.WAVY) width / 2f else 0f)
+    val range = size.height * .76f
+    for (i in levels.indices) {
+        val center = (i + .5f) * slot
+        val scaled = .08f + .92f * levels[i]
+        val h = range * if (style == SeekStyle.CELLS) (scaled * 8).roundToInt() / 8f else scaled
+        val top = if (style == SeekStyle.METER) (size.height + range) / 2 - h else (size.height - h) / 2
+        drawRoundRect(if (center <= x) active else quiet, Offset(center - width / 2, top), Size(width, h), corner)
+    }
+    if (scrubbing || style == SeekStyle.WAVY) {
+        val w = minOf(size.width, (if (scrubbing) 4 else 3).dp.toPx())
+        val left = (x - w / 2).coerceIn(0f, size.width - w)
+        drawRoundRect(ink, Offset(left, 0f), Size(w, size.height), CornerRadius(w / 2))
+    } else if (style == SeekStyle.RULED || style == SeekStyle.LINE) {
+        drawCircle(active, 3.dp.toPx(), Offset(x, size.height / 2))
+    }
+}
+
+@Composable
+private fun PlainSeekTrack(
+    fraction: Float,
+    durationMs: Long?,
+    isPlaying: Boolean,
+    modifier: Modifier,
+    enabled: Boolean,
+    scrubbing: Boolean,
+    kind: SeekKind,
 ) {
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
@@ -98,12 +195,7 @@ fun SeekTrack(
     val height = when (kind) {
         SeekKind.Compact -> CompactSeekHeight
         SeekKind.Level -> 24.dp
-        SeekKind.Progress -> when (tokens.seek) {
-            SeekStyle.RULED -> 36.dp
-            SeekStyle.WAVY -> 40.dp
-            SeekStyle.LINE, SeekStyle.METER -> 40.dp
-            SeekStyle.CELLS -> 32.dp
-        }
+        SeekKind.Progress -> tokens.seek.progressHeight
     }
     Canvas(modifier.fillMaxWidth().height(height)) {
         when (tokens.seek) {
@@ -282,6 +374,7 @@ fun SkinSlider(
     isPlaying: Boolean = false,
     kind: SeekKind = SeekKind.Progress,
     interaction: MutableInteractionSource = remember { MutableInteractionSource() },
+    waveform: Waveform? = null,
 ) {
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
@@ -311,6 +404,7 @@ fun SkinSlider(
                 enabled = enabled,
                 scrubbing = dragged || pressed || focused,
                 kind = kind,
+                waveform = waveform,
             )
         },
     )

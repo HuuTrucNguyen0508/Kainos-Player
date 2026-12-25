@@ -120,6 +120,7 @@ import com.universalmusic.player.ui.screens.CollectionCatalog
 import com.universalmusic.player.ui.screens.CollectionNavigator
 import com.universalmusic.player.ui.screens.CollectionRef
 import com.universalmusic.player.ui.screens.HomeScreen
+import com.universalmusic.player.ui.screens.LocalRadioBindings
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.LocalTrackActions
@@ -236,7 +237,7 @@ private fun AppContent(
         TrackActionsPresenter.from(
             container,
             openCollection = { menuRoutes.open(it) },
-            startRadio = { menuRoutes.radio(it) },
+            startStation = { seeds, title -> menuRoutes.radio(seeds, title) },
         )
     }
     val stack = collections.stack(destination)
@@ -452,9 +453,14 @@ private fun AppContent(
         collections.stack(destination).push(ref)
     }
 
-    fun startRadio(track: Track) {
-        container.library.recordPlay(track)
-        if (container.startRadio(track)) openNowPlaying()
+    val radio = LocalRadioBindings.current
+    fun startRadio(seeds: List<Track>, title: String?): Boolean {
+        val started = radio?.startStation?.invoke(seeds, title) ?: container.startRadio(seeds.first())
+        if (started) {
+            container.library.recordPlay(seeds.first())
+            openNowPlaying()
+        }
+        return started
     }
     menuRoutes.open = ::openCollection
     menuRoutes.radio = ::startRadio
@@ -1138,5 +1144,5 @@ internal fun playbackChromeTrack(nowPlaying: StateFlow<NowPlayingState>): State<
 /** Where the app-long track menu sends Go to and Start radio; the scaffold points these at itself. */
 private class MenuRoutes {
     var open: (CollectionRef) -> Unit = {}
-    var radio: (Track) -> Unit = {}
+    var radio: (List<Track>, String?) -> Boolean = { _, _ -> false }
 }
