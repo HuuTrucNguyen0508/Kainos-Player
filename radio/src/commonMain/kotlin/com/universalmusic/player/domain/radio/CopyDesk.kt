@@ -39,7 +39,9 @@ internal class CopyDesk(
             val own = music.matches(song.identity)
                 .filter { wanted == null || standsInFor(wanted, it.identity.facts ?: return@filter false) }
                 .map { it.track }
-            return (own + song.copies).filter { rank(it) != null }.sortedBy { rank(it) }
+            // A lane's listing without a length may be of another version than the one the others mean.
+            val listed = song.copies.filter { wanted == null || isSameSong(song, it) }
+            return (own + listed).filter { rank(it) != null }.sortedBy { rank(it) }
         }
 
         fun readyCopy(song: StationSong): CopyResult =

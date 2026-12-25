@@ -34,6 +34,8 @@ class ListenTracker(private val clock: () -> Long) {
         val end = state.ended?.takeIf { it.number > seenEnds && it.queueItemId == itemId }
         seenEnds = maxOf(seenEnds, state.ended?.number ?: 0)
         val replayed = state.queueItemId == itemId && finished() && state.positionMs + LISTEN_END_SLACK_MS < positionMs
+        // Next at the end of a radio's queue leaves the song playing until its batch is in; that is no listening.
+        if (end != null && playingSinceMs != null) listenedMs = (listenedMs - (now - end.decidedAtMs).coerceAtLeast(0)).coerceAtLeast(0)
         val ended = if (state.queueItemId != itemId || replayed || end != null) {
             close(end?.reason).also { itemId = state.queueItemId }
         } else {

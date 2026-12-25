@@ -98,7 +98,8 @@ class PlayerSession(
     private fun engineVolume(): Float = _volume.value * sleepFadeGain
 
     private val ledger = ListeningLedger(
-        persistence, queueState, nowPlaying, { refiller.radio.value }, { refiller.savedStation() }, scope, sessionContext, clock,
+        persistence, queueState, nowPlaying, { refiller.radio.value },
+        { refiller.savedStation()?.copy(awaiting = stoppedAwaitingBatch) }, scope, sessionContext, clock,
     )
     private val refiller: QueueRefiller = QueueRefiller(queue, scope, sessionContext, workContext) {
         ledger.record(ListeningChange.AUTOMATIC)
@@ -162,7 +163,7 @@ class PlayerSession(
             field = value
         }
     private var pausePending = false
-    private val ending = ListenEnding()
+    private val ending = ListenEnding(clock)
 
     /** Playback waits at the last entry for the continuation's next batch. */
     private class TailWait(
@@ -234,6 +235,15 @@ class PlayerSession(
             pausePending = false
         }
         val playing = engineState.status == EngineStatus.PLAYING && !pausePending
+        tailWait?.let { wait ->
+            // Android's notification, a headset and a lost audio focus pause the player itself. That is
+            // a pause like the app's own, so the next song must not start when the batch arrives.
+            if (wait.entryAlive && _nowPlaying.value.isPlaying && engineState.status == EngineStatus.PAUSED) {
+                trace("paused by the engine while waiting for a batch")
+                cancelTailWait()
+                keepCurrentEntry(wait)
+            }
+        }
         pendingSeek?.let { seek ->
             if (playing) startSeekTimeout(seek)
             // Engines may echo the target before seeking, then report the old position.
@@ -453,6 +463,7 @@ class PlayerSession(
             queued = snapshot.station?.queued.orEmpty(),
         )
         showCurrentPaused(snapshot.positionMs.coerceAtLeast(0L))
+        stoppedAwaitingBatch = snapshot.station?.awaiting == true && refiller.station.value != null
         trace(
             "installPaused items=${restored.items.size} index=${restored.currentIndex} " +
                 "pos=${snapshot.positionMs} shuffle=${restored.shuffle} repeat=${restored.repeat} " +
@@ -625,10 +636,12 @@ class PlayerSession(
     /**
      * Plays the station again from here on: the songs it queued that nobody heard leave the queue
      * and a new batch is asked for at once. The current song keeps playing, and so does everything
-     * the listener queued or moved. Call it after the station's dials changed.
+     * the listener queued or moved. Call it after the station's dials changed; [stationId] keeps a
+     * call that arrives late from touching the station that took its place.
      */
-    fun refreshStation() = onSession {
-        if (refiller.station.value == null) return@onSession
+    fun refreshStation(stationId: String? = null) = onSession {
+        val station = refiller.station.value ?: return@onSession
+        if (stationId != null && station.id != stationId) return@onSession
         trace("refreshStation")
         refiller.refresh()
         // Now, not when the queue flow is collected: the engine may be about to cross into a removed entry.
@@ -818,7 +831,8 @@ class PlayerSession(
         stoppedAwaitingBatch = false
         engine.seekTo(positionMs)
         if (queue.queue.value.items.isEmpty()) return
-        when (engine.state.value.status) {
+        // A song shown paused is not in the engine yet, which may still hold the one before it.
+        when (if (startupTarget == null) currentGenerationEngineStatus() else engine.state.value.status) {
             EngineStatus.IDLE, EngineStatus.ENDED, EngineStatus.FAILED -> pendingResumePositionMs = target.takeIf { it > 0L }
             EngineStatus.PLAYING, EngineStatus.BUFFERING, EngineStatus.PAUSED -> Unit
         }

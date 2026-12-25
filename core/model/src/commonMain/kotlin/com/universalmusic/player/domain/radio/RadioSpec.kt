@@ -73,6 +73,8 @@ data class RadioSpec(
      * restart still knows which entries are its own. Filled in by the session when it saves the spec.
      */
     val queued: List<String> = emptyList(),
+    /** The current entry was over when nothing followed it yet: Play goes on instead of replaying it. */
+    val awaiting: Boolean = false,
 ) {
     companion object {
         const val MAX_REASONS = 60

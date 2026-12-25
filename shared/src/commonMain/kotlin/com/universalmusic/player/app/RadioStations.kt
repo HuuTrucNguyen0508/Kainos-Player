@@ -65,14 +65,14 @@ internal class RadioStations(
         val station = live ?: return
         if (station.station.dials == dials) return
         station.setDials(dials)
-        player().refreshStation()
+        player().refreshStation(station.station.id)
     }
 
     fun onListenEnded(event: PlayEvent) {
         val station = live ?: return
         val before = station.station
         when {
-            station.steer(event) -> player().refreshStation()
+            station.steer(event) -> player().refreshStation(before.id)
             station.station != before -> player().stationChanged()
         }
     }

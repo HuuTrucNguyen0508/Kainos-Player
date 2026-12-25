@@ -1,5 +1,6 @@
 package com.universalmusic.player.domain.playback
 
+import com.universalmusic.player.data.history.EndReason
 import com.universalmusic.player.data.history.PlayEvent
 import com.universalmusic.player.domain.model.Track
 import kotlin.test.Test
@@ -38,6 +39,18 @@ class ListenTrackerTest {
         assertEquals(PlayEvent(first, 1_000, 200_000, completed = true), at(201_000, "a", first, playing = false, position = 200_000))
         assertNull(at(500_000, "a", first, playing = false, position = 200_000))
         assertNull(at(501_000, "b", second, playing = true, position = 0))
+    }
+
+    @Test
+    fun aSongThatLingersAfterNextWasHeardUntilNext() {
+        at(1_000, "a", first, playing = true, position = 0)
+        at(33_000, "a", first, playing = true, position = 32_000)
+        now = 34_000
+        val end = ListenEnd("a", EndReason.SKIPPED, number = 1, decidedAtMs = 26_000)
+        assertEquals(
+            PlayEvent(first, 1_000, 25_000, completed = false, EndReason.SKIPPED),
+            tracker.observe(NowPlayingState(track = second, queueItemId = "b", isPlaying = true, ended = end)),
+        )
     }
 
     @Test

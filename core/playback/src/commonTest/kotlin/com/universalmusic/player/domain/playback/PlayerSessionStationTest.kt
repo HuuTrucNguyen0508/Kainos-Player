@@ -451,7 +451,59 @@ class PlayerSessionStationTest {
         assertTrue(rig.session.nowPlaying.value.isPlaying)
     }
 
+    @Test
+    fun aPauseFromTheNotificationWhileNextWaitsIsKept() = runTest {
+        val rig = rig()
+        val batch = rig.station.answer()
+        rig.start()
+        rig.session.skipToNext()
+        runCurrent()
+        rig.engine.pause()
+        runCurrent()
+        rig.session.nowPlaying.value.let { assertFalse(it.isPlaying || it.buffering) }
+        batch.complete(listOf(song("a")))
+        runCurrent()
+        assertEquals("seed", rig.title())
+        assertFalse(rig.session.nowPlaying.value.isPlaying)
+        rig.session.playTransport()
+        runCurrent()
+        assertEquals("seed", rig.title())
+        assertEquals(1, rig.engine.starts)
+    }
+
+    @Test
+    fun aRefreshMeantForAnEarlierStationLeavesThisOneAlone() = runTest {
+        val rig = rig()
+        rig.station.answer("a", "b", "c")
+        rig.start()
+        rig.session.refreshStation("another")
+        runCurrent()
+        assertEquals(listOf("seed", "a", "b", "c"), rig.titles())
+        assertEquals(1, rig.station.requests.size)
+    }
+
     // Outages
+
+    @Test
+    fun aRestartDuringAnOutageDoesNotReplayTheFinishedSong() = runTest {
+        val store = FakeListeningStore()
+        val before = rig(store)
+        before.session.initializePersistence()
+        before.station.fail(times = 2)
+        before.start()
+        before.engine.emitEnded()
+        before.settle()
+        assertTrue(store.restore.snapshot.station!!.awaiting)
+
+        val restored = FakeStation()
+        val after = rig(FakeListeningStore(store.restore), restored, stationFor = { restored })
+        after.session.initializePersistence()
+        restored.answer("a", "b", "c")
+        after.session.playTransport()
+        runCurrent()
+        assertEquals("a", after.title())
+        assertTrue(after.session.nowPlaying.value.isPlaying)
+    }
 
     @Test
     fun aFailedBatchIsTriedAgainAfterFiveFifteenAndThenEverySixtySeconds() = runTest {
@@ -708,6 +760,21 @@ class PlayerSessionStationTest {
         rig.session.loadPaused(emptyList())
         runCurrent()
         assertTrue(rig.session.nowPlaying.value.isPlaying, "nothing to load changes nothing")
+    }
+
+    @Test
+    fun aSongShownPausedStartsWhereItWasScrubbedTo() = runTest {
+        val rig = rig()
+        rig.station.answer("a", "b", "c")
+        rig.start()
+        rig.session.loadPaused(listOf(song("x")))
+        runCurrent()
+        assertEquals(EngineStatus.PAUSED, rig.engine.also { it.state.value = it.state.value.copy(status = EngineStatus.PAUSED) }.state.value.status)
+        rig.session.seekTo(60_000)
+        rig.session.playTransport()
+        runCurrent()
+        assertEquals("x", rig.title())
+        assertEquals(60_000, rig.engine.state.value.positionMs)
     }
 
     @Test
