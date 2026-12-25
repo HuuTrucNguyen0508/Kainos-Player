@@ -22,4 +22,13 @@ class LibrespotHelperCheckTest {
         assertEquals(HelperRadioSupport.UNKNOWN, helperRadioSupport(null))
         assertEquals(HelperRadioSupport.UNKNOWN, helperRadioSupport("segfault"))
     }
+
+    @Test
+    fun onlyALimitedRadioSendsTheHelperMoreThanTheMode() {
+        val exclude = setOf("spotify:seed", "yt:video", "spotify:played")
+
+        assertEquals(emptyList(), metadataLimitArguments(null, exclude))
+        assertEquals(listOf("12", "seed,played"), metadataLimitArguments(12, exclude))
+        assertEquals(listOf("12"), metadataLimitArguments(12, setOf("yt:video")))
+    }
 }

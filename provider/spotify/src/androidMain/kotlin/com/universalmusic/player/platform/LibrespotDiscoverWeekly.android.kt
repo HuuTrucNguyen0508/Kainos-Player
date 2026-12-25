@@ -68,7 +68,11 @@ actual suspend fun fetchLibrespotDiscoverWeekly(playlistId: String?): Playlist? 
     }
 }
 
-actual suspend fun fetchLibrespotTrackRadio(trackId: String, excludeCanonicalIds: Set<String>): List<Track> =
+actual suspend fun fetchLibrespotTrackRadio(
+    trackId: String,
+    excludeCanonicalIds: Set<String>,
+    limit: Int?,
+): List<Track> =
     withContext(Dispatchers.IO) {
         require(trackId.isNotBlank() && trackId.all { it.isLetterOrDigit() }) { "bad Spotify track id" }
         check(librespotCredentials().let { it.isFile && it.length() > 0L }) {
@@ -83,7 +87,7 @@ actual suspend fun fetchLibrespotTrackRadio(trackId: String, excludeCanonicalIds
                 ?: error("Spotify returned no radio for $trackId")
             val uris = session.api().getPlaylist(PlaylistId.fromUri(radioUri)).trackUris()
                 .filter { "spotify:${it.removePrefix("spotify:track:")}" !in excludeCanonicalIds }
-                .take(RADIO_METADATA_LIMIT)
+                .take(limit ?: RADIO_METADATA_LIMIT)
             session.tracksFor(uris)
         }
     }

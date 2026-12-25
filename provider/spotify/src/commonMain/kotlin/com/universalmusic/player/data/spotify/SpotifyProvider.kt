@@ -112,6 +112,10 @@ class SpotifyProvider(
     /** Retry-After deadline from a Connect observer 429; observer calls return null until then. */
     @Volatile
     private var observeCooldownUntilMs: Long = 0
+
+    /** Retry-After deadline from an [optionalCall]'s 429. */
+    @Volatile
+    private var optionalCooldownUntilMs: Long = 0
     private var config: AppConfig = initialConfig
     private var pendingLogin: PendingLogin? = null
     private var premium: Boolean = false
@@ -143,13 +147,14 @@ class SpotifyProvider(
 
     /**
      * Spotify's own radio for [seed] (the "inspired by" mix librespot reads), skipping
-     * [excludeCanonicalIds]. Throws with the reason when the radio cannot be read.
+     * [excludeCanonicalIds]. Throws with the reason when the radio cannot be read. At most [limit]
+     * tracks are read, since each costs a request; null leaves that to the platform.
      */
-    suspend fun radio(seed: Track, excludeCanonicalIds: Set<String>): List<Track> {
+    suspend fun radio(seed: Track, excludeCanonicalIds: Set<String>, limit: Int? = null): List<Track> {
         val trackId = requireNotNull(seed.sourceFor(ProviderId.SPOTIFY)?.providerTrackId) {
             "${seed.canonicalId} is not a Spotify track"
         }
-        return fetchLibrespotTrackRadio(trackId, excludeCanonicalIds)
+        return fetchLibrespotTrackRadio(trackId, excludeCanonicalIds, limit)
     }
 
     suspend fun restore() {
@@ -267,6 +272,7 @@ class SpotifyProvider(
         }
         authMutex.withLock { pendingLogin = null }
         observeCooldownUntilMs = 0
+        optionalCooldownUntilMs = 0
         knownReceiverDeviceId = null
         premium = false
         userId = null
@@ -280,13 +286,15 @@ class SpotifyProvider(
 
     override suspend fun search(query: String): SearchResult {
         if (query.isBlank()) return SearchResult()
-        val token = accessToken()
-        val response = http.get("$API/search") {
-            bearerAuth(token)
-            parameter("q", query)
-            parameter("type", "track,album,artist,playlist")
-            parameter("limit", 10)
-        }.successBody<SpotifySearchResponse>("Spotify search")
+        val response = optionalCall("Spotify search") { operation ->
+            val token = accessToken()
+            http.get("$API/search") {
+                bearerAuth(token)
+                parameter("q", query)
+                parameter("type", "track,album,artist,playlist")
+                parameter("limit", 10)
+            }.successBody<SpotifySearchResponse>(operation)
+        }
         return SearchResult(
             tracks = response.tracks?.items?.mapNotNull { it.toDomainOrNull(premium) }.orEmpty(),
             albums = response.albums?.items?.map { it.toDomain(premium) }.orEmpty(),
@@ -300,13 +308,15 @@ class SpotifyProvider(
      * Spotify-owned (or mixtape-described) matches so Home can still surface it.
      */
     suspend fun searchDiscoverWeekly(): Playlist? {
-        val token = accessToken()
-        val response = http.get("$API/search") {
-            bearerAuth(token)
-            parameter("q", "Discover Weekly")
-            parameter("type", "playlist")
-            parameter("limit", 20)
-        }.successBody<SpotifySearchResponse>("Spotify Discover Weekly search")
+        val response = optionalCall("Spotify Discover Weekly search") { operation ->
+            val token = accessToken()
+            http.get("$API/search") {
+                bearerAuth(token)
+                parameter("q", "Discover Weekly")
+                parameter("type", "playlist")
+                parameter("limit", 20)
+            }.successBody<SpotifySearchResponse>(operation)
+        }
         val candidates = response.playlists?.items
             ?.mapNotNull { it?.toDomainOrNull(premium) }
             ?.filter { it.isDiscoverWeekly() }
@@ -318,11 +328,36 @@ class SpotifyProvider(
             ?: candidates.firstOrNull()
     }
 
-    override suspend fun getTrack(id: String): Track? {
+    /** Null when Spotify has no such track (any more). */
+    override suspend fun getTrack(id: String): Track? = optionalCall("Spotify track lookup") { operation ->
         val token = accessToken()
-        return http.get("$API/tracks/$id") { bearerAuth(token) }
-            .successBody<SpotifyTrack>("Spotify track lookup")
-            .toDomain(premium)
+        val response = http.get("$API/tracks/$id") { bearerAuth(token) }
+        if (response.status == HttpStatusCode.NotFound) return@optionalCall null
+        response.successBody<SpotifyTrack>(operation).toDomainOrNull(premium)
+    }
+
+    /**
+     * A Web API call that playback does not wait for. While Spotify asks for a pause, whichever call
+     * it told, these fail without being sent: each request made then would extend the pause for
+     * playback too. Their own 429 holds back only each other, so a search never stops a start.
+     */
+    private suspend fun <T> optionalCall(operation: String, send: suspend (operation: String) -> T): T {
+        val pauseMs = maxOf(observeCooldownUntilMs, optionalCooldownUntilMs) - clock()
+        if (pauseMs > 0) {
+            val hint = spotifyRetryAfterHint(((pauseMs + 999) / 1_000).toString())
+            throw ProviderRateLimitedException("$operation is waiting out Spotify's rate limit.$hint", pauseMs)
+        }
+        val generation = authGeneration
+        return try {
+            send(operation)
+        } catch (limited: ProviderRateLimitedException) {
+            // A limit of the account or Client ID signed out meanwhile says nothing about the next one.
+            if (generation == authGeneration) {
+                optionalCooldownUntilMs =
+                    maxOf(optionalCooldownUntilMs, clock() + (limited.retryAfterMs ?: OBSERVE_RATE_LIMIT_DEFAULT_MS))
+            }
+            throw limited
+        }
     }
 
     override suspend fun getAlbum(id: String): Album? {
@@ -1018,6 +1053,7 @@ class SpotifyProvider(
             // Tokens and rate limits belong to the old Client ID.
             authGeneration++
             observeCooldownUntilMs = 0
+            optionalCooldownUntilMs = 0
         }
         val signsOut = credentialsChanged && clearSessionOnChange
         if (signsOut) logout()

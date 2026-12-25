@@ -11,6 +11,7 @@ import com.universalmusic.player.data.auth.AuthTokens
 import com.universalmusic.player.data.auth.TokenStore
 import com.universalmusic.player.data.config.AppConfig
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.playback.ProviderRateLimitedException
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -1083,6 +1084,67 @@ class SpotifyProviderTest {
         now += 1_000
         assertEquals(null, provider.observeConnectPlayback())
         assertEquals(2, requests)
+    }
+
+    @Test
+    fun aRateLimitedSearchAlsoHoldsBackTrackLookupsUntilRetryAfterPassed() = runTest {
+        var now = 1_000L
+        val paths = mutableListOf<String>()
+        val provider = provider(TokenStoreFake(AuthTokens("access")), clock = { now }) { request ->
+            paths += request.url.encodedPath
+            if (request.url.encodedPath.endsWith("/search")) {
+                respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "120"))
+            } else {
+                respondJson("""{"id":"song","name":"Song"}""")
+            }
+        }
+
+        assertFailsWith<ProviderRateLimitedException> { provider.search("song") }
+        now += 60_000
+        val held = assertFailsWith<ProviderRateLimitedException> { provider.getTrack("song") }
+        assertEquals(60_000L, held.retryAfterMs)
+        assertTrue("about 1 minutes" in held.message.orEmpty(), held.message)
+        assertFailsWith<ProviderRateLimitedException> { provider.search("song") }
+        assertEquals(listOf("/v1/search"), paths)
+
+        now += 60_000
+        assertEquals("spotify:song", provider.getTrack("song")?.canonicalId)
+    }
+
+    @Test
+    fun aRateLimitedSearchDoesNotStopThePlaybackObserver() = runTest {
+        val provider = provider(TokenStoreFake(AuthTokens("access"))) { request ->
+            if (request.url.encodedPath.endsWith("/search")) {
+                respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "120"))
+            } else {
+                respondJson("""{"is_playing":true,"progress_ms":42,"item":{"id":"song","name":"Song"}}""")
+            }
+        }
+
+        assertFailsWith<ProviderRateLimitedException> { provider.search("song") }
+
+        assertEquals("song", provider.observeConnectPlayback()?.trackId)
+    }
+
+    @Test
+    fun aRateLimitDuringPlaybackHoldsBackSearches() = runTest {
+        var requests = 0
+        val provider = provider(TokenStoreFake(AuthTokens("access"))) {
+            requests++
+            respond("", HttpStatusCode.TooManyRequests, headersOf(HttpHeaders.RetryAfter, "10"))
+        }
+        provider.observeConnectPlayback()
+
+        assertFailsWith<ProviderRateLimitedException> { provider.search("song") }
+
+        assertEquals(1, requests)
+    }
+
+    @Test
+    fun aTrackSpotifyNoLongerHasIsNullNotAFailure() = runTest {
+        val provider = provider(TokenStoreFake(AuthTokens("access"))) { respond("", HttpStatusCode.NotFound) }
+
+        assertEquals(null, provider.getTrack("gone"))
     }
 
     private fun provider(
