@@ -9,8 +9,15 @@ expect suspend fun fetchLibrespotDiscoverWeekly(playlistId: String? = null): Pla
 /**
  * Spotify's radio for a track through librespot (seed_to_playlist), minus [excludeCanonicalIds].
  * Throws with the reason (no credentials, helper missing, no radio) instead of returning nothing.
+ *
+ * Track metadata is one request per track, so [limit] caps how many are read. Null keeps the
+ * platform's own size: a batch of 25 on Android, the whole playlist on desktop.
  */
-expect suspend fun fetchLibrespotTrackRadio(trackId: String, excludeCanonicalIds: Set<String>): List<Track>
+expect suspend fun fetchLibrespotTrackRadio(
+    trackId: String,
+    excludeCanonicalIds: Set<String>,
+    limit: Int? = null,
+): List<Track>
 
 expect fun requiresExplicitSpotifyDevice(): Boolean
 

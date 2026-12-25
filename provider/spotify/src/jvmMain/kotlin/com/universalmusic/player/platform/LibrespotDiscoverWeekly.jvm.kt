@@ -50,17 +50,35 @@ actual suspend fun fetchLibrespotDiscoverWeekly(playlistId: String?): Playlist? 
         ?.takeIf { it.ok && !it.id.isNullOrBlank() }
         ?.toPlaylist()
 
-actual suspend fun fetchLibrespotTrackRadio(trackId: String, excludeCanonicalIds: Set<String>): List<Track> {
+actual suspend fun fetchLibrespotTrackRadio(
+    trackId: String,
+    excludeCanonicalIds: Set<String>,
+    limit: Int?,
+): List<Track> {
     require(trackId.isNotBlank() && trackId.all { it.isLetterOrDigit() }) { "bad Spotify track id" }
     val helper = withContext(Dispatchers.IO) { installedHelper }
     check(helper?.support != HelperRadioSupport.MISSING) { staleHelperMessage(helper!!.path) }
-    val out = runLibrespotHelper("radio:$trackId")
+    val out = runLibrespotHelper("radio:$trackId", metadataLimitArguments(limit, excludeCanonicalIds))
     check(out.ok && !out.id.isNullOrBlank()) { "librespot radio: ${out.error ?: "no playlist"}" }
-    return out.toPlaylist().tracks.filter { it.canonicalId !in excludeCanonicalIds }
+    val tracks = out.toPlaylist().tracks.filter { it.canonicalId !in excludeCanonicalIds }
+    return if (limit == null) tracks else tracks.take(limit)
+}
+
+/**
+ * Tells the helper how many tracks to read, and which ones to pass over so they do not use up that
+ * number. A helper installed before it took these ignores them and reads the whole playlist.
+ */
+internal fun metadataLimitArguments(limit: Int?, excludeCanonicalIds: Set<String>): List<String> {
+    if (limit == null) return emptyList()
+    val skipped = excludeCanonicalIds.filter { it.startsWith("spotify:") }.map { it.removePrefix("spotify:") }
+    return listOfNotNull(limit.toString(), skipped.joinToString(",").takeIf { it.isNotEmpty() })
 }
 
 /** Runs the librespot helper in [mode] (Discover Weekly when null) and parses its JSON answer. */
-private suspend fun runLibrespotHelper(mode: String?): LibrespotDiscoverOut = withContext(Dispatchers.IO) {
+private suspend fun runLibrespotHelper(
+    mode: String?,
+    arguments: List<String> = emptyList(),
+): LibrespotDiscoverOut = withContext(Dispatchers.IO) {
     val credentials = LibrespotPaths.defaults().credentialsFile
     check(credentials.exists()) { "no librespot credentials (connect Spotify playback first)" }
     val binary = findDiscoverWeeklyBinary() ?: error("librespot helper kainos-discover-weekly not found")
@@ -68,6 +86,7 @@ private suspend fun runLibrespotHelper(mode: String?): LibrespotDiscoverOut = wi
         add(binary.toAbsolutePath().toString())
         add(credentials.toAbsolutePath().toString())
         mode?.let { add(it) }
+        addAll(arguments)
     }
     val stdout = runInterruptible { ProcessBuilder(command).readOutputWithin(90_000) }?.trim()
         ?.takeIf { it.isNotEmpty() } ?: error("librespot helper failed or timed out")
