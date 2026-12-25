@@ -5,6 +5,12 @@ import com.universalmusic.player.data.library.HomePinsSyncDocument
 import com.universalmusic.player.data.equalizer.EqOrigin
 import com.universalmusic.player.data.equalizer.EqualizerRepository
 import com.universalmusic.player.data.equalizer.StoredEq
+import com.universalmusic.player.data.feature.FeatureOrigin
+import com.universalmusic.player.data.feature.FeatureRepository
+import com.universalmusic.player.data.feature.FeatureSubject
+import com.universalmusic.player.data.feature.StoredFeatures
+import com.universalmusic.player.data.feature.TrackFeatures
+import com.universalmusic.player.data.feature.Waveform
 import com.universalmusic.player.data.loudness.LoudnessOrigin
 import com.universalmusic.player.data.loudness.LoudnessRepository
 import com.universalmusic.player.data.loudness.LoudnessSubject
@@ -558,6 +564,69 @@ class HomeLanProtocolCompatibilityTest {
     }
 
     @Test
+    fun aLargeLibrarysAnalysesReachAPhoneThatSendsNone() = runBlocking<Unit> {
+        val directory = Files.createTempDirectory("kainos-feature-sync-").toFile()
+        var hub: DesktopHomeLanSyncHub? = null
+        try {
+            val (pc, phone, port) = devices(directory)
+            val random = kotlin.random.Random(3)
+            // Names as long as a file system allows, every value with all its digits, and full content keys.
+            val pcFiles = List(5_000) { index ->
+                val name = "$index ".padEnd(75, '長') + ".flac"
+                FeatureSubject(LoudnessSubject("/music/$name", 10, 1, 200_000L + index, contentKey = "lc1:" + "$index".padStart(64, 'a'), fileName = name), name)
+            }
+            val pcFeatures = FeatureRepository(null)
+            pcFeatures.record(pcFiles.map { (file, _) ->
+                val features = TrackFeatures(60 + 140 * random.nextDouble(), random.nextDouble(), -40 * random.nextDouble(), 20 * random.nextDouble(),
+                    10 * random.nextDouble(), List(10) { -40 * random.nextDouble() }, Waveform.of(List(64) { random.nextInt(256) }))
+                StoredFeatures(file.location, 10, 1, features, "USRC17607839", FeatureOrigin.MEASURED)
+            })
+            hub = hub(pc, phone, port, { it }, { it }, vault = null, bindHost = "127.0.0.1", onFeatures = { remote ->
+                pcFeatures.import(remote, pcFiles)
+                pcFeatures.export("pc", pcFiles)
+            })
+            hub.start()
+            val phoneFiles = pcFiles.map { (file, title) -> FeatureSubject(file.copy(location = "content://tree/${file.fileName}", fileModifiedMs = 9), title) }
+            val phoneFeatures = FeatureRepository(null)
+            val sent = phoneFeatures.export("phone", phoneFiles)
+            assertTrue(sent.entries.isEmpty())
+            val reply = HttpHomeLanSyncClient(hubPeer(pc, port), LibraryRepository(), KainosPlaylistRepository(), client(pc, phone))
+                .use { it.syncFeatures(sent).getOrThrow() }
+            assertEquals(5_000, phoneFeatures.import(assertNotNull(reply), phoneFiles))
+            assertEquals(pcFeatures.waveformOf(pcFiles[42].file.location), phoneFeatures.waveformOf(phoneFiles[42].file.location))
+            assertTrue(pcFeatures.rows.value.values.all { it.origin == FeatureOrigin.MEASURED })
+
+            // A PC that measured this library itself sends it to the server hub as one body.
+            val bytes = Json { encodeDefaults = true }.encodeToString(pcFeatures.export("pc", pcFiles)).encodeToByteArray().size
+            assertTrue(bytes < MAX_LIBRARY_BODY_BYTES / 10, "5,000 files take $bytes bytes")
+            val answer = HttpHomeLanSyncClient(hubPeer(pc, port), LibraryRepository(), KainosPlaylistRepository(), client(pc, phone))
+                .use { it.syncFeatures(pcFeatures.export("pc", pcFiles)).getOrThrow() }
+            assertEquals(5_000, assertNotNull(answer).entries.size)
+        } finally {
+            hub?.stop()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aHubFromBeforeFeatureSyncAnswers404AndTheClientSkipsIt() = runBlocking<Unit> {
+        val directory = Files.createTempDirectory("kainos-old-hub-features-").toFile()
+        var hub: DesktopHomeLanSyncHub? = null
+        try {
+            val (pc, phone, port) = devices(directory)
+            hub = hub(pc, phone, port, { it }, { it }, vault = null, bindHost = "127.0.0.1", onEq = { it })
+            hub.start()
+            HttpHomeLanSyncClient(hubPeer(pc, port), LibraryRepository(), KainosPlaylistRepository(), client(pc, phone)).use { client ->
+                assertNull(client.syncFeatures(FeatureSyncDocument("phone")).getOrThrow())
+                assertNotNull(client.syncEq(EqSyncDocument("phone")).getOrThrow(), "the hub still answers its other routes")
+            }
+        } finally {
+            hub?.stop()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun blobHashIsAbsentForAMissingFileSoTheClientTreatsItLikeAnOldHub() = runWithVaultHub { client, _, _ ->
         assertNull(client.fetchBlobHash("missing.flac").getOrThrow())
     }
@@ -587,6 +656,7 @@ class HomeLanProtocolCompatibilityTest {
         onHomePins: (suspend (HomePinsSyncDocument) -> HomePinsSyncDocument)? = null,
         onLoudness: (suspend (LoudnessSyncDocument) -> LoudnessSyncDocument)? = null,
         onEq: (suspend (EqSyncDocument) -> EqSyncDocument)? = null,
+        onFeatures: (suspend (FeatureSyncDocument) -> FeatureSyncDocument)? = null,
     ) = DesktopHomeLanSyncHub(
         HomeLanHubConfig(
             deviceId = "pc",
@@ -598,6 +668,7 @@ class HomeLanProtocolCompatibilityTest {
             onHomePins = onHomePins,
             onLoudness = onLoudness,
             onEq = onEq,
+            onFeatures = onFeatures,
             vault = vault,
             heartedVaultFileNames = { null },
         ),

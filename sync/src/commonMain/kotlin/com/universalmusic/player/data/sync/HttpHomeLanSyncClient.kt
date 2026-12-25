@@ -90,6 +90,11 @@ class HttpHomeLanSyncClient(
             ?.let { json.decodeFromString<EqSyncDocument>(it) }
     }
 
+    override suspend fun syncFeatures(local: FeatureSyncDocument): Result<FeatureSyncDocument?> = runCatching {
+        postToOptionalRoute(HOME_LAN_SYNC_PATH_V3_FEATURES, json.encodeToString(local), "Track analysis sync")
+            ?.let { json.decodeFromString<FeatureSyncDocument>(it) }
+    }
+
     /** The response body of a route hubs added later; null when this hub answers 404 for it. */
     private suspend fun postToOptionalRoute(path: String, body: String, label: String): String? {
         val response = http.post("${baseUrl()}$path") {

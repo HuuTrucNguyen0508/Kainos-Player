@@ -107,6 +107,9 @@ interface HomeLanSyncClient : AutoCloseable {
     /** The hub's curves after it took ours; null when the hub predates EQ sync. */
     suspend fun syncEq(local: EqSyncDocument): Result<EqSyncDocument?> = Result.success(null)
 
+    /** The hub's own track analyses after it took ours; null when the hub predates feature sync. */
+    suspend fun syncFeatures(local: FeatureSyncDocument): Result<FeatureSyncDocument?> = Result.success(null)
+
     /** The hub's cached-audio offers after it saw ours; null when the hub predates cached-audio sync. */
     suspend fun syncCachedAudio(local: CachedAudioSyncDocument): Result<CachedAudioSyncDocument?> = Result.success(null)
 

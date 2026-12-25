@@ -138,6 +138,9 @@ actual fun createEqStore(): com.universalmusic.player.data.equalizer.EqStore? =
 actual fun createRadioLookupCache(): com.universalmusic.player.domain.radio.RadioLookupCache =
     com.universalmusic.player.data.db.DbRadioLookupCache(kainosStorage)
 
+actual fun createFeatureStore(): com.universalmusic.player.data.feature.FeatureStore? =
+    com.universalmusic.player.data.db.DbFeatureStore(kainosStorage)
+
 actual fun createSpotifyLibraryStore(): com.universalmusic.player.data.spotify.SpotifyLibraryStore =
     com.universalmusic.player.data.db.DbSpotifyLibraryStore(kainosStorage)
 

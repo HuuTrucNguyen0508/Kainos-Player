@@ -17,7 +17,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
-import kotlin.math.sin
 
 /** Measures one file's power per [EqBands] band in dB; null when it cannot (unreadable, silent). */
 fun interface LocalEqAnalyzer {
@@ -37,6 +36,7 @@ class OctaveSpectrum(private val sampleRate: Int) {
     private var filled = 0
     private val re = DoubleArray(FFT_SIZE)
     private val im = DoubleArray(FFT_SIZE)
+    private val fft = Fft(FFT_SIZE)
     private val bandOfBin = IntArray(FFT_SIZE / 2 + 1) { bin ->
         val hz = bin.toDouble() * sampleRate / FFT_SIZE
         (0 until EqBands.COUNT).firstOrNull { hz >= EqBands.lowerEdgeHz(it) && hz < EqBands.upperEdgeHz(it) } ?: -1
@@ -64,7 +64,7 @@ class OctaveSpectrum(private val sampleRate: Int) {
 
     private fun analyseFrame() {
         for (i in 0 until FFT_SIZE) { re[i] = pending[i] * window[i]; im[i] = 0.0 }
-        fft(re, im)
+        fft.transform(re, im)
         for (bin in 1..FFT_SIZE / 2) {
             val band = bandOfBin[bin]
             if (band >= 0) power[band] += re[bin] * re[bin] + im[bin] * im[bin]
@@ -75,41 +75,6 @@ class OctaveSpectrum(private val sampleRate: Int) {
     companion object {
         const val FFT_SIZE = 4096
         const val HOP = FFT_SIZE / 2
-
-        private val cosTable = DoubleArray(FFT_SIZE / 2) { cos(-2 * PI * it / FFT_SIZE) }
-        private val sinTable = DoubleArray(FFT_SIZE / 2) { sin(-2 * PI * it / FFT_SIZE) }
-
-        /** In-place radix-2 FFT of [FFT_SIZE] points. */
-        internal fun fft(re: DoubleArray, im: DoubleArray) {
-            val n = FFT_SIZE
-            require(re.size == n && im.size == n)
-            var j = 0
-            for (i in 1 until n) {
-                var bit = n shr 1
-                while (j and bit != 0) { j = j xor bit; bit = bit shr 1 }
-                j = j xor bit
-                if (i < j) {
-                    re[i] = re[j].also { re[j] = re[i] }
-                    im[i] = im[j].also { im[j] = im[i] }
-                }
-            }
-            var length = 2
-            while (length <= n) {
-                val half = length / 2
-                val step = n / length
-                for (start in 0 until n step length) {
-                    for (k in 0 until half) {
-                        val wr = cosTable[k * step]; val wi = sinTable[k * step]
-                        val a = start + k; val b = a + half
-                        val tr = re[b] * wr - im[b] * wi
-                        val ti = re[b] * wi + im[b] * wr
-                        re[b] = re[a] - tr; im[b] = im[a] - ti
-                        re[a] += tr; im[a] += ti
-                    }
-                }
-                length = length shl 1
-            }
-        }
     }
 }
 

@@ -184,6 +184,10 @@ class LocalMusicProvider(
     fun loudnessSubjects(): List<com.universalmusic.player.data.loudness.LoudnessSubject> =
         scanned.value.map { it.loudnessSubject() }
 
+    /** Every library file as the Home sync of track analyses matches it. */
+    fun featureSubjects(): List<com.universalmusic.player.data.feature.FeatureSubject> =
+        scanned.value.map { it.featureSubject() }
+
     /** True when [track] is a library file whose tags have not been read yet. */
     fun needsTags(track: Track): Boolean {
         if (tagReader == null) return false

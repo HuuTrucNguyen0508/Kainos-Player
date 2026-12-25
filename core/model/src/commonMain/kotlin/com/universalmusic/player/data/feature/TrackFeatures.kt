@@ -5,11 +5,13 @@ import com.universalmusic.player.data.loudness.loudnessLocationKey
 
 /**
  * What one full decode of a local file measures, for radio similarity and the waveform seek bar.
- * [bands] is the relative octave spectrum in dB (its mean is 0), one value per EQ band.
+ * [bands] is the relative octave spectrum in dB (its mean is 0), one value per EQ band. The top band
+ * lies above what the analysis decodes and is 0 for every file.
  */
 data class TrackFeatures(
+    /** 60 to 200. Whether a song counts as 85 or 170 is a convention, so compare tempos across octaves. */
     val bpm: Double?,
-    /** 0..1: how confident the tempo is; similarity ignores a weak one. */
+    /** 0..1: how confident the tempo is; similarity ignores a weak one. Trust it from about 0.5. */
     val bpmConfidence: Double,
     /** Mean RMS level in dBFS. */
     val energyDb: Double,
@@ -49,12 +51,19 @@ class Waveform private constructor(private val levels: IntArray) {
     }
 }
 
+private val ISRC = Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")
+
+/** The 12 characters of a well-formed ISRC, however a tag spells it ("us-rc1-76-07839"); null for anything else. */
+fun isrcOrNull(raw: String?): String? =
+    raw?.filter { it.isLetterOrDigit() }?.uppercase()?.takeIf(ISRC::matches)
+
 enum class FeatureOrigin { MEASURED, SYNCED }
 
 /**
  * One file's analysis as `track_feature` keeps it, keyed like loudness. A [FeatureOrigin.MEASURED]
  * row with null [features] is a file analysis could not read, which stops a retry until it changes.
- * [isrc] comes from the file's tags; Android cannot read it, so it arrives with the sync.
+ * A [FeatureOrigin.SYNCED] row with null [features] is a file that changed since the peer's values
+ * arrived. [isrc] comes from the file's tags; Android cannot read it, so it arrives with the sync.
  */
 data class StoredFeatures(
     val location: String,
@@ -75,6 +84,9 @@ data class StoredFeatures(
         const val ANALYSIS_VERSION = 1
     }
 }
+
+/** A library file as feature sync matches it: [title] tells two versions under one file name apart. */
+data class FeatureSubject(val file: LoudnessSubject, val title: String?)
 
 interface FeatureStore {
     suspend fun readAll(): List<StoredFeatures>

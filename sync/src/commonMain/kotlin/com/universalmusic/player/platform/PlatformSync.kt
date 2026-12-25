@@ -23,6 +23,8 @@ class HomeLanHubConfig(
     val onLoudness: (suspend (com.universalmusic.player.data.sync.LoudnessSyncDocument) -> com.universalmusic.player.data.sync.LoudnessSyncDocument)? = null,
     /** Takes a client's EQ curves and edits and answers with the hub's; null leaves the route unanswered (404). */
     val onEq: (suspend (com.universalmusic.player.data.sync.EqSyncDocument) -> com.universalmusic.player.data.sync.EqSyncDocument)? = null,
+    /** Takes a client's track analyses and answers with the hub's; null leaves the route unanswered (404). */
+    val onFeatures: (suspend (com.universalmusic.player.data.sync.FeatureSyncDocument) -> com.universalmusic.player.data.sync.FeatureSyncDocument)? = null,
     /** Null leaves the cached-audio routes unanswered (404), as on hubs from before cached-audio sync. */
     val cachedAudio: com.universalmusic.player.data.sync.CachedAudioHost? = null,
     val vault: HomeLanVaultStore?,
