@@ -101,7 +101,10 @@ class PlayerSession(
         persistence, queueState, nowPlaying, { refiller.radio.value },
         { refiller.savedStation()?.copy(awaiting = stoppedAwaitingBatch) }, scope, sessionContext, clock,
     )
-    private val refiller: QueueRefiller = QueueRefiller(queue, scope, sessionContext, workContext) {
+    private val refiller: QueueRefiller = QueueRefiller(
+        queue, scope, sessionContext, workContext,
+        isWanted = { _nowPlaying.value.isPlaying || _nowPlaying.value.buffering },
+    ) {
         ledger.record(ListeningChange.AUTOMATIC)
     }
     private val turn = PlaybackTurn()
@@ -115,6 +118,7 @@ class PlayerSession(
     private val prefetcher = SuccessorPrefetcher(
         engine, queue, sources, preferences, nowPlaying, turn,
         heldAtTrackEnd = { naturalCompletionGate != null },
+        batchIsComing = { refiller.station.value != null && refiller.expectBatch(ask = false) },
         scope, sessionContext, clock,
     )
     private val starter = TrackStarter(
@@ -272,7 +276,10 @@ class PlayerSession(
                 levelling = engineState.levelling,
             )
         }
-        if (playing) ending.heard()
+        if (playing) {
+            ending.heard()
+            refiller.onPlaying()
+        }
         if (_nowPlaying.value.isPlaying != ledger.lastRecordedPlaying && queue.queue.value.items.isNotEmpty()) {
             ledger.record(ListeningChange.AUTOMATIC)
         }

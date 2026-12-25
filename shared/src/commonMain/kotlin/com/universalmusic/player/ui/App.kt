@@ -122,6 +122,7 @@ import com.universalmusic.player.ui.screens.CollectionRef
 import com.universalmusic.player.ui.screens.HomeScreen
 import com.universalmusic.player.ui.screens.LocalRadioBindings
 import com.universalmusic.player.ui.screens.RadioBindings
+import com.universalmusic.player.ui.screens.RewindPresenter
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.LocalTrackActions
@@ -156,6 +157,7 @@ import kotlinx.coroutines.launch
 fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
     val settings by container.settings.collectAsState()
     KainosTheme(settings) {
+        val scope = rememberCoroutineScope()
         val radio = remember(container) {
             RadioBindings(
                 station = container.player.station,
@@ -164,6 +166,7 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
                 waveformOf = container::waveformOf,
                 listeningSittings = container::pastSittings,
                 loadPaused = { tracks -> container.player.loadPaused(tracks) },
+                rewind = RewindPresenter(container.listeningHistory.history, container::pastSittings, scope),
             )
         }
         CompositionLocalProvider(

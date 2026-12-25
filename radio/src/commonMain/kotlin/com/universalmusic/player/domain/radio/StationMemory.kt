@@ -3,6 +3,9 @@ package com.universalmusic.player.domain.radio
 import com.universalmusic.player.data.history.EndReason
 import com.universalmusic.player.data.history.PlayEvent
 import com.universalmusic.player.data.library.PersistedTrack
+import com.universalmusic.player.data.library.toDomain
+import com.universalmusic.player.data.library.toPersisted
+import com.universalmusic.player.data.library.withPersistedSourcesOnly
 import com.universalmusic.player.domain.model.Track
 
 private const val QUICK_SKIP_MS = 30_000L
@@ -25,11 +28,12 @@ internal class StationMemory(spec: RadioSpec) {
         val spec: RadioSpec,
         /** Which rotation of the original seeds is next. */
         val turn: Int,
-        val lastFinished: Track?,
         val recentlyKnown: List<Boolean>,
         private val quietUntil: Map<String, List<Int>>,
         private val songsChosen: Int,
     ) {
+        val lastFinished: Track? = spec.lastFinished?.toDomain()
+
         /** Halved per quick skip of the artist, for a few songs; a skip is never a ban. */
         fun chance(artist: String): Double =
             quietUntil[artist].orEmpty().filter { it > songsChosen }.fold(1.0) { chance, _ -> chance * QUIET_CHANCE }
@@ -45,7 +49,6 @@ internal class StationMemory(spec: RadioSpec) {
     private var ticket = 0
     private var turn = spec.played.size / UniversalRadio.BATCH
     private var songsChosen = spec.played.size
-    private var lastFinished: Track? = null
     private var quickSkips = 0
     private val quietUntil = HashMap<String, List<Int>>()
 
@@ -67,7 +70,6 @@ internal class StationMemory(spec: RadioSpec) {
             ticket = ++ticket,
             spec = spec,
             turn = turn,
-            lastFinished = lastFinished,
             recentlyKnown = spec.reasons.filterKeys { it !in beforeDials }.values.toList().takeLast(RECENT_MIX).map { it.known },
             quietUntil = HashMap(quietUntil),
             songsChosen = songsChosen,
@@ -85,6 +87,7 @@ internal class StationMemory(spec: RadioSpec) {
         spec = spec.copy(
             reasons = reasons.newest(RadioSpec.MAX_REASONS),
             played = (spec.played + chosen.flatMap { it.keys }).distinct().takeLast(RadioSpec.MAX_PLAYED),
+            dry = false,
         )
         unheard = unheard + Handover(chosen.map { Unheard(it.track.canonicalId, it.keys) })
         songsChosen += chosen.size
@@ -115,7 +118,7 @@ internal class StationMemory(spec: RadioSpec) {
             quickSkip -> react(reason, Reaction.QUICK_SKIP)
         }
         spec = spec.copy(steering = spec.steering.copy(pathWeights = spec.steering.pathWeights.relaxed()))
-        if (finished) lastFinished = event.track
+        if (finished) spec = spec.copy(lastFinished = event.track.withPersistedSourcesOnly().toPersisted(event.startedAtMs))
         if (!quickSkip) {
             quickSkips = 0
             return false
@@ -142,8 +145,14 @@ internal class StationMemory(spec: RadioSpec) {
         spec = spec.copy(steering = spec.steering.copy(pathWeights = spec.steering.pathWeights.reactedTo(reason.paths, reaction)))
     }
 
+    /** The batch found nothing the dials let through. */
+    fun ranDry(view: View): Unit = synchronized(lock) {
+        if (view.ticket == ticket) spec = spec.copy(dry = true)
+    }
+
     private fun refresh() {
         ticket++
+        spec = spec.copy(dry = false)
         refreshed = true
     }
 

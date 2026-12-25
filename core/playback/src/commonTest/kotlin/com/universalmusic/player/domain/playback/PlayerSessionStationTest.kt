@@ -543,6 +543,22 @@ class PlayerSessionStationTest {
     }
 
     @Test
+    fun aPausedQueueIsRetriedWhenItPlaysAgain() = runTest {
+        val rig = rig()
+        rig.station.fail()
+        rig.start()
+        rig.session.pauseTransport()
+        advanceTimeBy(600_000)
+        runCurrent()
+        assertEquals(1, rig.station.requests.size)
+
+        rig.station.answer("a", "b", "c")
+        rig.engine.resume() // from the notification, past the session
+        runCurrent()
+        assertEquals(listOf("seed", "a", "b", "c"), rig.titles())
+    }
+
+    @Test
     fun aQueueFilledByHandNeedsNoRetry() = runTest {
         val rig = rig()
         rig.station.fail()
@@ -565,12 +581,11 @@ class PlayerSessionStationTest {
         assertNotNull(rig.session.station.value)
         assertTrue(rig.session.canSkipNext())
 
-        rig.station.answer("a", "b", "c")
-        advanceTimeBy(15_000)
+        advanceTimeBy(600_000)
         runCurrent()
-        assertEquals(listOf("seed", "a", "b", "c"), rig.titles())
-        assertFalse(rig.session.nowPlaying.value.isPlaying, "a late batch does not start playback by itself")
+        assertEquals(2, rig.station.requests.size, "nobody is listening, so nothing is asked")
 
+        rig.station.answer("a", "b", "c")
         rig.session.playTransport()
         runCurrent()
         assertEquals("a", rig.title())
@@ -645,6 +660,22 @@ class PlayerSessionStationTest {
         assertEquals("seed", rig.title(), "during an outage the queue loops as Repeat All asks")
         assertTrue(rig.session.nowPlaying.value.isPlaying)
         assertNotNull(rig.session.station.value)
+    }
+
+    @Test
+    fun repeatAllPreparesNoGaplessLoopWhileABatchIsOnItsWay() = runTest {
+        val rig = gaplessRig()
+        rig.session.setRepeat(RepeatMode.ALL)
+        rig.session.play(listOf(song("one"), song("two")), startIndex = 1, continuation = rig.station.also { it.answer("a", "b", "c") })
+        runCurrent()
+        assertNotNull(rig.engine.prepared)
+        rig.station.answer()
+
+        rig.session.refreshStation()
+        runCurrent()
+
+        assertEquals(listOf("one", "two"), rig.titles())
+        assertNull(rig.engine.prepared, "the queue must not loop past the songs being looked for")
     }
 
     @Test

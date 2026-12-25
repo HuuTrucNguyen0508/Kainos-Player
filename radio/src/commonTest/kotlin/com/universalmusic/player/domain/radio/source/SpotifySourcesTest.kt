@@ -99,6 +99,26 @@ class SpotifyTrackFinderTest {
     }
 
     @Test
+    fun withoutTheMappingAMissedIsrcIsSearchedByNameAndNeverKeptAsAMiss() = runTest {
+        val rig = SpotifyRig(this, mapping = null)
+        val file = AskedSong.of(localSong(isrc = "GBBBM8400003"))
+        assertFailsWith<RadioLookupException> { rig.finder.find(file) }
+        assertEquals(listOf("isrc:GBBBM8400003", "track:\"Careless Whisper\" artist:\"George Michael\""), rig.queries)
+
+        rig.results = { listOf(spotify("reissue")) }
+        assertEquals("spotify:reissue", rig.finder.find(file)?.canonicalId)
+    }
+
+    @Test
+    fun anUnreachableListenBrainzLeavesTheSearch() = runTest {
+        val rig = SpotifyRig(this, mapped())
+        val offline = RadioLookupRig(this) { throw IllegalStateException("connection refused") }
+        rig.results = { listOf(spotify("single")) }
+
+        assertEquals("spotify:single", rig.finder(offline.lookups).find(SONG)?.canonicalId)
+    }
+
+    @Test
     fun aRateLimitClosesTheSearchForTenMinutes() = runTest {
         val rig = SpotifyRig(this, mapped())
         rig.results = { throw ProviderRateLimitedException("429", 5_000) }

@@ -125,7 +125,13 @@ class RadioLookups(
         pace.awaitTurn()
         // Not HttpTimeout: the app's client is shared and allows 30 s, longer than a lane has.
         val body = withTimeoutOrNull(REQUEST_TIMEOUT_MS) {
-            val response = request()
+            val response = try {
+                request()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                throw RadioLookupException("$host could not be reached: ${failure::class.simpleName}")
+            }
             if (!response.status.isSuccess()) {
                 response.askedPauseMs(clock())?.let(pace::closeFor)
                 throw RadioLookupException("$host answered HTTP ${response.status.value}")

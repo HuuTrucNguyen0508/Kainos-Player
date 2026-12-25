@@ -75,6 +75,10 @@ data class RadioSpec(
     val queued: List<String> = emptyList(),
     /** The current entry was over when nothing followed it yet: Play goes on instead of replaying it. */
     val awaiting: Boolean = false,
+    /** The last station song heard to its end; the station goes on from it when its seeds run dry. */
+    val lastFinished: PersistedTrack? = null,
+    /** The last batch found nothing the familiarity dial lets through; another setting may. */
+    val dry: Boolean = false,
 ) {
     companion object {
         const val MAX_REASONS = 60

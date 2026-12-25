@@ -50,6 +50,8 @@ internal class QueueRefiller(
     private val scope: CoroutineScope,
     private val sessionContext: CoroutineContext,
     private val workContext: CoroutineContext,
+    /** False while playback rests: nobody hears the next song then, so a failed batch is not chased. */
+    private val isWanted: () -> Boolean,
     /** Records the queue or continuation change; the saved session must not keep a finished radio. */
     private val onChanged: () -> Unit,
 ) {
@@ -75,6 +77,9 @@ internal class QueueRefiller(
         }
     private var refill: Job? = null
     private var retry: Job? = null
+
+    /** A retry came due while playback rested. */
+    private var retryOwed = false
     private var failures = 0
     private var outcome = RefillOutcome.FAILED
 
@@ -161,6 +166,11 @@ internal class QueueRefiller(
         refillTail()
     }
 
+    /** Playback goes on: catches up on a retry that was not worth making while it rested. */
+    fun onPlaying() {
+        if (retryOwed) refillIfLow()
+    }
+
     /** True when a batch is on its way; [ask] starts a request when none is, without waiting for a retry. */
     fun expectBatch(ask: Boolean): Boolean = refill?.isActive == true || (ask && refillTail())
 
@@ -181,6 +191,7 @@ internal class QueueRefiller(
         refill?.cancel()
         retry?.cancel()
         retry = null
+        retryOwed = false
         failures = 0
         outcome = RefillOutcome.FAILED
     }
@@ -192,6 +203,7 @@ internal class QueueRefiller(
         val turn = asking
         retry?.cancel()
         retry = null
+        retryOwed = false
         refill = scope.launch(sessionContext) {
             val result = turn.withLock { fill(source, asked) }
             if (asked != revision) return@launch
@@ -220,6 +232,8 @@ internal class QueueRefiller(
                 throw cancelled
             } catch (error: Exception) {
                 trace("continuation failed: ${error.message}")
+                // It may have something to say about why; there is no song in it the queue lacks.
+                if (asked == revision) publishStation()
                 return RefillOutcome.FAILED
             }
             if (asked != revision) {
@@ -266,7 +280,7 @@ internal class QueueRefiller(
             delay(waitMs)
             // Cleared first: the refill cancels a pending retry, which must not be this running one.
             retry = null
-            refillIfLow()
+            if (isWanted()) refillIfLow() else retryOwed = true
         }
     }
 

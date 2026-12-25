@@ -183,6 +183,8 @@ async fn fetch_playlist(
 
     let mut tracks = Vec::new();
     let mut requests = 0;
+    let mut failed = 0;
+    let mut last_error = String::new();
     for track_uri in plist.tracks() {
         if requests >= max_tracks {
             break;
@@ -198,7 +200,11 @@ async fn fetch_playlist(
         requests += 1;
         let track = match Track::get(session, track_uri).await {
             Ok(t) => t,
-            Err(_) => continue,
+            Err(e) => {
+                failed += 1;
+                last_error = e.to_string();
+                continue;
+            }
         };
         tracks.push(OutTrack {
             id,
@@ -213,6 +219,12 @@ async fn fetch_playlist(
                 .and_then(|image| image.id.to_base16().ok())
                 .map(|hex| format!("https://i.scdn.co/image/{hex}")),
         });
+    }
+
+    // A dropped session or a rate limit fails most reads. The app keeps a radio for days, so that
+    // must not pass for a short playlist; a few songs Spotify no longer has may be missing.
+    if failed * 2 > requests {
+        return Err(format!("{failed} of {requests} songs could not be read: {last_error}"));
     }
 
     Ok(OutPlaylist {

@@ -187,6 +187,14 @@ internal class CollectionPresenter(
         }
     }
 
+    /** A station takes a few seeds, so the songs already here will do; only an empty page loads its first ones. */
+    fun startRadio(onReady: (List<Track>) -> Unit) {
+        scope.launch {
+            if (state.value.tracks.isEmpty() && source is CollectionSource.Paged) fetchNext(source)
+            state.value.tracks.takeIf { it.isNotEmpty() }?.let(onReady)
+        }
+    }
+
     private fun editorFor(ids: List<String>): PlaylistEditor? =
         editor?.takeIf { state.value.entryIds == ids && it.currentIds() == ids }
 

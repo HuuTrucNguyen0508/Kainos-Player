@@ -97,6 +97,38 @@ class UniversalRadioTest {
     }
 
     @Test
+    fun songsNobodyHasDoNotHideTheDeeperOnes() = runTest {
+        val shop = Shop { !it.title.startsWith("rare") }
+        val lane = Lane(RadioLane.YOUTUBE) { suggestions("rare", 30) + suggestions("common", 20) }
+        val radio = radio(sources = listOf(lane), finders = listOf(shop))
+        // Twelve requests a batch: the first two only learn what is missing.
+        repeat(2) { assertRetries(radio) }
+        assertEquals(3, radio.nextBatch(queueOf(seedSong)).size)
+    }
+
+    @Test
+    fun aDialThatLeavesNothingKeepsTheStationForAnotherSetting() = runTest {
+        val radio = radio(stationOf(seedSong, dials = RadioDials(RadioFamiliarity.MINE)), listOf(Lane(RadioLane.YOUTUBE) { suggestions("yt", 10) }))
+        assertRetries(radio)
+        assertTrue(radio.station.dry)
+        radio.setDials(RadioDials())
+        assertFalse(radio.station.dry)
+        assertEquals(3, radio.nextBatch(queueOf(seedSong)).size)
+    }
+
+    @Test
+    fun aRestoredStationGoesOnFromTheSongItLastFinished() = runTest {
+        val heard = song("spotify:heard", "Heard", "Somebody")
+        val lane = Lane(RadioLane.YOUTUBE) { if (it.canonicalId == heard.canonicalId) suggestions("next", 10) else listOf(suggested("Heard", "Somebody", track = heard)) }
+        val before = radio(sources = listOf(lane))
+        assertEquals(listOf(heard.canonicalId), before.nextBatch(queueOf(seedSong)).map { it.canonicalId })
+        before.steer(finished(heard))
+
+        val after = radio(before.station, sources = listOf(lane))
+        assertEquals(3, after.nextBatch(queueOf(song("local:mine", "Mine", "Me"))).size)
+    }
+
+    @Test
     fun aMissIsRememberedAndAFailureIsNot() = runTest {
         var down = true
         val misses = Shop { it.title != "yt song 1" }

@@ -20,6 +20,8 @@ internal class RadioBindings(
     val waveformOf: (String) -> Flow<Waveform?>,
     val listeningSittings: suspend () -> List<ListeningSitting>,
     val loadPaused: (List<Track>) -> Unit,
+    /** Outlives Home, so coming back to it finds the Rewind row in place instead of pushed in a moment later. */
+    val rewind: RewindPresenter? = null,
 )
 
 internal val LocalRadioBindings = staticCompositionLocalOf<RadioBindings?> { null }

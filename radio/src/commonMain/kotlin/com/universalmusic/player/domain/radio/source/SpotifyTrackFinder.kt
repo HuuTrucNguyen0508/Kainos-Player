@@ -39,7 +39,7 @@ class SpotifyTrackFinder(
         candidate.track?.takeIf { it.isPlayableOnSpotify } ?: find(AskedSong.of(candidate))
 
     internal suspend fun find(song: AskedSong): Track? {
-        if (!song.isAskable) return null
+        if (song.isrc == null && song.readings.isEmpty()) return null
         requireAvailable()
         return lookups.remembered("spotify-song:${song.cacheKey}", PersistedTrack.serializer()) {
             locate(song)?.toPersisted(lookups.clock())
@@ -52,7 +52,15 @@ class SpotifyTrackFinder(
 
     private suspend fun locate(song: AskedSong): Track? {
         var unanswered: Exception? = null
-        for (id in mappedIds(song)) {
+        val ids = try {
+            mappedIds(song)
+        } catch (failure: RadioLookupException) {
+            unanswered = failure
+            emptyList()
+        }
+        // Without the mapping an ISRC alone is not enough: Spotify may list the song under a reissue's.
+        val queries = queries(song).let { if (unanswered == null) it.take(1) else it }
+        for (id in ids) {
             try {
                 val track = askSpotify { getTrack(id) }
                 if (track != null && song.accepts(track)) return track
@@ -64,8 +72,8 @@ class SpotifyTrackFinder(
             }
         }
         if (lookups.clock() < searchClosedUntilMs) throw RadioLookupException("Spotify search rests after a rate limit")
-        askSpotify { search(searchQuery(song)) }.firstOrNull { song.accepts(it) }?.let { return it }
-        // The copy may be the one Spotify did not answer for, so this is not a "not found".
+        for (query in queries) askSpotify { search(query) }.firstOrNull { song.accepts(it) }?.let { return it }
+        // The copy may be the one nobody answered for, so this is not a "not found".
         unanswered?.let { throw it }
         return null
     }
@@ -73,16 +81,11 @@ class SpotifyTrackFinder(
     private fun AskedSong.accepts(track: Track): Boolean =
         track.isPlayableOnSpotify && track.recordingFacts()?.let(::isSameAs) == true
 
-    /** Empty when ListenBrainz knows none or does not answer: the search can still tell. */
-    private suspend fun mappedIds(song: AskedSong): List<String> = try {
+    /** Empty when ListenBrainz knows none. */
+    private suspend fun mappedIds(song: AskedSong): List<String> =
         lookups.remembered("labs-spotify:${song.cacheKey}", ListSerializer(String.serializer())) {
             song.readings.firstNotNullOfOrNull { mapped(it).ifEmpty { null } }
         }.orEmpty()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: RadioLookupException) {
-        emptyList()
-    }
 
     private suspend fun mapped(reading: RecordingFacts): List<String> {
         val body = buildJsonArray {
@@ -100,11 +103,11 @@ class SpotifyTrackFinder(
             .take(MAX_IDS)
     }
 
-    private fun searchQuery(song: AskedSong): String {
-        if (song.isrc != null) return "isrc:${song.isrc}"
-        val reading = song.readings.first()
+    /** What to search for, surest first. */
+    private fun queries(song: AskedSong): List<String> {
         fun quoted(text: String) = "\"${text.replace("\"", "")}\""
-        return "track:${quoted(reading.searchTitle)} artist:${quoted(reading.searchArtist)}"
+        val byName = song.readings.firstOrNull()?.let { "track:${quoted(it.searchTitle)} artist:${quoted(it.searchArtist)}" }
+        return listOfNotNull(song.isrc?.let { "isrc:$it" }, byName)
     }
 
     private suspend fun <T> askSpotify(ask: suspend () -> T): T = try {

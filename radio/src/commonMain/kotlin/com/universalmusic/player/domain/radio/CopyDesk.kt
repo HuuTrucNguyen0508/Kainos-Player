@@ -47,6 +47,14 @@ internal class CopyDesk(
         fun readyCopy(song: StationSong): CopyResult =
             ready(song).takeIf { it.isNotEmpty() }?.let { CopyResult.Found(queued(song, it)) } ?: CopyResult.Missing
 
+        /** True when nothing was ready and every provider has already said it does not have the song. */
+        fun isNowhere(song: StationSong): Boolean = ready(song).isEmpty() && synchronized(answered) {
+            finders.indices.all { index ->
+                val question = index to song.id
+                question in answered && answered[question]?.let(::rank) == null
+            }
+        }
+
         suspend fun copyOf(song: StationSong): CopyResult {
             val ready = ready(song)
             // A lane's own YouTube copy will do, but only when nothing better exists.

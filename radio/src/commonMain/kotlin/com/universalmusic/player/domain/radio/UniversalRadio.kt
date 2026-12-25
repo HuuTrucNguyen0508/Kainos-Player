@@ -68,6 +68,11 @@ class UniversalRadio(
         if (chosen.isEmpty()) {
             ensureCurrent(view)
             if (batch.incomplete) throw StationUnavailableException("Not every source answered, and the others had no song left")
+            if (view.spec.dials.familiarity != RadioFamiliarity.MIXED) {
+                // Not the end: the listener can still turn the dial back.
+                memory.ranDry(view)
+                throw StationUnavailableException("No song left that is ${view.spec.dials.familiarity}")
+            }
             trace("station finished: every source answered and nothing is left")
             return emptyList()
         }
@@ -160,7 +165,7 @@ class UniversalRadio(
             val deepest = answers.songs.values.maxOfOrNull { it.size } ?: 0
             var widen = 1
             while (true) {
-                val pool = fusion.fuse(seeds, answers.songs, widen).filter(::isFresh).mapNotNull(::classify)
+                val pool = fusion.fuse(seeds, answers.songs, widen).filter(::isFresh).filterNot(lookups::isNowhere).mapNotNull(::classify)
                 if (eligible(pool) >= RUNNING_SHORT || widen * tuning.deezerDepth >= deepest) return pool.also { poolSize = it.size }
                 widen *= 2
             }

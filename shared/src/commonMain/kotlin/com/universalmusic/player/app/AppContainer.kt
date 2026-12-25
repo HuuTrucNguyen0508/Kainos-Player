@@ -503,7 +503,8 @@ class AppContainer(
         val signedIn = { spotify.state.value.let { it != ProviderState.AUTH_REQUIRED && it != ProviderState.NOT_CONFIGURED } }
         val spotifyFinder = SpotifyTrackFinder(
             lookups,
-            isAvailable = { spotify.state.value == ProviderState.AVAILABLE },
+            // Not AVAILABLE: that comes from one check at launch, which a dead spot fails for good.
+            isAvailable = signedIn,
             getTrack = { spotify.getTrack(it) },
             search = { spotify.search(it).tracks },
         )

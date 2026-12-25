@@ -59,11 +59,8 @@ internal fun HomeScreen(
     val scope = rememberCoroutineScope()
     val presenter = remember(container) { HomePresenter.from(container, scope) }
     val bindings = LocalRadioBindings.current
-    val rewind = remember(container, bindings) {
-        bindings?.let { RewindPresenter(container.listeningHistory.history, it.listeningSittings, scope) }
-    }
     LaunchedEffect(container) { container.recheckSourceTools() }
-    HomeContent(presenter, onPlayTracks, onOpenNowPlaying, onOpenSettings, onOpenSearch, onOpenLibrary, playerPaneVisible, trackActions, rewind)
+    HomeContent(presenter, onPlayTracks, onOpenNowPlaying, onOpenSettings, onOpenSearch, onOpenLibrary, playerPaneVisible, trackActions, bindings?.rewind)
 }
 
 @Composable

@@ -59,8 +59,14 @@ internal fun StationFooter(
             Icon(Icons.Default.Radio, null, Modifier.size(22.dp), tint = scheme.primary)
             Column(Modifier.weight(1f)) {
                 Text(station.spec.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (station.updating) {
-                    Text("Finding songs…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                val note = when {
+                    station.updating -> "Finding songs…"
+                    !station.spec.dry -> null
+                    station.dials.familiarity == RadioFamiliarity.MINE -> "No more matches in My music"
+                    else -> "No more songs that are new to you"
+                }
+                if (note != null) {
+                    Text(note, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
             }

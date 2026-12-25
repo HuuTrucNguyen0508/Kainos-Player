@@ -276,7 +276,7 @@ internal fun CollectionScreen(
                         onPlay = { presenter.play(0, shuffle = false, onPlay) },
                         onShuffle = { presenter.play(0, shuffle = true, onPlay) },
                         onRadio = if (state.tracks.any(trackActions::canStartRadio)) {
-                            { presenter.play(0, false) { tracks, _, _ -> trackActions.startRadio(tracks, header.title) } }
+                            { presenter.startRadio { tracks -> trackActions.startRadio(tracks, header.title) } }
                         } else null,
                         onOpen = onOpen,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),

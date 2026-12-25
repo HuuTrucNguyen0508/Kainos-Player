@@ -49,9 +49,9 @@ internal class StationPresenter(
             // batch may wait for the next track, so don't leave a permanent busy indicator.
             withTimeoutOrNull(30_000) {
                 combine(station, queue) { spec, playback ->
-                    spec == null || spec.id != id || (spec.dials == dials && playback.upcoming.any {
+                    spec == null || spec.id != id || (spec.dials == dials && (spec.dry || playback.upcoming.any {
                         it.id !in before && it.track.canonicalId in spec.reasons
-                    })
+                    }))
                 }.first { it }
             }
             pending.value = null
