@@ -106,6 +106,19 @@ class CollectionPresenterTest {
     }
 
     @Test
+    fun aRadioStartsFromTheSongsAlreadyLoadedWithoutReadingTheRest() = runTest {
+        val pages = FakePages(mutableMapOf(null to PlaylistTracksPage(songs("One", "Two"), next = "50", total = 1_000)))
+        val stack = searchWith(pages)
+        stack.openFresh(CollectionRef.ProviderPlaylist(playlist))
+        runCurrent()
+        var seeds = emptyList<Track>()
+        stack.top!!.presenter.startRadio { seeds = it }
+        runCurrent()
+        assertEquals(listOf("One", "Two"), seeds.map { it.title })
+        assertEquals(listOf("mix@first"), pages.requested)
+    }
+
+    @Test
     fun openingLoadsTheFirstPageAndLoadMoreAppendsTheNext() = runTest {
         val pages = FakePages(
             mutableMapOf(

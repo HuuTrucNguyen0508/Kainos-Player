@@ -914,7 +914,8 @@ class PlayerSession(
     }
 
     /** A station always has a next song to offer: at the end of the queue, Next asks it for one. */
-    fun canSkipNext(): Boolean = queue.nextIndex(respectRepeatOne = false) != null || refiller.station.value != null
+    fun canSkipNext(): Boolean = queue.nextIndex(respectRepeatOne = false) != null ||
+        refiller.station.value?.dry == false
 
     fun toggleShuffle() = onSession { setShuffleNow(!queue.queue.value.shuffle) }
 

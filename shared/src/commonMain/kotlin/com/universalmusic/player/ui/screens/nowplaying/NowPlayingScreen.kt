@@ -71,6 +71,8 @@ import com.universalmusic.player.ui.components.skinGround
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.Skin
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
@@ -94,7 +96,9 @@ fun NowPlayingScreen(
     val remote by container.remoteControl.state.collectAsState()
     val remoteDevice = remote.selected
     // Read only so that Next follows a station that starts or ends without a queue change.
-    val station by container.player.station.collectAsState()
+    val station by remember(container) {
+        container.player.station.map { it?.id to it?.dry }.distinctUntilChanged()
+    }.collectAsState(null)
     val track = ui.now.track
     // Identity stays fixed across metadata/artwork refresh for the same queue entry.
     val trackIdentity = ui.trackIdentity
@@ -179,7 +183,7 @@ fun NowPlayingScreen(
                     onPrevious = presenter::skipToPrevious,
                     onTogglePlayPause = presenter::togglePlayPause,
                     onNext = presenter::skipToNext,
-                    canSkipNext = remember(station?.id) { { presenter.canSkipNext() } },
+                    canSkipNext = remember(station) { { presenter.canSkipNext() } },
                     onToggleFavorite = { track?.let(presenter::toggleFavorite) },
                     onCycleRepeat = presenter::cycleRepeat,
                     onToggleShuffle = presenter::toggleShuffle,

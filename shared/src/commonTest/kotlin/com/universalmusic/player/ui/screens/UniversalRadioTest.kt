@@ -79,6 +79,16 @@ class UniversalRadioTest {
         assertNull(presenter.state.value)
     }
 
+    @Test fun aDialThatFindsNothingStopsTheSearchNoteAndKeepsTheFooter() = runTest {
+        val presenter = StationPresenter(station, queue, {}, backgroundScope)
+        presenter.change(spec.id) { it.copy(familiarity = RadioFamiliarity.MINE) }
+        runCurrent()
+        station.value = spec.copy(dials = RadioDials(RadioFamiliarity.MINE), dry = true)
+        runCurrent()
+        assertFalse(presenter.state.value!!.updating)
+        assertTrue(presenter.state.value!!.spec.dry)
+    }
+
     @Test fun aFailedRefillDoesNotLeaveTheNextStationBusy() = runTest {
         val presenter = StationPresenter(station, queue, {}, backgroundScope)
         presenter.change(spec.id) { it.copy(distance = RadioDistance.CLOSE) }

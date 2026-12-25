@@ -482,6 +482,17 @@ class PlayerSessionStationTest {
         assertEquals(1, rig.station.requests.size)
     }
 
+    @Test
+    fun aDryStationOffersNoNextAtTheEnd() = runTest {
+        val rig = rig()
+        rig.station.answer().completeExceptionally(IllegalStateException("nothing under this dial"))
+        rig.station.station = rig.station.station.copy(dry = true)
+        rig.start()
+        assertTrue(rig.session.station.value!!.dry)
+        assertFalse(rig.session.canSkipNext())
+        assertTrue(rig.session.nowPlaying.value.isPlaying)
+    }
+
     // Outages
 
     @Test
