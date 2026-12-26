@@ -114,6 +114,7 @@ internal fun HomeContent(
         // The hero shares its row with the library card (and Discover when present).
         val heroShare = if (layout.cardsInRow) 1.25f / (if (ui.loadedDiscover != null) 3.25f else 2.25f) else 1f
         val heroStacked = layout.start * heroShare < 440.dp
+        val compactActions = maxWidth < 600.dp
 
         val tide = com.universalmusic.player.ui.theme.isTidelight()
         val openRewind: (() -> Unit)? = if (trackActions != null && history.isNotEmpty()) {
@@ -166,6 +167,7 @@ internal fun HomeContent(
                 FavoritesHero(
                     favorites = ui.favorites,
                     stacked = heroStacked,
+                    compactActions = compactActions,
                     onPlay = { presenter.playFavorites(onOpenNowPlaying = onOpenNowPlaying) },
                     onShuffle = { presenter.playFavorites(shuffle = true, onOpenNowPlaying = onOpenNowPlaying) },
                     modifier = m,

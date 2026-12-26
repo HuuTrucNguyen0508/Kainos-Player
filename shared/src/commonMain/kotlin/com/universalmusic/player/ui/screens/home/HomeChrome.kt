@@ -65,6 +65,7 @@ internal fun FavoritesHero(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
+    compactActions: Boolean = false,
 ) {
     val buttonShape = if (isNyx() || LocalSkinTokens.current.skin.stillwater != null) {
         MaterialTheme.shapes.medium
@@ -85,7 +86,7 @@ internal fun FavoritesHero(
     }
     if (com.universalmusic.player.ui.theme.isTidelight()) {
         // At larger type sizes give the actions their own wrapping line below the summary.
-        val labelled = !stacked || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+        val labelled = !compactActions || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
         TideFavorites(favorites, onPlay, onShuffle, modifier, if (labelled) actions else null)
         return
     }
