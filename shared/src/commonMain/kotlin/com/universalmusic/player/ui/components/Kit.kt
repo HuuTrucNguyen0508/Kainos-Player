@@ -510,8 +510,8 @@ fun KainosChip(
             .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             val ink = if (selected) scheme.onPrimary else scheme.onSurface
             Row(Modifier.background(if (selected) scheme.primary else scheme.surfaceVariant, tokens.rounding.full)
-                .padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                .padding(horizontal = 7.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 val icon = if (selected) Icons.Default.Check else leadingIcon
                 if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = ink)
                 Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
@@ -572,7 +572,10 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
             for (i in 3..14) drawCircle(Color.White.copy(alpha = .09f), size.minDimension * i / 15,
                 center, style = Stroke(size.minDimension / 110f))
         }, contentAlignment = Alignment.Center) {
-            val size = with(LocalDensity.current) { (minOf(maxWidth, maxHeight) * .52f).toSp() }
+            // A compressed or fully clipped shelf can give the tile zero height.
+            if (constraints.maxWidth == 0 || constraints.maxHeight == 0) return@BoxWithConstraints
+            val edge = minOf(maxWidth, maxHeight, 320.dp)
+            val size = with(LocalDensity.current) { (edge * .52f).toSp() }
             Text(initial, style = MaterialTheme.typography.displaySmall.copy(fontSize = size, lineHeight = size),
                 color = Color.White)
         }

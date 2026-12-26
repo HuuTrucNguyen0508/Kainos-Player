@@ -24,6 +24,7 @@ import com.universalmusic.player.ui.components.LocalPlayingId
 import com.universalmusic.player.ui.components.TideCurve
 import com.universalmusic.player.ui.components.tideShade
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -514,7 +515,7 @@ private fun CollectionHeaderSlip(
                         header.byline?.let { byline ->
                             val link = header.bylineRef
                             Box(Modifier.then(if (link == null) Modifier else Modifier.clickable { onOpen(link) })
-                                .heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterStart) {
                                 Text(byline, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
