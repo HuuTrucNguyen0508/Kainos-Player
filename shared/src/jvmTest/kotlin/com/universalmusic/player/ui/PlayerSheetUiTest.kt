@@ -721,6 +721,7 @@ class PlayerSheetUiTest {
 
     @Test fun landscapeKeepsBothBarsAndPlayableRows() = landscape(SkinChoice.FOLIO, 1f)
     @Test fun largeLandscape() = landscape(SkinChoice.FOLIO, 2f)
+    @Test fun tidelightLandscape() = landscape(SkinChoice.TIDELIGHT, 1.3f)
     @Test fun largeNyxLandscape() = landscape(SkinChoice.NYX, 2f)
 
     private fun landscape(skin: SkinChoice, scale: Float) = runDesktopComposeUiTest(width = 914, height = 412) {
@@ -793,7 +794,8 @@ class PlayerSheetUiTest {
         mainClock.advanceTimeBy(600)
         onNodeWithText("Favorites only").assertIsDisplayed()
         // At double font scale the expanded header can fill the short viewport.
-        if (scale > 1f) {
+        // At 1.3x the first row must already be visible. A fling here would scroll past it.
+        if (scale >= 2f) {
             onRoot().performTouchInput { swipe(Offset(400f, 200f), Offset(400f, 25f)) }
             mainClock.advanceTimeBy(600)
         }

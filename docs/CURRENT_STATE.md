@@ -2,6 +2,10 @@
 
 What the app does today, what it does not do, and how each claim was checked. Updated 2026-11-28 for `main` at `d003e46` (release `linux-android-2026-11-28`); the per-track equalizer entries were added 2026-12-07 on branch `t3/per-track-equalizer`. The Home sync server hub entries were added 2026-12-21 on branch `feat/server-hub`. This page is also the handover: owner decisions, logs and the checks are at the end. Dated history lives in git, review reports in `docs/reviews/`, and old handovers in `docs/handovers/`.
 
+## Tidelight · 2026-12-26
+
+Android's Platform default now opens Tidelight. Choose Folio in Settings → Appearance to return to the previous design. The player, Home and collection pages share the cover colour and a drawn sunset for missing or small artwork. No database migration or playback change is required. The [screen checklist and render guide](design/phone-2026-12/tidelight-implementation.md) cover the headless checks. **Not yet checked on the phone.**
+
 ## Android polish candidate · 2026-12-16
 
 The local candidate adds a draggable Now Playing sheet, swipe-to-skip, predictive
