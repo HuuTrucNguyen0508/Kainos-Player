@@ -647,7 +647,9 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
 fun AccentBadge(text: String, slot: AccentSlot, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
-    val container = palette.accentContainer(slot)
+    // Tidelight has no purple or grey of its own; quality keeps its coded hues.
+    val tide = tokens.skin == Skin.TIDELIGHT && (slot == AccentSlot.Purple || slot == AccentSlot.Gray)
+    val container = if (tide) palette.scheme.surfaceVariant else palette.accentContainer(slot)
     Row(
         modifier.widthIn(min = 0.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(tokens.rounding.small))
@@ -657,7 +659,7 @@ fun AccentBadge(text: String, slot: AccentSlot, modifier: Modifier = Modifier, i
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // Frost has no hue for the slot to echo, so the label takes the muted ink rather than a third grey.
-        val ink = if (tokens.skin == Skin.FROST) MaterialTheme.colorScheme.onSurfaceVariant
+        val ink = if (tide || tokens.skin == Skin.FROST) MaterialTheme.colorScheme.onSurfaceVariant
             else palette.accent(slot, AccentUse.Text, container)
         icon?.let { Icon(it, null, Modifier.size(14.dp), tint = ink) }
         Text(text, style = MaterialTheme.typography.labelSmall, color = ink, maxLines = 1)

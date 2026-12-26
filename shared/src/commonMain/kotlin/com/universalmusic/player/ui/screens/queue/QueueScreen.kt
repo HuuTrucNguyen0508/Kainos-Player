@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -57,13 +58,14 @@ fun QueueScreen(
     /** Desktop keeps its direct remove button beside the shared menu and handle. */
     dense: Boolean = false,
     visible: Boolean = true,
+    fullScreen: Boolean = false,
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val bindings = LocalRadioBindings.current
     val presenter = remember(container, bindings) { QueuePresenter.from(container, scope, bindings) }
     val trackActions = LocalTrackActions.current ?: remember(container) { TrackActionsPresenter.from(container) }
-    QueueContent(presenter, trackActions, dense, visible, onClose)
+    QueueContent(presenter, trackActions, dense, visible, fullScreen, onClose)
 }
 
 private fun QueueEdit.message() = when (this) {
@@ -78,6 +80,7 @@ internal fun QueueContent(
     trackActions: TrackActionsPresenter,
     dense: Boolean,
     visible: Boolean = true,
+    fullScreen: Boolean = false,
     onClose: () -> Unit,
 ) {
     val state = presenter.state.collectAsState().value
@@ -94,7 +97,7 @@ internal fun QueueContent(
     val undo by presenter.undoableEdit.collectAsState()
     val tide = com.universalmusic.player.ui.theme.isTidelight()
     val playing = queue.current != null
-    Column(Modifier.fillMaxSize().skinGround().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (tide) 0.dp else 16.dp)) {
+    Column(Modifier.fillMaxSize().skinGround().then(if (tide && fullScreen) Modifier.safeDrawingPadding() else Modifier).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (tide) 0.dp else 16.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -213,7 +216,9 @@ internal fun QueueContent(
                             val item = preview(row)
                             QueueEntry(
                                 item, row.position, state, edits, dense, presenter, trackActions,
-                                reasons?.get(item.track.canonicalId)?.line(compact = true),
+                                reasons?.get(item.track.canonicalId)?.line(compact = true)
+                                    // The radio icon already says it, and the phone row has no room for the word.
+                                    ?.let { if (tide) it.removeSuffix(" radio") else it },
                             )
                         }
                     }

@@ -567,7 +567,7 @@ private fun AppContent(
         onBack = { handleSystemBack() },
         canGoBack = canGoBack,
         player = { NowPlayingScreen(container, onOpenQueue = ::openQueue, onClose = { setPlayerOpen(false) }) },
-        queue = { QueueScreen(container, visible = navigation?.queueVisible != false) { showQueue = false } },
+        queue = { QueueScreen(container, visible = navigation?.queueVisible != false, fullScreen = true) { showQueue = false } },
         actions = trackActions,
         contentInsets = if (sheet == null && !desktop && showNowPlaying && !showQueue) {
             WindowInsets(0, 0, 0, 0)
@@ -900,7 +900,7 @@ internal fun AppScaffold(
                 placed = overlay,
             ) {
                 SkinPane(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { queue() }
+                    Box(Modifier.fillMaxSize().queueInsets()) { queue() }
                 }
             }
             if (overlay) TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
