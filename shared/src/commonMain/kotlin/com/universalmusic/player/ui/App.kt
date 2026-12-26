@@ -257,6 +257,9 @@ private fun AppContent(
             startStation = { seeds, title -> menuRoutes.radio(seeds, title) },
         )
     }
+    LaunchedEffect(container, trackActions) {
+        container.stationsWithoutSongs.collect(trackActions::stationFoundNothing)
+    }
     val stack = collections.stack(destination)
     val currentPages by key(stack) { stack.stack.collectAsState() }
     val focus = LocalFocusManager.current

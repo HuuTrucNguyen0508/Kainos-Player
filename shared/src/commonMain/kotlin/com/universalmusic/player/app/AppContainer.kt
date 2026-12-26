@@ -177,6 +177,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -658,6 +659,9 @@ class AppContainer(
      */
     fun startStation(seeds: List<Track>, title: String? = null): Boolean =
         stations.start(seeds.map(radioLibrary::withIsrc), title)
+
+    /** Titles of stations that found no song at all. */
+    val stationsWithoutSongs: SharedFlow<String> get() = stations.nothingFound
 
     fun setStationDials(dials: RadioDials) = stations.setDials(dials)
 

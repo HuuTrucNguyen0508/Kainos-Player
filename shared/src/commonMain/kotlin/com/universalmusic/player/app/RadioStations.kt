@@ -19,6 +19,9 @@ import com.universalmusic.player.domain.radio.RadioTrackFinder
 import com.universalmusic.player.domain.radio.SoundSource
 import com.universalmusic.player.domain.radio.UniversalRadio
 import com.universalmusic.player.domain.radio.newStation
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlin.concurrent.Volatile
 
 /**
@@ -37,6 +40,11 @@ internal class RadioStations(
     @Volatile
     private var latest: UniversalRadio? = null
 
+    private val _nothingFound = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /** Titles of stations that ended without a single song, which the queue alone would not show. */
+    val nothingFound: SharedFlow<String> = _nothingFound.asSharedFlow()
+
     private val live: UniversalRadio?
         get() = latest?.takeIf { it.station.id == player().station.value?.id }
 
@@ -48,6 +56,7 @@ internal class RadioStations(
         library = library,
         clock = clock,
         forcedProvider = forcedProvider,
+        onNothingFound = { ended -> if (latest?.station?.id == ended.id) _nothingFound.tryEmit(ended.title) },
     ).also { latest = it }
 
     /**

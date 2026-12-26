@@ -36,6 +36,8 @@ class UniversalRadio(
     private val trace: (String) -> Unit = { PlaybackTrace.log("Radio", it) },
     /** The only provider the listener allows in settings; null when any will do. */
     private val forcedProvider: () -> ProviderId? = { null },
+    /** The station ended without ever finding a song, so the listener heard nothing of it. */
+    private val onNothingFound: (RadioSpec) -> Unit = {},
 ) : QueueContinuation {
     private val memory = StationMemory(spec)
     private val lanes = LaneDesk(sources, trace)
@@ -74,6 +76,7 @@ class UniversalRadio(
                 throw StationUnavailableException("No song left that is ${view.spec.dials.familiarity}")
             }
             trace("station finished: every source answered and nothing is left")
+            if (view.spec.played.isEmpty()) onNothingFound(view.spec)
             return emptyList()
         }
         if (!memory.commit(view, chosen)) overtaken()

@@ -118,6 +118,9 @@ internal class TrackActionsPresenter(
         announce("Radio from ${title ?: seeds.first().title}")
     }
 
+    /** The station of [title] ended before its first song. */
+    fun stationFoundNothing(title: String) = announce("Found no songs like $title")
+
     fun saveSitting(title: String, tracks: List<Track>) {
         val saved = createPlaylistWith(title, tracks)
         announce("Saved “${saved.title}”")

@@ -31,7 +31,10 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -89,6 +92,25 @@ class RadioStationsTest {
     }
 
     @Test
+    fun aStationThatNeverFindsASongSaysSoAndOneThatRunsOutDoesNot() = runTest {
+        fun said(picks: Int): List<String> {
+            val rig = Rig(this) { if (it.title == "seed") picks else 0 }
+            val titles = mutableListOf<String>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { rig.stations.nothingFound.toList(titles) }
+            rig.stations.start(listOf(song("seed")), null)
+            runCurrent()
+            assertEquals(picks, rig.player.queueState.value.upcoming.size)
+            // The station is asked again only once a song has moved on.
+            if (picks > 0) rig.player.skipToNext()
+            runCurrent()
+            assertNull(rig.player.station.value)
+            return titles
+        }
+        assertEquals(listOf("seed"), said(picks = 0))
+        assertEquals(emptyList(), said(picks = 2))
+    }
+
+    @Test
     fun aLaneWithoutAnAccountHasNothingRatherThanFailing() = runTest {
         val offline = object : RadioSource {
             override val lane = RadioLane.SPOTIFY
@@ -123,12 +145,12 @@ class RadioStationsTest {
         assertNotSame(first, view.read())
     }
 
-    private class Rig(scope: TestScope) {
+    private class Rig(scope: TestScope, picks: (Track) -> Int = { 30 }) {
         val player: PlayerSession = PlayerSession(SilentEngine(), DefaultSourceResolver(), scope.backgroundScope, clock = { 0 })
         val stations = RadioStations(
             online = listOf(object : RadioSource {
                 override val lane = RadioLane.YOUTUBE
-                override suspend fun similarTo(seed: Track) = (1..30).map { n ->
+                override suspend fun similarTo(seed: Track) = (1..picks(seed)).map { n ->
                     song("Pick $n of ${seed.title}").let { RadioCandidate(it.title, listOf(it.artists.first().name), it.durationMs, track = it) }
                 }
             }),
