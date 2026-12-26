@@ -4,7 +4,7 @@ What the app does today, what it does not do, and how each claim was checked. Up
 
 ## Tidelight · 2026-12-26
 
-Android's Platform default now opens Tidelight. Choose Folio in Settings → Appearance to return to the previous design. The player, Home and collection pages share the cover colour and a drawn sunset for missing or small artwork. No database migration or playback change is required. The [screen checklist and render guide](design/phone-2026-12/tidelight-implementation.md) cover the headless checks. **Not yet checked on the phone.**
+Android's Platform default now opens Tidelight. Choose Folio in Settings → Appearance to return to the previous design. The player, Home and collection pages share the cover colour and a drawn sunset for missing or small artwork. No database migration or playback change is required. The [screen checklist and render guide](design/phone-2026-12/tidelight-implementation.md) cover the headless checks. The default colours are the launcher's Hanami (cream and terracotta, plum and peach at night) with no pure white. Checked on the POCO F7 Ultra (HyperOS, Android 16) on 2026-12-26: Home, Library, Search, Settings and Now Playing with real covers, dragging the player open and closed, and Library scrolling (3 late frames of 820 in a debug build). HyperOS drew the variable Kainos Sans at one weight, so Tidelight ships a static cut per weight. TalkBack, landscape and three-button navigation are still unchecked there.
 
 ## Android polish candidate · 2026-12-16
 

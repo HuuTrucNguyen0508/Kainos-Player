@@ -37,7 +37,7 @@ internal fun tidelightPalette(tint: FolioTint, dark: Boolean): KainosPalette {
     val wash = if (hanami) {
         if (dark) Color(0xFF433A56) else Color(0xFFF6DDD0)
     } else lerp(ground, hue, if (dark) .085f else .17f)
-    val soft = if (hanami) (if (dark) Color(0xFF302C49) else Color(0xFFF5E7D8)) else lerp(ground, ink, if (dark) .035f else .105f)
+    val soft = if (hanami) (if (dark) Color(0xFF302C49) else Color(0xFFEFDCCB)) else lerp(ground, ink, if (dark) .035f else .105f)
     // Labels sit on both the selected wash and the quiet fill, so they must read on either.
     fun readable(color: Color) = contrastingColor(contrastingColor(color, wash, ink, 4.6), soft, ink, 4.6)
     val primary = readable(hue)
