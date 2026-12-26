@@ -45,7 +45,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalCoroutinesApi::class, ExperimentalTestApi::class)
 class TidelightGalleryTest {
     private val directory = File("build/tidelight-gallery")
     private val titles = listOf("Amber Sound", "Bloom Index", "Folding Light", "Mile Seventeen",
@@ -75,6 +75,30 @@ class TidelightGalleryTest {
         assertEquals(CoverFit.Panorama, coverFit(640, 640, 384f))
         assertEquals(CoverFit.Panorama, coverFit(544, 544, 384f))
         assertEquals(CoverFit.Framed, coverFit(300, 300, 384f))
+    }
+
+    /** The mini player owns play. The cover opens the player and the Favorites card plays on tap. */
+    @Test fun homeLeavesPlayToTheMiniPlayer() = runComposeUiTest {
+        var focus by mutableStateOf<SessionFocus>(SessionFocus.Restored(songs.first(), isPlaying = false))
+        val taps = mutableListOf<String>()
+        setContent {
+            KainosTheme(tidelightPalette(FolioTint.FOLIO, false), skinTokens(Skin.TIDELIGHT, phone = true)) {
+                Column {
+                    TideHomeHeader(focus, { taps += "open" }, { taps += "play" }, null)
+                    TideFavorites(FavoritesSummary(8, 8, 0, 0, emptyList()), { taps += "favorites" }, { taps += "shuffle" }, Modifier, null)
+                }
+            }
+        }
+        for (label in listOf("Play", "Resume", "Play favorites")) onNodeWithContentDescription(label).assertDoesNotExist()
+        onNodeWithText(songs.first().title).performClick()
+        onNodeWithText("Favorites").performClick()
+        onNodeWithContentDescription("Shuffle favorites").performClick()
+        assertEquals(listOf("open", "favorites", "shuffle"), taps)
+        // No mini player yet: the cover keeps its own button.
+        focus = SessionFocus.LastPlayed(songs.first(), songs)
+        waitForIdle()
+        onNodeWithContentDescription("Play").performClick()
+        assertEquals("play", taps.last())
     }
 
     @Test fun scrimAndAllTintVariantsMeetContrast() {
