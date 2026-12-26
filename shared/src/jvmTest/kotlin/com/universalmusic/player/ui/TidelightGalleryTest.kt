@@ -132,7 +132,7 @@ class TidelightGalleryTest {
             render(name, dark)
         }
         for (name in listOf("search", "search-empty", "settings", "appearance", "downloads", "rewind", "sitting", "artist",
-            "home-idle", "home-first", "home-wide", "player-wide", "player-small", "player-missing",
+            "home-idle", "home-first", "home-wide", "home-large", "player-wide", "player-small", "player-missing",
             "player-large", "library-large", "queue-large", "album-missing", "player-error", "playlist", "player-sleep", "player-eq", "player-menu")) render(name)
     }
 

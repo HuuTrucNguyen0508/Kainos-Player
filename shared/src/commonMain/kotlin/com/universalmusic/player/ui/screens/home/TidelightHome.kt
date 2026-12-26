@@ -85,31 +85,39 @@ internal fun TideHomeHeader(
 }
 
 @Composable
-internal fun TideFavorites(favorites: FavoritesSummary, onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier) {
+internal fun TideFavorites(
+    favorites: FavoritesSummary, onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier,
+    labelledActions: (@Composable () -> Unit)?,
+) {
     val scheme = MaterialTheme.colorScheme
     val enabled = favorites.count > 0
-    Row(modifier.background(Brush.horizontalGradient(listOf(scheme.primaryContainer, scheme.surfaceVariant)),
-        RoundedCornerShape(22.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).shadow(6.dp, RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(listOf(Color(0xFFFF895E), Color(0xFFBA164D)))),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Favorite, null, tint = Color.White)
+    Column(modifier.background(Brush.horizontalGradient(listOf(scheme.primaryContainer, scheme.surfaceVariant)),
+        RoundedCornerShape(22.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).shadow(6.dp, RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFFFF895E), Color(0xFFBA164D)))),
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Favorite, null, tint = Color.White)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text("Favorites", style = MaterialTheme.typography.titleMedium)
+                val counts = listOfNotNull(
+                    "${favorites.local} local".takeIf { favorites.local > 0 },
+                    "${favorites.spotify} Spotify".takeIf { favorites.spotify > 0 },
+                    "${favorites.youtube} YouTube".takeIf { favorites.youtube > 0 },
+                )
+                Text(if (enabled) (listOf(songCount(favorites.count)) + counts).joinToString(" · ")
+                    else "Heart a song to save it here",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            if (labelledActions == null) {
+                IconButton(onClick = onShuffle, enabled = enabled) { Icon(Icons.Default.Shuffle, "Shuffle favorites") }
+                FilledIconButton(onClick = onPlay, enabled = enabled, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Default.PlayArrow, "Play favorites")
+                }
+            }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text("Favorites", style = MaterialTheme.typography.titleMedium)
-            val counts = listOfNotNull(
-                "${favorites.local} local".takeIf { favorites.local > 0 },
-                "${favorites.spotify} Spotify".takeIf { favorites.spotify > 0 },
-                "${favorites.youtube} YouTube".takeIf { favorites.youtube > 0 },
-            )
-            Text(if (enabled) (listOf(songCount(favorites.count)) + counts).joinToString(" · ")
-                else "Heart a song to save it here",
-                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-        }
-        IconButton(onClick = onShuffle, enabled = enabled) { Icon(Icons.Default.Shuffle, "Shuffle favorites") }
-        FilledIconButton(onClick = onPlay, enabled = enabled, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Default.PlayArrow, "Play favorites")
-        }
+        labelledActions?.invoke()
     }
 }
 
