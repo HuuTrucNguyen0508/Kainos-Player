@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import com.universalmusic.player.ui.components.LocalTideCoverLayer
+import com.universalmusic.player.ui.components.TideCoverLayer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +36,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import com.universalmusic.player.ui.components.TideStatus
+import com.universalmusic.player.ui.components.LocalPlayingId
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -154,7 +161,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
-fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
+fun UniversalMusicApp(container: AppContainer = ensureAppContainer(), onStatusBarDark: (Boolean) -> Unit = {}) {
     val settings by container.settings.collectAsState()
     KainosTheme(settings) {
         val scope = rememberCoroutineScope()
@@ -184,6 +191,7 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
                     dockSetting = settings.nowPlayingDock,
                     portrait = desktopPortrait(maxWidth, maxHeight),
                     windowHeight = maxHeight,
+                    onStatusBarDark = onStatusBarDark,
                 )
             }
         }
@@ -200,6 +208,7 @@ private fun AppContent(
     dockSetting: NowPlayingDock,
     portrait: Boolean = false,
     windowHeight: Dp = Dp.Unspecified,
+    onStatusBarDark: (Boolean) -> Unit,
 ) {
     val desktop = layoutBand != DesktopLayoutBand.Narrow
     val wide = layoutBand.isWide
@@ -520,7 +529,24 @@ private fun AppContent(
 
     // The cover's light goes with the player while it is carried; the scheme accent when nothing plays.
     val carriedLight = if (desktop) rememberAlbumLight(currentTrack?.artwork?.url).value else MaterialTheme.colorScheme.primary
-    CompositionLocalProvider(LocalTrackActions provides trackActions) {
+    val tide = LocalSkinTokens.current.skin == Skin.TIDELIGHT
+    val artworkStatus = tide && !showQueue && (showNowPlaying ||
+        if (currentPages.isEmpty()) destination == AppDestination.Home
+        else currentPages.last().ref !is CollectionRef.History)
+    val darkStatus = artworkStatus || LocalKainosPalette.current.isDark
+    SideEffect { onStatusBarDark(darkStatus) }
+    val coverLayer = remember(sheet) {
+        derivedStateOf {
+            when {
+                sheet == null || !sheet.visible -> TideCoverLayer.Page
+                sheet.fraction >= 1f -> TideCoverLayer.Player
+                else -> TideCoverLayer.Dragging
+            }
+        }
+    }
+    CompositionLocalProvider(LocalTrackActions provides trackActions,
+        LocalTideCoverLayer provides coverLayer,
+        LocalPlayingId provides if (tide) currentTrack?.canonicalId else null) {
     DockDropHost(
         drag = dockDrag,
         current = dock,
@@ -778,6 +804,7 @@ private fun AppContent(
     }
     }
     }
+    if (artworkStatus) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(TideStatus))
 }
 
 @Composable
@@ -890,15 +917,18 @@ internal fun PlayerBottomBar(
     navigationBars: WindowInsets = WindowInsets.navigationBars,
     mini: @Composable () -> Unit,
 ) {
+    val bar = if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) {
+        Modifier.slideBar(sheet).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+    } else Modifier.slideBar(sheet)
     if (sheet?.shortWindow != true) {
-        Column(Modifier.slideBar(sheet)) {
+        Column(bar) {
             mini()
             KainosTabBar(destination, onSelect)
         }
         return
     }
     Row(
-        Modifier.slideBar(sheet).windowInsetsPadding(navigationBars).consumeWindowInsets(navigationBars),
+        bar.windowInsetsPadding(navigationBars).consumeWindowInsets(navigationBars),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (hasTrack) Box(Modifier.weight(1f)) { mini() }

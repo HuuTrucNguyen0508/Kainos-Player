@@ -26,6 +26,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import com.universalmusic.player.ui.theme.isTidelight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
@@ -280,8 +285,10 @@ fun TrackRow(
     highlighted: Boolean = false,
     reason: String? = null,
     onLongClick: (() -> Unit)? = null,
+    number: Int? = null,
 ) {
-    val artSize = if (compact) 40.dp else 48.dp
+    val tide = isTidelight()
+    val artSize = if (compact && !tide) 40.dp else 48.dp
     val folio = LocalSkinTokens.current.skin == Skin.FOLIO
     val nyx = isNyx()
     val status = availability?.status?.takeIf { it != TrackAvailability.AVAILABLE_LOCALLY && it != TrackAvailability.STREAMABLE }
@@ -292,6 +299,34 @@ fun TrackRow(
     LedgerRow(modifier = modifier, onClick = onClick, highlighted = highlighted, onLongClick = onLongClick) {
         if (nyx && highlighted) {
             NyxPlayingEqualizer()
+        }
+        if (tide && table == null) {
+            if (number != null) {
+                Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                    if (highlighted) Icon(Icons.Default.GraphicEq, "Now playing", tint = MaterialTheme.colorScheme.primary)
+                    else Text(number.toString().padStart(2, '0'), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Box {
+                    TrackCover(track, artSize, false, source)
+                    if (highlighted) Icon(Icons.Default.GraphicEq, "Now playing",
+                        Modifier.align(Alignment.BottomEnd).background(TideStatus, CircleShape).padding(2.dp).size(16.dp),
+                        tint = Color.White)
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(track.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                val providers = track.sources.map { it.provider.shortLabel }.distinct().joinToString(" / ")
+                Text(listOf(track.artistLine, providers).filter(String::isNotBlank).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TrackAvailabilityLines(availability, status, needsNetwork)
+                if (reason != null) RadioReasonLine(reason)
+            }
+            trailing?.invoke()
+            return@LedgerRow
         }
         TrackCover(track, if (table != null) TrackTableCoverSize else artSize, folio, source)
         if (table != null) {
@@ -373,6 +408,13 @@ private fun RowScope.StackedTrackCells(
 
 @Composable
 internal fun RadioReasonLine(reason: String) {
+    if (isTidelight()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Icon(Icons.Default.Radio, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        return
+    }
     Text(
         reason,
         style = MaterialTheme.typography.labelMedium,
@@ -510,6 +552,11 @@ internal fun MiniPlayerBar(
     val gestures = if (sheet == null) card else card.miniGestures(sheet, { buttons }, previous, next.takeIf { canSkipNext })
     val palette = LocalKainosPalette.current
     val scheme = MaterialTheme.colorScheme
+    if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) {
+        TideMini(title, artist, artwork, providerLabel, isPlaying || buffering, buffering,
+            gestures, onOpen, playerAction(onToggle), next, canSkipNext, progress, onCoverBounds) { buttons = it }
+        return
+    }
     Slip(modifier = gestures, onClick = onOpen) {
         // Same album light as Now Playing, as a quiet wash under the cover.
         val light by rememberAlbumLight(artwork?.url)

@@ -41,7 +41,7 @@ internal fun ColumnScope.LibrarySongsTab(
     /** Currently playing track id, when the skin marks the current song. */
     playingTrackId: String? = null,
 ) {
-    val markPlaying = isNyx() || LocalSkinTokens.current.skin.stillwater != null
+    val markPlaying = com.universalmusic.player.ui.theme.isTidelight() || isNyx() || LocalSkinTokens.current.skin.stillwater != null
     val songs = state.songs
     val queueSongs = state.queueSongs
     if (songs.isEmpty()) {

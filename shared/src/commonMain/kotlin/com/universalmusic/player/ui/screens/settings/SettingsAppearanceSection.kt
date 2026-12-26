@@ -51,7 +51,11 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter, 
     val desktop = platform != "Android"
     val stillwater = desktop && LocalSkinTokens.current.skin == Skin.STILLWATER
     val hidden = if (desktop) SkinChoice.TIDELIGHT else SkinChoice.STILLWATER
-    val selectedSkin = if (settings.skin == hidden) SkinChoice.PLATFORM_DEFAULT else settings.skin
+    val selectedSkin = when {
+        settings.skin != hidden -> settings.skin
+        desktop -> SkinChoice.PLATFORM_DEFAULT
+        else -> SkinChoice.FOLIO
+    }
     val following = LocalFollowingCaelestia.current
     SectionRule("Skin")
     val choices: @Composable () -> Unit = {

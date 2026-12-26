@@ -115,15 +115,16 @@ internal fun HomeContent(
         val heroShare = if (layout.cardsInRow) 1.25f / (if (ui.loadedDiscover != null) 3.25f else 2.25f) else 1f
         val heroStacked = layout.start * heroShare < 440.dp
 
-        // "Start something": the cards that begin listening, and the pins.
-        val cards: @Composable ColumnScope.() -> Unit = {
-            // The Echo plays apart from this app, so its card shows even beside the Now Playing pane.
-            EchoOnHome(presenter.echo)
-
+        val tide = com.universalmusic.player.ui.theme.isTidelight()
+        val openRewind: (() -> Unit)? = if (trackActions != null && history.isNotEmpty()) {
+            { trackActions.goTo(CollectionRef.Rewind(history)) }
+        } else null
+        val session: @Composable () -> Unit = {
             if (showSessionCard && sessionFocus != null) {
-                Spacer(Modifier.height(16.dp))
+                if (!tide) Spacer(Modifier.height(16.dp))
                 SessionCard(
                     focus = sessionFocus,
+                    onRewind = openRewind,
                     onOpenNowPlaying = onOpenNowPlaying,
                     onResume = { presenter.resumeListening(onOpenNowPlaying) },
                     onPlayLast = { track, queue ->
@@ -133,25 +134,34 @@ internal fun HomeContent(
                     },
                 )
             }
+            else if (tide) TideHomeHeader(null, onOpenLibrary, onOpenLibrary, openRewind)
+        }
+
+        val discover: @Composable (Modifier) -> Unit = { m ->
+            ui.loadedDiscover?.let { playlist ->
+                Slip(m) {
+                    DiscoverBlock(
+                        playlist = playlist,
+                        busy = ui.discoverBusy,
+                        onClick = { presenter.playDiscover(playlist, onPlayTracks, onOpenNowPlaying) },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+        // "Start something": the cards that begin listening, and the pins.
+        val cards: @Composable ColumnScope.() -> Unit = {
+            // The Echo plays apart from this app, so its card shows even beside the Now Playing pane.
+            EchoOnHome(presenter.echo)
+
+            if (!tide) session()
 
             ui.firstSound?.let { local ->
                 Spacer(Modifier.height(16.dp))
                 FirstSoundCard(local, onPlay = { presenter.playLocalLibrary(onPlayTracks) }, onAct = act)
             }
 
-            Spacer(Modifier.height(16.dp))
-            val discover: @Composable (Modifier) -> Unit = { m ->
-                ui.loadedDiscover?.let { playlist ->
-                    Slip(m) {
-                        DiscoverBlock(
-                            playlist = playlist,
-                            busy = ui.discoverBusy,
-                            onClick = { presenter.playDiscover(playlist, onPlayTracks, onOpenNowPlaying) },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-            }
+            if (!tide) Spacer(Modifier.height(16.dp))
             val favorites: @Composable (Modifier) -> Unit = { m ->
                 FavoritesHero(
                     favorites = ui.favorites,
@@ -162,7 +172,9 @@ internal fun HomeContent(
                 )
             }
             val library: @Composable (Modifier) -> Unit = { m -> LibraryCard(ui.libraryLines, openDoor, m) }
-            if (layout.cardsInRow) {
+            if (tide) {
+                favorites(Modifier.fillMaxWidth())
+            } else if (layout.cardsInRow) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (ui.loadedDiscover != null) discover(Modifier.weight(1f).fillMaxHeight())
                     favorites(Modifier.weight(1.25f).fillMaxHeight())
@@ -185,7 +197,7 @@ internal fun HomeContent(
             }
         }
         val pins: @Composable ColumnScope.() -> Unit = {
-            Spacer(Modifier.height(20.dp))
+            if (!tide) Spacer(Modifier.height(20.dp))
             PinnedSection(
                 resolvedPins = ui.resolvedPins,
                 editingPins = editingPins,
@@ -311,7 +323,28 @@ internal fun HomeContent(
             }
         }
 
-        if (nyx) {
+        if (tide) {
+            val list = rememberLazyListState()
+            OnTabReselected { list.requestScrollToItem(0) }
+            LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
+                item("session") { session() }
+                val pad = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
+                if (empty) {
+                    if (ui.ready) item("setup") { FirstRun(ui.sources, act, pad) }
+                } else {
+                    item("cards") { Column(pad, content = cards) }
+                    item("recent") { Column(pad) { TideRecents(continueListening, trackActions, onPlayTracks) } }
+                    item("pins") { Column(pad, content = pins) }
+                    item("mixes") { Column(pad, content = mixes) }
+                    if (ui.loadedDiscover != null) item("discover") { discover(pad.padding(top = 16.dp)) }
+                    item("library") { LibraryCard(ui.libraryLines, openDoor, pad.padding(top = 16.dp)) }
+                    items(ui.shelves.size, key = { ui.shelves[it].kind }) { index ->
+                        Column(pad) { shelf(index) }
+                    }
+                }
+            }
+        } else if (nyx) {
             Column(Modifier.fillMaxSize()) {
                 if (!empty) {
                     Box(Modifier.fillMaxWidth()) {

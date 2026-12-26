@@ -54,11 +54,14 @@ import kotlin.math.min
  * Appearance scheme stays in charge of text and surfaces.
  */
 
+// Sampling uses a software canvas. Android hardware bitmaps cannot be drawn into it.
+internal expect fun ImageRequest.Builder.softwareArtwork(): ImageRequest.Builder
+
 private const val SAMPLE_PX = 24
 private const val CACHE_LIMIT = 256
 
 /** Cover tint per artwork URL; tiny, so recent tracks and the mini player reuse it without decoding. */
-private object ArtworkTintCache {
+internal object ArtworkTintCache {
     private val tints = LinkedHashMap<String, Color>()
 
     fun get(url: String): Color? = tints[url]
@@ -79,7 +82,7 @@ fun rememberArtworkTint(artworkUrl: String?): Color? {
         if (tint != null) return@LaunchedEffect
         val color = try {
             // Same shared loader and caches as ArtworkImage, so this never refetches from the network.
-            val request = ImageRequest.Builder(context).data(url).size(SAMPLE_PX).build()
+            val request = ImageRequest.Builder(context).data(url).size(SAMPLE_PX).softwareArtwork().build()
             val result = SingletonImageLoader.get(context).execute(request) as? SuccessResult
                 ?: return@LaunchedEffect
             val painter = result.image.asPainter(context)

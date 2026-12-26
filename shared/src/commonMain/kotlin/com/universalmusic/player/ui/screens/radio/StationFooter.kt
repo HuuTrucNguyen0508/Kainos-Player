@@ -17,6 +17,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Check
+import com.universalmusic.player.ui.theme.isTidelight
+import com.universalmusic.player.ui.components.TideCurve
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,13 +51,16 @@ internal fun StationFooter(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val tide = isTidelight()
     Column(
         modifier.widthIn(max = 640.dp).fillMaxWidth().layout { measurable, constraints ->
             val footer = measurable.measure(constraints.copy(maxHeight = constraints.maxHeight / 2))
             layout(footer.width, footer.height) { footer.placeRelative(0, 0) }
-        }.verticalScroll(rememberScrollState()),
+        }.then(if (tide) Modifier.clip(TideCurve).background(scheme.primaryContainer)
+            .padding(horizontal = 14.dp, vertical = 10.dp) else Modifier)
+            .verticalScroll(rememberScrollState()),
     ) {
-        HorizontalDivider(color = LocalKainosPalette.current.rule)
+        if (!tide) HorizontalDivider(color = LocalKainosPalette.current.rule)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Default.Radio, null, Modifier.size(22.dp), tint = scheme.primary)
             Column(Modifier.weight(1f)) {
@@ -92,10 +98,11 @@ internal fun StationFooter(
 @Composable
 private fun <T> Dial(title: String, values: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(LocalSkinTokens.current.rounding.normal)
+    val tide = isTidelight()
+    val shape = if (tide) RoundedCornerShape(50) else RoundedCornerShape(LocalSkinTokens.current.rounding.normal)
     Text(title, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
-    Row(Modifier.fillMaxWidth().selectableGroup().background(scheme.onSurface.copy(alpha = .06f), shape),
+    Row(Modifier.fillMaxWidth().selectableGroup().background(if (tide) scheme.surface else scheme.onSurface.copy(alpha = .06f), shape),
         verticalAlignment = Alignment.CenterVertically) {
         for (value in values) {
             val active = value == selected
@@ -106,8 +113,11 @@ private fun <T> Dial(title: String, values: List<T>, selected: T, label: (T) -> 
                     .heightIn(min = 48.dp).padding(horizontal = 3.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(value), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center,
-                    color = if (active) scheme.onPrimary else scheme.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (tide && active) Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = scheme.onPrimary)
+                    Text(label(value), style = if (tide) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center, color = if (active) scheme.onPrimary else scheme.onSurface)
+                }
             }
         }
     }

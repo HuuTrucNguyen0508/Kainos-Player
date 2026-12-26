@@ -1,5 +1,9 @@
 package com.universalmusic.player.ui.screens
 
+import com.universalmusic.player.ui.components.TideFieldShape
+import com.universalmusic.player.ui.components.tideField
+import com.universalmusic.player.ui.components.tideFieldColors
+
 import com.universalmusic.player.ui.OnTabReselected
 import com.universalmusic.player.ui.components.SectionRule
 import com.universalmusic.player.ui.reportsTextInputFocus
@@ -38,6 +42,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.universalmusic.player.ui.theme.isTidelight
 import com.universalmusic.player.platform.openUrl
 import com.universalmusic.player.platform.encodeUrl
 import androidx.compose.material3.Text
@@ -138,7 +144,9 @@ internal fun SearchScreen(
                         // Beside the results, an open page belongs to the old search; a new one closes it.
                         if (split && value != query) pages.clear()
                     },
-                    modifier = modifier
+                    shape = if (isTidelight()) TideFieldShape else OutlinedTextFieldDefaults.shape,
+                    colors = if (isTidelight()) tideFieldColors() else OutlinedTextFieldDefaults.colors(),
+                    modifier = modifier.tideField()
                         .focusRequester(focusRequester)
                         .reportsTextInputFocus(),
                     singleLine = true,
@@ -169,6 +177,9 @@ internal fun SearchScreen(
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             } else {
+                if (isTidelight() && this@BoxWithConstraints.maxHeight >= 450.dp) {
+                    Text("Search", Modifier.padding(start = 20.dp, top = 14.dp), style = MaterialTheme.typography.headlineLarge)
+                }
                 searchField(Modifier.fillMaxWidth().padding(16.dp))
                 if (loading && result != null) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())

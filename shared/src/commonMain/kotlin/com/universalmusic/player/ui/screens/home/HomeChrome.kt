@@ -66,6 +66,10 @@ internal fun FavoritesHero(
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (com.universalmusic.player.ui.theme.isTidelight()) {
+        TideFavorites(favorites, onPlay, onShuffle, modifier)
+        return
+    }
     val palette = LocalKainosPalette.current
     val light by rememberAlbumLight(favorites.covers.firstOrNull()?.url)
     val mosaic = if (stacked) 112.dp else 176.dp

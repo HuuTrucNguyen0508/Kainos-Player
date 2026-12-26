@@ -66,7 +66,33 @@ internal fun PinnedSection(
                 Text(if (editingPins) "Done" else "Edit")
             }
         }
-        if (!editingPins) {
+        if (!editingPins && LocalSkinTokens.current.skin == Skin.TIDELIGHT) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                resolvedPins.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        pair.forEach { resolved ->
+                            val pin = resolved.pin
+                            val ready = resolved.status == PinStatus.READY
+                            val kind = pin.kind.kindLabel(pin.kind.source(pin.targetId))
+                            Row(Modifier.weight(1f).clip(MaterialTheme.shapes.medium)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable(enabled = ready) { onPlayPin(resolved) }.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                ArtworkImage(pin.artworkUrl?.let { com.universalmusic.player.domain.model.Artwork(it) },
+                                    pin.title, Modifier.size(44.dp), shape = MaterialTheme.shapes.small)
+                                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                                    Text(pin.title.ifBlank { pin.targetId }, style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (ready) kind else resolved.detail, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else if (!editingPins) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

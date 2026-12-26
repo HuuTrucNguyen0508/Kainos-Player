@@ -32,6 +32,8 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
+import com.universalmusic.player.ui.theme.isTidelight
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,7 +74,7 @@ internal fun LibraryLedgerSurface(content: @Composable ColumnScope.() -> Unit) {
     ) {
         Column {
             content()
-            HorizontalDivider(color = if (nyx) NyxLightTokens.hair else MaterialTheme.colorScheme.outline)
+            if (!isTidelight()) HorizontalDivider(color = if (nyx) NyxLightTokens.hair else MaterialTheme.colorScheme.outline)
         }
     }
 }
@@ -138,6 +140,7 @@ internal fun LibraryLedgerBar(
     /** Set while the Spotify songs shown are a saved copy Spotify could not confirm just now. */
     spotifySavedAtMs: Long? = null,
 ) {
+    val tide = isTidelight()
     val count = @Composable {
         Text(
             countLine,
@@ -170,6 +173,7 @@ internal fun LibraryLedgerBar(
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(enabled = !spotifyLoading, onClick = onRefreshSpotify)
                                 .semantics { contentDescription = "Refresh Spotify library" }
+                                .then(if (tide) Modifier.heightIn(min = 48.dp) else Modifier)
                                 .padding(vertical = 2.dp, horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -199,7 +203,7 @@ internal fun LibraryLedgerBar(
                 onClick = onSortMenuOpen,
                 contentPadding = PaddingValues(horizontal = 8.dp),
             ) {
-                Text(sortLabel, style = MaterialTheme.typography.labelLarge)
+                Text(if (tide) "Sort · $sortLabel" else sortLabel, style = MaterialTheme.typography.labelLarge)
                 Icon(Icons.Default.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
             }
             DropdownMenu(expanded = sortMenuOpen, onDismissRequest = onSortMenuDismiss) {
@@ -225,7 +229,7 @@ internal fun LibraryLedgerBar(
                 FilledTonalIconButton(
                     onClick = onShuffle,
                     shape = if (nyx) nyxActionShape else androidx.compose.material3.IconButtonDefaults.filledShape,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(if (tide) 48.dp else 36.dp),
                 ) {
                     Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", modifier = Modifier.size(18.dp))
                 }
@@ -235,7 +239,8 @@ internal fun LibraryLedgerBar(
                 onClick = onPlay,
                 shape = if (nyx) nyxActionShape else androidx.compose.material3.ButtonDefaults.filledTonalShape,
                 contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier.heightIn(min = 36.dp),
+                colors = if (tide) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                modifier = Modifier.heightIn(min = if (tide) 48.dp else 36.dp),
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -302,7 +307,7 @@ internal fun LibraryTrackTrailing(favorite: Boolean, track: Track) {
                 modifier = Modifier.size(16.dp),
             )
         }
-        track.sources.map { it.provider }.distinct().forEach { provider ->
+        if (!isTidelight()) track.sources.map { it.provider }.distinct().forEach { provider ->
             val color = when (provider) {
                 ProviderId.LOCAL -> sourceMark(Accents.local)
                 ProviderId.SPOTIFY -> sourceMark(Accents.spotify)

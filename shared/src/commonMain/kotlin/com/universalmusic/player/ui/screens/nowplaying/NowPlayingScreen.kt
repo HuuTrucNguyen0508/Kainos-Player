@@ -111,7 +111,8 @@ fun NowPlayingScreen(
     var showErrorDiagnostics by remember(ui.now.error) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     // Signature: the cover's own color glows behind the artwork (scheme accent when there is none).
-    val albumLight by rememberAlbumLight(if (remoteDevice != null) remoteDevice.artwork?.url else track?.artwork?.url)
+    val tide = com.universalmusic.player.ui.theme.isTidelight() && remoteDevice == null
+    val albumLight = if (tide) Color.Transparent else rememberAlbumLight(if (remoteDevice != null) remoteDevice.artwork?.url else track?.artwork?.url).value
     // The glow is centred on wherever the cover actually sits (phone, desktop pane, scrolled details).
     var screenBounds by remember { mutableStateOf<Rect?>(null) }
     var artBounds by remember { mutableStateOf<Rect?>(null) }
@@ -126,7 +127,7 @@ fun NowPlayingScreen(
                 screenBounds = if (sheet == null) it.boundsInRoot() else Rect(Offset.Zero, it.size.toSize())
             },
     ) {
-        PlayerLight(albumLight, screenBounds, artBounds)
+        if (!tide) PlayerLight(albumLight, screenBounds, artBounds)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val shortScreen = maxHeight < 640.dp
             // Tall enough: the first screen holds artwork, transport, secondary actions, and the
@@ -303,7 +304,19 @@ fun NowPlayingScreen(
                 )
             }
 
-            if (band && remoteDevice == null) {
+            if (tide) {
+                val canSkip = remember(station, ui.queue) { presenter.canSkipNext() }
+                TidePlayer(ui, presenter, trackActions, scrollState, canSkip, onClose, onOpenQueue,
+                    onSleep = { showSleepTimerDialog = true },
+                    onEq = if (detailsReady && equalizerLocation != null) ({ showEqualizer = true }) else null,
+                    eqOn = settings.perTrackEqualizer,
+                    above = remoteLines,
+                    below = {
+                        errorBlock()
+                        providerBlock()
+                        if (detailsReady) detailSection()
+                    })
+            } else if (band && remoteDevice == null) {
                 val bandArtMax = minOf(maxWidth * .3f, 360.dp)
                 val zoned = maxWidth >= NowPlayingBandZonesMinWidth
                 val bandArtwork: @Composable () -> Unit = {
@@ -625,11 +638,14 @@ internal fun NowPlayingTitle(
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (track != null) {
-        val station = LocalRadioBindings.current?.station?.collectAsState()?.value
-        val reason = remember(station?.reasons, queue.items, track.canonicalId) {
-            station?.reasonsIn(queue)?.get(track.canonicalId)?.line()
-        }
-        if (reason != null) RadioReasonLine(reason)
+    if (track != null) TrackRadioReason(track, queue)
+}
+
+@Composable
+internal fun TrackRadioReason(track: Track, queue: PlaybackQueue) {
+    val station = LocalRadioBindings.current?.station?.collectAsState()?.value
+    val reason = remember(station?.reasons, queue.items, track.canonicalId) {
+        station?.reasonsIn(queue)?.get(track.canonicalId)?.line()
     }
+    if (reason != null) RadioReasonLine(reason)
 }

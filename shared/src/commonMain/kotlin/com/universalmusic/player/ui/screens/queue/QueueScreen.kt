@@ -1,6 +1,10 @@
 package com.universalmusic.player.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -88,22 +92,23 @@ internal fun QueueContent(
     // Show new edits only. The session owns Undo, including across radio and shuffle updates.
     val previousEdit = remember(presenter, visible) { presenter.undoableEdit.value }
     val undo by presenter.undoableEdit.collectAsState()
+    val tide = com.universalmusic.player.ui.theme.isTidelight()
     val playing = queue.current != null
-    Column(Modifier.fillMaxSize().skinGround().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().skinGround().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = if (tide) 0.dp else 16.dp)) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Queue", style = MaterialTheme.typography.headlineMedium)
+                Text("Queue", style = if (tide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium)
                 if (queue.shuffle) {
                     AccentBadge("Shuffle order", Accents.shuffle, icon = Icons.Default.Shuffle)
                 }
             }
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close queue") }
         }
-        Row {
+        Row(if (tide) Modifier.fillMaxWidth() else Modifier, horizontalArrangement = if (tide) Arrangement.SpaceBetween else Arrangement.Start) {
             TextButton(
                 onClick = {
                     savePlaylist = true
@@ -168,7 +173,7 @@ internal fun QueueContent(
         } else {
             // Start at the song on first measure. Include its section heading above the
             // taller station rows so a short queue can't expose a clipped heading.
-            val anchor = (state.currentRow - if (station != null) 1 else 0).coerceAtLeast(0)
+            val anchor = (state.currentRow - if (tide || station != null) 1 else 0).coerceAtLeast(0)
             val listState = remember { LazyListState(anchor) }
             // While parked, follow the current song so reopening still starts there.
             LaunchedEffect(visible, anchor) {
@@ -189,7 +194,11 @@ internal fun QueueContent(
                     val header = Modifier.padding(top = 8.dp)
                     when (val row = state.rows[index]) {
                         QueueRow.Section.Played -> SectionRule("Played", header)
-                        QueueRow.Section.NowPlaying -> SectionRule("Now playing", header)
+                        QueueRow.Section.NowPlaying -> if (tide) {
+                            Text("Now playing", Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface,
+                                RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).padding(start = 12.dp, top = 10.dp),
+                                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                        } else SectionRule("Now playing", header)
                         QueueRow.Section.UpNext -> SectionRule("Up next", header) {
                             TextButton(onClick = presenter::clearUpcoming) { Text("Clear upcoming") }
                         }
@@ -266,7 +275,17 @@ private fun LazyItemScope.QueueEntry(
     fun remove() = presenter.remove(item.id)
     fun swipe() { presenter.swipeRemove(state.ids, item.id) }
 
-    Box(edits.placement(this, item.id)) {
+    val tide = com.universalmusic.player.ui.theme.isTidelight()
+    val scheme = MaterialTheme.colorScheme
+    val decoration = when {
+        !tide -> Modifier
+        current -> Modifier.background(scheme.surface, RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+            .padding(bottom = 4.dp)
+        else -> Modifier.drawBehind {
+            drawLine(scheme.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height))
+        }
+    }
+    Box(edits.placement(this, item.id).then(decoration)) {
         SwipeToRemove(state.ids, onRemove = if (current) null else ::swipe) { controls ->
             ActionTrackRow(
                 track = item.track,
