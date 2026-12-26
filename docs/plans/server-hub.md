@@ -156,3 +156,7 @@ Deployed). A desktop client does send its own
   with a GUI player issues the lease, so a client of the server hub keeps one 20-second held poll.
 - **Loudness and EQ.** `ffmpeg` installed on the server from Debian; the hub measures the vault in its
   background pass and sends the results to clients over `/v3/loudness` and `/v3/eq`.
+- **Song analysis (2026-12-26).** The hub runs the schema 12 build with the song analysis. The first pass
+  over 525 files took about 30 minutes at nice 19, and the phone drew its first waveforms after the next
+  sync. The previous package and data directory are in `~/kainos-hub/backup-2026-12-26`; roll back both
+  together, because an older build cannot open a schema 12 database.
