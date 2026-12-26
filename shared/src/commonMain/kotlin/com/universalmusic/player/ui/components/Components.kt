@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Radio
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.CircleShape
 import com.universalmusic.player.ui.theme.isTidelight
+import com.universalmusic.player.ui.theme.TideCream
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material3.Icon
@@ -312,7 +313,7 @@ fun TrackRow(
                     TrackCover(track, artSize, false, source)
                     if (highlighted) Icon(Icons.Default.GraphicEq, "Now playing",
                         Modifier.align(Alignment.BottomEnd).background(TideStatus, CircleShape).padding(2.dp).size(16.dp),
-                        tint = Color.White)
+                        tint = TideCream)
                 }
             }
             Column(Modifier.weight(1f)) {

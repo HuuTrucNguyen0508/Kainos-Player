@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import com.universalmusic.player.ui.theme.TideNight
 import com.universalmusic.player.ui.theme.isTidelight
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,7 +21,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
@@ -38,9 +38,17 @@ import kotlinx.coroutines.delay
 
 internal enum class CoverFit { Panorama, Framed, Landscape }
 
-internal fun coverFit(width: Int, height: Int, target: Int): CoverFit = when {
+// Sharpness is judged per dp, not per pixel: at 3.75x a 640 px Spotify cover is 44% of the
+// screen's pixels, yet looks as sharp as it does on a 2x screen.
+private const val MIN_PX_PER_DP = 1.24f
+
+/** The widest a small picture is drawn, in dp per source pixel. */
+private const val FRAMED_DP_PER_PX = .65f
+
+/** [targetDp] is the header's width in dp. */
+internal fun coverFit(width: Int, height: Int, targetDp: Float): CoverFit = when {
     width <= 0 || height <= 0 -> CoverFit.Landscape
-    width.toFloat() / height !in .78f..1.25f || minOf(width, height) < target * .62f -> CoverFit.Framed
+    width.toFloat() / height !in .78f..1.25f || minOf(width, height) < targetDp * MIN_PX_PER_DP -> CoverFit.Framed
     else -> CoverFit.Panorama
 }
 
@@ -49,8 +57,8 @@ internal fun coverFit(width: Int, height: Int, target: Int): CoverFit = when {
 internal enum class TideCoverLayer { Page, Dragging, Player }
 internal val LocalTideCoverLayer = compositionLocalOf<State<TideCoverLayer>?> { null }
 internal val LocalPlayingId = compositionLocalOf<String?> { null }
-internal val TideStatus = Color(0xFF0A202C)
-internal val TideScrim = Color(0xB0071925)
+internal val TideStatus = Color(0xFF17152C)
+internal val TideScrim = Color(0xB0120F26)
 internal val TideCurve = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 
 /** A frame owns both its image and its light. A third skip cancels the outgoing fade. */
@@ -65,6 +73,7 @@ internal fun TideArtwork(art: Artwork?, modifier: Modifier, player: Boolean = fa
     val scheme = MaterialTheme.colorScheme
     BoxWithConstraints(modifier.clipToBounds()) {
         val target = constraints.maxWidth.coerceIn(1, 1440)
+        val targetDp = maxWidth.value
         var front by remember { mutableStateOf(CoverFrame(null, CoverFit.Landscape, null)) }
         var back by remember { mutableStateOf<CoverFrame?>(null) }
         val opacity = remember { Animatable(1f) }
@@ -80,7 +89,7 @@ internal fun TideArtwork(art: Artwork?, modifier: Modifier, player: Boolean = fa
                 front = CoverFrame(null, CoverFit.Landscape, null)
             }
         }
-        LaunchedEffect(art?.url, target) {
+        LaunchedEffect(art?.url, target, targetDp) {
             back = null
             val url = art?.url
             val incoming = if (url == null) null else try {
@@ -94,7 +103,7 @@ internal fun TideArtwork(art: Artwork?, modifier: Modifier, player: Boolean = fa
                     val tint = ArtworkTintCache.get(url) ?: withContext(Dispatchers.Default) {
                         runCatching { characteristicColor(painter) }.getOrNull()
                     }?.also { color -> ArtworkTintCache.put(url, color) }
-                    CoverFrame(painter, coverFit(it.width, it.height, target), tint, url)
+                    CoverFrame(painter, coverFit(it.width, it.height, targetDp), tint, url)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -120,7 +129,7 @@ internal fun TideArtwork(art: Artwork?, modifier: Modifier, player: Boolean = fa
                     )))
                 } else {
                     val size = painter.intrinsicSize
-                    val width = with(LocalDensity.current) { (size.width * 1.3f).toDp() }
+                    val width = (size.width * FRAMED_DP_PER_PX).dp
                     val frameShape = RoundedCornerShape(14.dp)
                     Image(painter, null, Modifier.offset(y = if (player) 12.dp else (-29).dp)
                         .widthIn(max = minOf(width, this@BoxWithConstraints.maxWidth * .77f)).heightIn(max = this@BoxWithConstraints.maxHeight * if (player) .55f else .31f)
@@ -138,7 +147,7 @@ internal fun TideArtwork(art: Artwork?, modifier: Modifier, player: Boolean = fa
 internal fun Modifier.tideLandscape(light: Color) = drawWithCache {
     val w = size.width
     val h = size.height
-    val night = Color(0xFF071B2B)
+    val night = TideNight
     val sun = Offset(.67f * w, .4f * h)
     val sky = Brush.verticalGradient(0f to night, .32f to lerp(night, light, .46f),
         .56f to Color(0xFFFFB886), .565f to light, 1f to night)

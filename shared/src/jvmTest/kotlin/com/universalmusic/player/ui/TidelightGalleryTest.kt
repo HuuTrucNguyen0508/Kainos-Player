@@ -66,18 +66,22 @@ class TidelightGalleryTest {
     }
 
     @Test fun smallAndWideArtNeverFillTheHeader() {
-        assertEquals(CoverFit.Panorama, coverFit(768, 768, 768))
-        assertEquals(CoverFit.Framed, coverFit(320, 180, 768))
-        assertEquals(CoverFit.Framed, coverFit(144, 144, 768))
-        assertEquals(CoverFit.Framed, coverFit(1280, 720, 768))
-        assertEquals(CoverFit.Landscape, coverFit(0, 0, 768))
+        assertEquals(CoverFit.Panorama, coverFit(768, 768, 384f))
+        assertEquals(CoverFit.Framed, coverFit(320, 180, 384f))
+        assertEquals(CoverFit.Framed, coverFit(144, 144, 384f))
+        assertEquals(CoverFit.Framed, coverFit(1280, 720, 384f))
+        assertEquals(CoverFit.Landscape, coverFit(0, 0, 384f))
+        // Spotify serves 640 px and YouTube Music 544 px. Both must fill a 384 dp phone at any density.
+        assertEquals(CoverFit.Panorama, coverFit(640, 640, 384f))
+        assertEquals(CoverFit.Panorama, coverFit(544, 544, 384f))
+        assertEquals(CoverFit.Framed, coverFit(300, 300, 384f))
     }
 
     @Test fun scrimAndAllTintVariantsMeetContrast() {
         for (under in listOf(Color.White, Color.Black, Color.Yellow, Color.Cyan, Color.Magenta)) {
             val shaded = TideScrim.compositeOver(under)
-            assertTrue(contrastRatio(Color.White, shaded) >= 4.5)
-            assertTrue(contrastRatio(Color(0xFFD8FFFA), shaded) >= 4.5)
+            assertTrue(contrastRatio(TideCream, shaded) >= 4.5)
+            assertTrue(contrastRatio(Color(0xFFFFE3D3), shaded) >= 4.5)
         }
         for (dark in listOf(false, true)) for (tint in FolioTint.entries) {
             val scheme = resolveTheme(AppSettings(tint = tint, themeMode = ThemeMode.SYSTEM), dark, null, "Android").palette.scheme
@@ -86,7 +90,12 @@ class TidelightGalleryTest {
                     assertTrue(contrastRatio(text, ground) >= 4.5, "$tint dark=$dark $text on $ground")
                 }
             }
-            assertTrue(contrastRatio(scheme.onPrimary, scheme.primary) >= 4.5)
+            assertTrue(contrastRatio(scheme.onPrimary, scheme.primary) >= 4.5, "$tint dark=$dark button ink")
+            // The owner asked for no pure white anywhere.
+            for (colour in listOf(scheme.background, scheme.surface, scheme.surfaceContainerLowest, scheme.surfaceContainerLow,
+                scheme.surfaceContainer, scheme.surfaceContainerHigh, scheme.surfaceBright, scheme.surfaceVariant, scheme.onPrimary)) {
+                assertTrue(colour != Color.White, "$tint dark=$dark uses pure white")
+            }
         }
     }
 
@@ -132,7 +141,7 @@ class TidelightGalleryTest {
             render(name, dark)
         }
         for (name in listOf("search", "search-empty", "settings", "appearance", "downloads", "rewind", "sitting", "artist",
-            "home-idle", "home-first", "home-wide", "home-large", "player-wide", "player-small", "player-missing",
+            "home-idle", "home-first", "home-wide", "home-large", "player-wide", "player-small", "player-missing", "player-spotify",
             "player-large", "library-large", "queue-large", "album-missing", "player-error", "playlist", "player-sleep", "player-eq", "player-menu")) render(name)
     }
 
@@ -145,6 +154,7 @@ class TidelightGalleryTest {
             "missing" -> null
             "wide" -> cover(0, 320, 180)
             "small" -> cover(2, 128, 128)
+            "spotify" -> cover(0, 640, 640)
             else -> covers.first()
         }
         val song = songs.first().copy(artwork = art,
@@ -168,7 +178,10 @@ class TidelightGalleryTest {
             MutableStateFlow(if (art == null) null else Waveform.of(List(64) { (it * 127 + it * it * 33) % 204 + 51 }))
         }, { sittings }, {})
         val palette = tidelightPalette(FolioTint.FOLIO, dark)
-        val scene = ImageComposeScene(768, 1706, density = Density(2f, if (large) 1.3f else 1f), coroutineContext = dispatcher) {
+        // The covers' sizes only show their effect at the owner's real density (1440 px wide, 3.75x).
+        val sharp = name in listOf("player-spotify", "player-wide", "player-small", "home-wide")
+        val scale = if (sharp) 3.75f else 2f
+        val scene = ImageComposeScene((384 * scale).toInt(), (853 * scale).toInt(), density = Density(scale, if (large) 1.3f else 1f), coroutineContext = dispatcher) {
             KainosTheme(palette, skinTokens(Skin.TIDELIGHT, phone = true)) {
                 CompositionLocalProvider(LocalContentColor provides palette.scheme.onBackground, LocalRadioBindings provides bindings, LocalPlayingId provides song.canonicalId) {
                     val scope = rememberCoroutineScope()

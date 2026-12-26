@@ -25,6 +25,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.domain.model.Artwork
+import com.universalmusic.player.ui.theme.TideCream
+import com.universalmusic.player.ui.theme.TidePeach
 
 @Composable
 internal fun TideMini(
@@ -33,12 +35,12 @@ internal fun TideMini(
     progress: () -> Float, coverBounds: (Rect) -> Unit, buttonBounds: (Rect) -> Unit,
 ) {
     val light = rememberAlbumLight(artwork?.url)
-    val navy = Color(0xFF0A2229)
+    val night = Color(0xFF241D38)
     val press = remember { MutableInteractionSource() }
     Surface(onClick = open, interactionSource = press, modifier = modifier.tidePress(press, .975f), shape = RoundedCornerShape(22.dp),
-        shadowElevation = 8.dp, color = navy, contentColor = Color.White) {
+        shadowElevation = 8.dp, color = night, contentColor = TideCream) {
         Column(Modifier.drawBehind {
-            drawRect(Brush.horizontalGradient(listOf(lerp(navy, light.value, .085f), navy)))
+            drawRect(Brush.horizontalGradient(listOf(lerp(night, light.value, .085f), night)))
         }) {
             Row(Modifier.fillMaxWidth().padding(start = 11.dp, end = 6.dp, top = 9.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -47,12 +49,12 @@ internal fun TideMini(
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(artist, provider).filter(String::isNotBlank).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = Color(0xFFD4E8EB),
+                        style = MaterialTheme.typography.bodySmall, color = Color(0xFFF1DADA),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(Modifier.onGloballyPositioned { buttonBounds(it.boundsInRoot()) }) {
                     Surface(onClick = toggle, modifier = Modifier.size(48.dp), shape = CircleShape,
-                        color = Color.White, contentColor = navy) {
+                        color = TideCream, contentColor = night) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(if (pause) Icons.Default.Pause else Icons.Default.PlayArrow, if (pause) "Pause" else "Play")
                         }
@@ -61,9 +63,9 @@ internal fun TideMini(
                 }
             }
             val rail = Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(3.dp)
-            if (buffering) LinearProgressIndicator(rail, color = Color(0xFFFFB77A))
-            else Box(rail.background(Color.White.copy(alpha = .24f)).drawBehind {
-                drawRect(Color(0xFFFFB77A), size = Size(size.width * progress().coerceIn(0f, 1f), size.height))
+            if (buffering) LinearProgressIndicator(rail, color = TidePeach)
+            else Box(rail.background(TideCream.copy(alpha = .24f)).drawBehind {
+                drawRect(TidePeach, size = Size(size.width * progress().coerceIn(0f, 1f), size.height))
             })
         }
     }

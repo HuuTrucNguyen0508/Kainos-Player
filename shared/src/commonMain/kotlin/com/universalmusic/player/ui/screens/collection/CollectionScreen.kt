@@ -19,6 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.LocalContentColor
 import com.universalmusic.player.ui.theme.isTidelight
+import com.universalmusic.player.ui.theme.TideCream
 import com.universalmusic.player.ui.components.TideArtwork
 import com.universalmusic.player.ui.components.LocalPlayingId
 import com.universalmusic.player.ui.components.TideCurve
@@ -502,7 +503,7 @@ private fun CollectionHeaderSlip(
     if (isTidelight()) {
         Box(Modifier.fillMaxWidth()) {
             TideArtwork(header.artwork ?: state.tracks.firstOrNull()?.artwork, Modifier.matchParentSize())
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
+            CompositionLocalProvider(LocalContentColor provides TideCream) {
                 Column {
                     Box(Modifier.fillMaxWidth().tideShade(true), contentAlignment = Alignment.Center) {
                         Text(header.kind.name, style = MaterialTheme.typography.titleSmall)

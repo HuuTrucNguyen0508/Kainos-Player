@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.universalmusic.player.ui.LocalPlayerSheet
 import com.universalmusic.player.ui.components.*
 import com.universalmusic.player.ui.theme.Accents
+import com.universalmusic.player.ui.theme.TideCream
 
 @Composable
 internal fun TidePlayer(
@@ -47,7 +48,7 @@ internal fun TidePlayer(
                             TideArtwork(track?.artwork, Modifier.fillMaxSize().then(lift), player = true)
                         }
                     }
-                    CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    CompositionLocalProvider(LocalContentColor provides TideCream) {
                         Row(Modifier.fillMaxWidth().tideShade(true).padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             if (onClose != null) IconButton(onClick = onClose) {

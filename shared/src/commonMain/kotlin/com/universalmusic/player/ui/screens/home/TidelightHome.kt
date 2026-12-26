@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.ui.components.*
+import com.universalmusic.player.ui.theme.TideCream
 
 @Composable
 internal fun TideHomeHeader(
@@ -38,13 +39,13 @@ internal fun TideHomeHeader(
     val playing = focus is SessionFocus.Restored && focus.isPlaying
     Box(modifier.fillMaxWidth().clipToBounds()) {
         TideArtwork(track?.artwork, Modifier.matchParentSize())
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
+        CompositionLocalProvider(LocalContentColor provides TideCream) {
             Column {
                 Row(Modifier.fillMaxWidth().tideShade(true).padding(horizontal = 20.dp).heightIn(min = 60.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("Home", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
                     if (onRewind != null) {
-                        TextButton(onClick = onRewind, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                        TextButton(onClick = onRewind, colors = ButtonDefaults.textButtonColors(contentColor = TideCream)) {
                             Icon(Icons.Default.History, null, Modifier.size(19.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Rewind")
@@ -58,14 +59,14 @@ internal fun TideHomeHeader(
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(if (focus != null && track != null) "${sessionEyebrow(focus)} · ${sessionSourceLabel(track)}".uppercase()
                             else "KAINOS PLAYER", style = MaterialTheme.typography.labelSmall,
-                            letterSpacing = 1.sp, color = Color(0xFFD8FFFA))
+                            letterSpacing = 1.sp, color = Color(0xFFFFE3D3))
                         Text(track?.title ?: "Your music", style = MaterialTheme.typography.headlineLarge,
                             letterSpacing = (-1).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(track?.artistLine ?: "Open library", style = MaterialTheme.typography.bodyLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Surface(onClick = onPlay, shape = CircleShape, modifier = Modifier.size(48.dp),
-                        color = Color.White, contentColor = Color(0xFF122629)) {
+                        color = TideCream, contentColor = Color(0xFF32282B)) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(if (playing || track == null) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.PlayArrow,
                                 when {
@@ -97,7 +98,7 @@ internal fun TideFavorites(
             Box(Modifier.size(48.dp).shadow(6.dp, RoundedCornerShape(16.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFFFF895E), Color(0xFFBA164D)))),
                 contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Favorite, null, tint = Color.White)
+                Icon(Icons.Default.Favorite, null, tint = TideCream)
             }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text("Favorites", style = MaterialTheme.typography.titleMedium)
@@ -135,7 +136,7 @@ internal fun TideRecents(tracks: List<Track>, actions: TrackActionsPresenter?, p
                     Box {
                         ArtworkImage(track.artwork, track.title, Modifier.size(width).shadow(4.dp, MaterialTheme.shapes.large))
                         if (actions != null) {
-                            CompositionLocalProvider(LocalContentColor provides Color.White) {
+                            CompositionLocalProvider(LocalContentColor provides TideCream) {
                                 Box(Modifier.align(Alignment.BottomEnd).drawBehind { drawCircle(TideScrim, 16.dp.toPx()) }) {
                                     TrackActionsMenuButton(track, actions, menu, { menu = it })
                                 }

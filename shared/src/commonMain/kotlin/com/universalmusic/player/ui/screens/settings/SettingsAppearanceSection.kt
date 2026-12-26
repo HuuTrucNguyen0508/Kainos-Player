@@ -147,7 +147,8 @@ private fun AppearanceColours(presenter: SettingsPreferencesPresenter, desktop: 
         }
         Column(Modifier.selectableGroup()) {
             FolioTint.entries.forEach { tint ->
-                val preview = if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) tidelightPalette(tint, dark)
+                val tide = LocalSkinTokens.current.skin == Skin.TIDELIGHT
+                val preview = if (tide) tidelightPalette(tint, dark)
                     else folioPalette(tint, dark)
                 val selected = settings.tint == tint
                 LedgerRow(
@@ -158,8 +159,8 @@ private fun AppearanceColours(presenter: SettingsPreferencesPresenter, desktop: 
                 ) {
                     RadioButton(selected, onClick = null)
                     Column(Modifier.weight(1f)) {
-                        Text(tint.title, style = MaterialTheme.typography.bodyLarge)
-                        Text(tint.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (tide && tint == FolioTint.FOLIO) "Hanami" else tint.title, style = MaterialTheme.typography.bodyLarge)
+                        Text(if (tide && tint == FolioTint.FOLIO) "Cream by day, plum at twilight" else tint.blurb, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(

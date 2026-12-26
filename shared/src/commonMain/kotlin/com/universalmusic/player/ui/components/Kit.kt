@@ -80,6 +80,7 @@ import com.universalmusic.player.ui.theme.GroundStyle
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.Skin
+import com.universalmusic.player.ui.theme.TideCream
 import com.universalmusic.player.ui.theme.contrastingColor
 import com.universalmusic.player.ui.theme.frostGlass
 
@@ -569,7 +570,7 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
         val hue = lerp(TideStatus, palette.accents.forKey(seed), .42f)
         BoxWithConstraints(modifier.background(Brush.linearGradient(listOf(hue, TideStatus))).drawBehind {
             val center = Offset(size.width * .70f, size.height * .76f)
-            for (i in 3..14) drawCircle(Color.White.copy(alpha = .09f), size.minDimension * i / 15,
+            for (i in 3..14) drawCircle(TideCream.copy(alpha = .09f), size.minDimension * i / 15,
                 center, style = Stroke(size.minDimension / 110f))
         }, contentAlignment = Alignment.Center) {
             // A compressed or fully clipped shelf can give the tile zero height.
@@ -577,7 +578,7 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
             val edge = minOf(maxWidth, maxHeight, 320.dp)
             val size = with(LocalDensity.current) { (edge * .52f).toSp() }
             Text(initial, style = MaterialTheme.typography.displaySmall.copy(fontSize = size, lineHeight = size),
-                color = Color.White)
+                color = TideCream)
         }
         return
     }
