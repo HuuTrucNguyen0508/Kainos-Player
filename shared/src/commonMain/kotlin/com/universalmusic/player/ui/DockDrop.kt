@@ -437,7 +437,7 @@ private fun CarryCard(light: Color, content: @Composable () -> Unit) {
             shadowElevation = 2.dp,
             content = body,
         )
-        Skin.CAELESTIA -> Surface(
+        Skin.TIDELIGHT, Skin.CAELESTIA -> Surface(
             shape = shape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shadowElevation = 10.dp,

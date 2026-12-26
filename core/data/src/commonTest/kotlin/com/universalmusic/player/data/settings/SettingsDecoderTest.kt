@@ -7,6 +7,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class SettingsDecoderTest {
+    @Test fun tidelightSurvivesSettingsRoundTrip() {
+        val settings = AppSettings(skin = SkinChoice.TIDELIGHT, tint = FolioTint.NORD)
+        assertEquals(settings, decodeAppSettings(Json.encodeToString(settings)))
+    }
+
     @Test fun legacySchemesKeepOtherSettings() {
         for (legacy in listOf("DRACULA", "OLIVE", "CAELESTIA", "ONE_DARK", "FUTURE")) {
             val decoded = decodeAppSettings("""{"colorScheme":"$legacy","dynamicColor":true,"compactMode":true,"playbackVolume":0.42}""")

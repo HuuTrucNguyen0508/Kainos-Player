@@ -82,10 +82,33 @@ fun KainosTabBar(
     onSelect: (AppDestination) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) {
+        val scheme = MaterialTheme.colorScheme
+        Row(modifier.fillMaxWidth().background(scheme.background)
+            .windowInsetsPadding(WindowInsets.navigationBars).selectableGroup()) {
+            AppDestination.entries.forEach { item ->
+                val active = item == selected
+                val color = if (active) scheme.primary else scheme.onSurfaceVariant
+                Column(
+                    Modifier.weight(1f).selectable(active, role = Role.Tab) { onSelect(item) }
+                        .heightIn(min = 60.dp).padding(vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(54.dp, 30.dp).background(if (active) scheme.primaryContainer else Color.Transparent,
+                        RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                        Icon(item.icon, null, Modifier.size(21.dp), tint = color)
+                    }
+                    Text(item.label, style = MaterialTheme.typography.labelSmall, color = color,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+                }
+            }
+        }
+        return
+    }
     val container = when (LocalSkinTokens.current.skin) {
         Skin.NYX, Skin.FROST, Skin.STILLWATER -> Color.Transparent
         Skin.FOLIO -> LocalKainosPalette.current.sheet
-        Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
+        Skin.TIDELIGHT, Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
     }
     Slip(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 8.dp, vertical = 4.dp)) {
         Row(
@@ -118,7 +141,7 @@ fun KainosRail(
     val container = when (tokens.skin) {
         Skin.FOLIO -> palette.ground
         Skin.FROST, Skin.STILLWATER -> Color.Transparent
-        Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
+        Skin.TIDELIGHT, Skin.CAELESTIA -> MaterialTheme.colorScheme.surfaceContainer
         Skin.NYX -> NyxLightTokens.slab
     }
     Column(

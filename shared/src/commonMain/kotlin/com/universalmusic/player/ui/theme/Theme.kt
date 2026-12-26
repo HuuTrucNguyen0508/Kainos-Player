@@ -43,6 +43,7 @@ fun resolveTheme(
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
+    if (skin == Skin.TIDELIGHT) return ResolvedTheme(skin, tidelightPalette(settings.tint, dark), false)
     if (skin == Skin.FROST) {
         // Frost is grey glass whatever the scheme's colours; the desktop only decides light or dark.
         return ResolvedTheme(skin, frostPalette(if (following) scheme.isDark else dark), following)

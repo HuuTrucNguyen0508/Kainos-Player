@@ -43,18 +43,20 @@ import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.Skin
 import com.universalmusic.player.ui.theme.LocalFollowingCaelestia
 import com.universalmusic.player.ui.theme.folioPalette
+import com.universalmusic.player.ui.theme.tidelightPalette
 
 @Composable
 internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter, platform: String = platformLabel()) {
     val settings by presenter.state.collectAsState()
     val desktop = platform != "Android"
     val stillwater = desktop && LocalSkinTokens.current.skin == Skin.STILLWATER
-    val selectedSkin = if (!desktop && settings.skin == SkinChoice.STILLWATER) SkinChoice.PLATFORM_DEFAULT else settings.skin
+    val hidden = if (desktop) SkinChoice.TIDELIGHT else SkinChoice.STILLWATER
+    val selectedSkin = if (settings.skin == hidden) SkinChoice.PLATFORM_DEFAULT else settings.skin
     val following = LocalFollowingCaelestia.current
     SectionRule("Skin")
     val choices: @Composable () -> Unit = {
         SkinChoice.entries.forEach { skin ->
-            if (!desktop && skin == SkinChoice.STILLWATER) return@forEach
+            if (skin == hidden) return@forEach
             KainosChip(
                 selected = selectedSkin == skin,
                 onClick = { presenter.change { it.copy(skin = skin) } },
@@ -65,6 +67,7 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter, 
                     SkinChoice.FROST -> "Frost"
                     SkinChoice.NYX -> "Nyx"
                     SkinChoice.STILLWATER -> "Stillwater"
+                    SkinChoice.TIDELIGHT -> "Tidelight"
                 },
                 accent = when (skin) {
                     SkinChoice.PLATFORM_DEFAULT -> AccentSlot.Gray
@@ -72,7 +75,7 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter, 
                     SkinChoice.CAELESTIA -> AccentSlot.Purple
                     SkinChoice.FROST -> AccentSlot.Gray
                     SkinChoice.NYX -> AccentSlot.Purple
-                    SkinChoice.STILLWATER -> AccentSlot.Teal
+                    SkinChoice.STILLWATER, SkinChoice.TIDELIGHT -> AccentSlot.Teal
                 },
             )
         }
@@ -85,7 +88,7 @@ internal fun SettingsAppearanceSection(presenter: SettingsPreferencesPresenter, 
     Text(
         if (stillwater) "Stillwater uses its own dark colours and coastal wallpaper."
         else if (desktop) "Match desktop follows your current skin. In light mode it uses Frost Light for a Nyx desktop."
-        else "Platform default uses Folio. Choose a skin to change the style.",
+        else "Platform default uses Tidelight. Choose a skin to change the style.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -140,7 +143,8 @@ private fun AppearanceColours(presenter: SettingsPreferencesPresenter, desktop: 
         }
         Column(Modifier.selectableGroup()) {
             FolioTint.entries.forEach { tint ->
-                val preview = folioPalette(tint, dark)
+                val preview = if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) tidelightPalette(tint, dark)
+                    else folioPalette(tint, dark)
                 val selected = settings.tint == tint
                 LedgerRow(
                     modifier = Modifier.selectable(selected, role = Role.RadioButton) {
