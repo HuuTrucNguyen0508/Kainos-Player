@@ -17,6 +17,15 @@ private val kainosSans = FontFamily(
     Font(R.font.kainos_sans, FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
     Font(R.font.kainos_sans, FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
 )
+
+// HyperOS draws every weight of the variable file above at 400 (seen on the POCO F7 Ultra), so
+// Tidelight, whose titles lead by weight, uses one static cut of the same font per weight.
+private val kainosSansCuts = FontFamily(
+    Font(R.font.kainos_sans_regular, FontWeight.Normal),
+    Font(R.font.kainos_sans_medium, FontWeight.Medium),
+    Font(R.font.kainos_sans_semi_bold, FontWeight.SemiBold),
+    Font(R.font.kainos_sans_bold, FontWeight.Bold),
+)
 private val notoSerif = FontFamily(Font(R.font.noto_serif))
 private val firaSans = FontFamily(
     Font(R.font.fira_sans_extra_light, FontWeight.ExtraLight),
@@ -24,7 +33,8 @@ private val firaSans = FontFamily(
     Font(R.font.fira_sans_medium, FontWeight.Medium),
 )
 
-internal actual fun stillwaterFontFamily(): FontFamily = kainosSans
+// Only Tidelight reaches this on Android; Stillwater itself is a desktop skin.
+internal actual fun stillwaterFontFamily(): FontFamily = kainosSansCuts
 internal actual fun caelestiaFontFamily(): FontFamily = kainosSans
 internal actual fun folioDisplayFontFamily(): FontFamily = notoSerif
 internal actual fun folioBodyFontFamily(): FontFamily = kainosSans

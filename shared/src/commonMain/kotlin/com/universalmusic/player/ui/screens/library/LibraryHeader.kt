@@ -1,5 +1,10 @@
 package com.universalmusic.player.ui.screens
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.universalmusic.player.ui.components.TideFieldShape
+import com.universalmusic.player.ui.components.tideField
+import com.universalmusic.player.ui.components.tideFieldColors
+
 import com.universalmusic.player.ui.theme.stillwater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -34,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.universalmusic.player.ui.theme.isTidelight
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -179,12 +184,12 @@ internal fun LibraryTitleRow(localState: ProviderState, onRefreshLocal: () -> Un
     Row(
         Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(if (isTidelight()) 66.dp else 48.dp)
             .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Library", style = MaterialTheme.typography.headlineMedium)
+        Text("Library", style = if (isTidelight()) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium)
         LibraryRefreshButton(localState, onRefreshLocal)
     }
 }
@@ -257,8 +262,8 @@ internal fun LibrarySearchField(
     OutlinedTextField(
         value = queryField,
         onValueChange = onQueryField,
-        shape = if (nyx || stillwater != null) MaterialTheme.shapes.medium else OutlinedTextFieldDefaults.shape,
-        colors = if (nyx) {
+        shape = if (isTidelight()) TideFieldShape else if (nyx || stillwater != null) MaterialTheme.shapes.medium else OutlinedTextFieldDefaults.shape,
+        colors = if (isTidelight()) tideFieldColors() else if (nyx) {
             OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = NyxLightTokens.inputBase,
                 unfocusedContainerColor = NyxLightTokens.inputBase,
@@ -283,7 +288,7 @@ internal fun LibrarySearchField(
         } else {
             OutlinedTextFieldDefaults.colors()
         },
-        modifier = modifier
+        modifier = modifier.tideField()
             .focusRequester(searchFocusRequester)
             .onFocusChanged { onSearchFocusChanged(it.isFocused) }
             .reportsTextInputFocus()

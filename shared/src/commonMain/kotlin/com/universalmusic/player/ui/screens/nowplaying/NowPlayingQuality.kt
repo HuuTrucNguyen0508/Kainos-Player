@@ -93,7 +93,7 @@ internal fun NowPlayingErrorBlock(
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(top = 8.dp),
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val actions = @Composable {
         TextButton(onClick = onRetry) { Text("Retry") }
         if (hasFallbacks) {
             TextButton(onClick = onTryAnother) { Text("Try another source") }
@@ -102,6 +102,9 @@ internal fun NowPlayingErrorBlock(
             Text(if (showDiagnostics) "Hide diagnostics" else "Diagnostics")
         }
     }
+    if (com.universalmusic.player.ui.theme.isTidelight()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
+    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
 }
 
 @Composable

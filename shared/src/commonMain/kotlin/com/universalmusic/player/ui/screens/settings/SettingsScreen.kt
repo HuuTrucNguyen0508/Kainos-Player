@@ -89,7 +89,7 @@ internal fun SettingsFrame(
                     Modifier.fillMaxSize().verticalScroll(rememberTabScrollState()).padding(20.dp).padding(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    Text("Settings", style = MaterialTheme.typography.displaySmall)
+                    Text("Settings", style = if (com.universalmusic.player.ui.theme.isTidelight()) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displaySmall)
                     Row(Modifier.horizontalScroll(rememberScrollState()).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         SettingsSection.entries.forEach { item ->

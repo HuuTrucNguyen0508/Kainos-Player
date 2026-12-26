@@ -34,6 +34,8 @@ internal class SuccessorPrefetcher(
     private val turn: PlaybackTurn,
     /** True while a sleep timer may freeze playback at the end of this track. */
     private val heldAtTrackEnd: () -> Boolean,
+    /** True while a station's batch is on its way, which Repeat All waits for before it loops. */
+    private val batchIsComing: () -> Boolean,
     private val scope: CoroutineScope,
     private val sessionContext: CoroutineContext,
     private val clock: () -> Long,
@@ -60,6 +62,7 @@ internal class SuccessorPrefetcher(
     private fun resolutionTrack(track: Track): Track = track.copy(durationMs = null, artwork = null)
 
     private fun nextTarget(): PrefetchTarget? {
+        if (queue.isWrapToStart(respectRepeatOne = true) && batchIsComing()) return null
         val next = queue.nextIndex()?.let { queue.queue.value.items.getOrNull(it) } ?: return null
         return PrefetchTarget(next.id, resolutionTrack(next.track))
     }

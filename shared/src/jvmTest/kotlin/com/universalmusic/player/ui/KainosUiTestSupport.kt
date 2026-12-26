@@ -39,7 +39,7 @@ internal fun localTracks(count: Int): List<Track> = List(count) { index ->
 /** Track menu actions that only record what they were asked to do. */
 internal class RecordedTrackActions(
     openCollection: ((com.universalmusic.player.ui.screens.CollectionRef) -> Unit)? = null,
-    startRadio: ((Track) -> Unit)? = null,
+    startStation: ((List<Track>, String?) -> Boolean)? = null,
 ) {
     val calls = mutableListOf<String>()
     val favorites = MutableStateFlow<Set<String>>(emptySet())
@@ -65,7 +65,7 @@ internal class RecordedTrackActions(
             PersistedKainosPlaylist(id = "new", title = name).also { playlists.value = playlists.value + it }
         },
         openCollection = openCollection,
-        startRadioAction = startRadio,
+        startStationAction = startStation,
     )
 }
 

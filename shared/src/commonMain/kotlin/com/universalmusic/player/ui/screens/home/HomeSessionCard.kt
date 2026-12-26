@@ -34,6 +34,7 @@ internal fun SessionCard(
     onResume: () -> Unit,
     onPlayLast: (Track, List<Track>) -> Unit,
     modifier: Modifier = Modifier,
+    onRewind: (() -> Unit)? = null,
 ) {
     val track = when (focus) {
         is SessionFocus.Restored -> focus.track
@@ -62,6 +63,10 @@ internal fun SessionCard(
         }
     }
 
+    if (com.universalmusic.player.ui.theme.isTidelight()) {
+        TideHomeHeader(focus, onCardClick, onPlayClick, onRewind, modifier)
+        return
+    }
     BoxWithConstraints(modifier) {
         val artSize = if (maxWidth >= 600.dp) 88.dp else 72.dp
         Slip(onClick = onCardClick) {

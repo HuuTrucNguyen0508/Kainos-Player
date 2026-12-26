@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.sp
 import com.universalmusic.player.data.settings.SkinChoice
 import com.universalmusic.player.platform.platformLabel
 
-enum class Skin { FOLIO, CAELESTIA, FROST, NYX, STILLWATER }
+enum class Skin { FOLIO, CAELESTIA, FROST, NYX, STILLWATER, TIDELIGHT }
 enum class SeekStyle { RULED, WAVY, LINE, CELLS, METER }
 enum class GroundStyle { DOTTED_PAPER, PLAIN, WALLPAPER, SKY }
 
@@ -58,7 +58,7 @@ fun resolveSkin(
     SkinChoice.FROST -> Skin.FROST
     SkinChoice.STILLWATER -> if (platform == "Linux") Skin.STILLWATER else Skin.FOLIO
     SkinChoice.NYX -> Skin.NYX
-    SkinChoice.PLATFORM_DEFAULT -> if (platform == "Android") Skin.FOLIO else desktopEnv ?: Skin.CAELESTIA
+    SkinChoice.TIDELIGHT, SkinChoice.PLATFORM_DEFAULT -> if (platform == "Android") Skin.TIDELIGHT else desktopEnv ?: Skin.CAELESTIA
 }
 
 internal expect fun stillwaterFontFamily(): FontFamily
@@ -79,7 +79,11 @@ internal expect val nyxTypeScale: Float
 private fun typography(skin: Skin, display: FontFamily, body: FontFamily, phone: Boolean): Typography {
     val folio = skin == Skin.FOLIO
     val frost = skin == Skin.FROST
-    val heading = if (folio) FontWeight.Normal else FontWeight.Medium
+    val heading = when (skin) {
+        Skin.FOLIO -> FontWeight.Normal
+        Skin.TIDELIGHT -> FontWeight.Bold
+        else -> FontWeight.Medium
+    }
     val titleFamily = if (frost) body else display
     val figure = if (frost) FontWeight.ExtraLight else heading
     fun size(mobile: Int, folioDesktop: Int, wide: Int) = when {
@@ -108,6 +112,14 @@ private fun typography(skin: Skin, display: FontFamily, body: FontFamily, phone:
 }
 
 fun skinTokens(skin: Skin, cell: Dp = 5.dp, phone: Boolean = false): SkinTokens {
+    if (skin == Skin.TIDELIGHT) {
+        val family = stillwaterFontFamily() // bundled Kainos Sans on Android
+        val rounding = Rounding(6.dp, 10.dp, 14.dp, 18.dp, 22.dp, 24.dp, 28.dp, 34.dp)
+        return SkinTokens(skin, typography(skin, family, family, phone), family, Shapes(
+            RoundedCornerShape(6.dp), RoundedCornerShape(10.dp), RoundedCornerShape(14.dp),
+            RoundedCornerShape(22.dp), RoundedCornerShape(28.dp),
+        ), rounding, shellMotion(), SeekStyle.LINE, GroundStyle.PLAIN)
+    }
     if (skin == Skin.STILLWATER) return stillwaterTokens()
     if (skin == Skin.FROST) return frostTokens(phone)
     if (skin == Skin.NYX) return nyxTokens(cell)

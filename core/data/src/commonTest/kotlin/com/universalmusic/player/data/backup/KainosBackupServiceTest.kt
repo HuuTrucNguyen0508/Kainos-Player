@@ -111,6 +111,15 @@ class KainosBackupServiceTest {
         assertEquals(newer, target.equalizer.equalizerOf(targetPath))
     }
 
+    @Test fun tidelightRestoresWithItsTint() = runTest {
+        val source = device("phone", catalog = emptyList())
+        source.settings = AppSettings(skin = SkinChoice.TIDELIGHT, tint = FolioTint.GRUVBOX)
+        val fresh = device("new", catalog = emptyList())
+        fresh.service.restore(decodeKainosBackup(encodeKainosBackup(source.service.export())))
+        assertEquals(SkinChoice.TIDELIGHT, fresh.settings.skin)
+        assertEquals(FolioTint.GRUVBOX, fresh.settings.tint)
+    }
+
     @Test
     fun restoringIntoAFreshDeviceAddsEverythingAndASecondRestoreChangesNothing() = runTest {
         val source = device("pc-1", catalog = listOf(songA))

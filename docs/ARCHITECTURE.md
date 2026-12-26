@@ -11,7 +11,8 @@ The storage, identity and module redesign has been on `main` since 2026-10-03. K
 | `provider:spotify` | Spotify API/auth, librespot and Web Playback hosts | `core:model`, `core:data` |
 | `provider:youtube` | YouTube search, NewPipe/yt-dlp resolution and audio download | `core:model`, `core:data` |
 | `sync` | LAN coordinator, HTTPS hub/client, certificate pinning, vault I/O and transfers | `core:model`, `core:data`, `provider:local` |
-| `shared` | Compose UI, seven presenters, navigation, AppContainer (which wires Search radio to the providers) | All modules above |
+| `radio` | Universal Radio: the station engine, its suggestion lanes (YouTube Music, Deezer, ListenBrainz, Spotify radio, the listener's library, measured sound) and the finders that turn a suggestion into a playable copy | `core:model`, `core:playback` |
+| `shared` | Compose UI, seven presenters, navigation, AppContainer (which wires Search radio and Universal Radio to the providers) | All modules above |
 | `androidApp`, `desktopApp` | Platform entry points and packaging | `shared` |
 
 `core:*` has no provider or sync implementation dependency. Sync contracts retain their existing `data.sync` package inside `core:model`, so a package name alone does not identify its Gradle module. Store interfaces and persisted DTOs likewise live in `core:model`; storage implementations live in `core:data`. Local hashing stays in `provider:local` and is reused by vault I/O.
@@ -32,7 +33,7 @@ In the order it builds them, it creates:
 - **The `PlayerSession`.** It receives the platform playback engine, the source resolver, the enrichment hook that asks a provider for a stream, the cache lookup that turns a hearted track into a local file, session persistence, and the radio factory. Around it come the sleep timer, the listening-handoff and the play-history tracker.
 - **Wiring between them.** It keeps the Now Playing heart in step with the library, fills in a playing local track's embedded artwork and tags, starts the initial library, playlist, history and local-scan loads, restores the session paused, and then sets `ready`.
 
-It then exposes app-wide actions that screens call instead of reaching into those parts: `playTracks`, `playSearchResults`, `startRadio`, `playFavorites`, `playKainosPlaylist`, `playAlbumById`, `playLocalFolder`, `unifiedSearch`, `refreshSpotifyLibrary`, `refreshLocalLibrary`, the hearted-download actions (retry, remove, download, pin, match override, Wi-Fi only), `restoreBackup`, `updateSettings`, the music-folder and vault-folder pickers, `onAppForeground` / `onAppBackground`, and `uiRequests`, the channel desktop shortcuts use to reach the UI. It also exposes the duplicate groups that Hide duplicates uses.
+It then exposes app-wide actions that screens call instead of reaching into those parts: `playTracks`, `playSearchResults`, `startStation`, `setStationDials`, `pastSittings`, `playFavorites`, `playKainosPlaylist`, `playAlbumById`, `playLocalFolder`, `unifiedSearch`, `refreshSpotifyLibrary`, `refreshLocalLibrary`, the hearted-download actions (retry, remove, download, pin, match override, Wi-Fi only), `restoreBackup`, `updateSettings`, the music-folder and vault-folder pickers, `onAppForeground` / `onAppBackground`, and `uiRequests`, the channel desktop shortcuts use to reach the UI. It also exposes the duplicate groups that Hide duplicates uses.
 
 `hubOnly` mode (`kainos-player --hub-only`) builds the same object but leaves out everything that belongs to a window: it binds no media controls, restores and records no listening session, runs no download-connectivity monitor or missing-heart download pass, and never lets remote devices see its player. It only serves Home sync.
 
@@ -71,6 +72,11 @@ The confinement rules do not change with these units. Session units run on the s
 | `EqualizerRepository`, `track_eq` | `core:data` | Analysed curves and the owner's edits by playback location, newest-edit-wins merging, and import and export for Home sync |
 | `LocalEqPass`, `FfmpegSpectrumAnalyzer` | `provider:local` | The serialized, cancellable octave-spectrum pass over new and changed local library files (desktop only), run after the loudness pass |
 | `EqualizerSync` | `core:model`, `sync` | The `/kainos-sync/v3/eq` exchange: the PC's analysed curves and every stamped edit, matched like loudness |
+| `RecordingMatch` | `core:model` | The only rule for "the same recording" across services: same, unsure or different, by name, version, length and ISRC |
+| `UniversalRadio`, `StationMemory`, `LaneDesk`, `RankFusion`, `StationDraw`, `CopyDesk` | `radio` | One station: what it remembers, asking the lanes, joining their answers, drawing songs under the two dials, and finding copies. Design in [the plan](plans/universal-radio.md) |
+| `RadioLookups` | `radio` | Every keyless metadata request: pacing per host, one flight per question, and the answers kept in `radio_lookup` |
+| `RadioStations` | `shared` | Builds stations and passes finished songs, skips and hearts to the one that continues the queue |
+| `LocalFeaturePass`, `FeatureRepository`, `FeatureSync` | `provider:local`, `core:data`, `core:model`, `sync` | Tempo, energy, spectrum, waveform and ISRC per local file: measured with ffmpeg after the EQ pass (desktop and hub), sent on `/kainos-sync/v3/features` |
 | `DuplicateTracks` | `core:model` | Which listed songs are the same recording from different sources, for Hide duplicates |
 | `TrackSort`, `AlbumTrackOrder` | `core:model` | Library sort orders and album track order |
 | `LastGoodDiscoverWeekly` | `provider:spotify` | The last Discover Weekly kept per account, so a failed refresh keeps the shelf |
@@ -80,7 +86,7 @@ The confinement rules do not change with these units. Session units run on the s
 
 ## Database migrations
 
-The schema is at version 11. SQLDelight numbers it as one more than the highest migration file, and `core/data/src/commonMain/sqldelight/com/universalmusic/player/data/db/` holds `1.sqm` to `10.sqm`; `N.sqm` upgrades version N to N+1. Verification fixtures for installed versions are in `core/data/src/commonMain/sqldelight/databases/` (`1.db`, `2.db`, `3.db`, `5.db` to `10.db`).
+The schema is at version 12. SQLDelight numbers it as one more than the highest migration file, and `core/data/src/commonMain/sqldelight/com/universalmusic/player/data/db/` holds `1.sqm` to `11.sqm`; `N.sqm` upgrades version N to N+1. Verification fixtures for installed versions are in `core/data/src/commonMain/sqldelight/databases/` (`1.db`, `2.db`, `3.db`, `5.db` to `11.db`).
 
 | Migration | Adds |
 | --- | --- |
@@ -94,6 +100,7 @@ The schema is at version 11. SQLDelight numbers it as one more than the highest 
 | `8.sqm` | `session_state.radio_provider`, so a restored queue keeps its radio |
 | `9.sqm` | Local file tags on `local_track` (album artist, track and disc number, year, genre, `tags_version`), the `track_loudness` table, the saved Spotify library (`spotify_library_state`, `spotify_liked_track`, `spotify_playlist`, `spotify_playlist_track`) and `home_sync_skip` |
 | `10.sqm` | The `track_eq` table of per-track equalizer curves and edits |
+| `11.sqm` | `play_event.end_reason`, `session_state.station_json`, the `track_feature` analyses and the `radio_lookup` cache |
 
 The Android version code is the schema version times 100,000 plus the commit count (`build-logic`, `KainosVersion.kt`), so Android refuses to install a build with an older schema over a newer database. Desktop reports a database written by a newer build with a message that names it.
 

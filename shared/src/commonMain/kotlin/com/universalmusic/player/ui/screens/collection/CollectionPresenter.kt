@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-internal enum class CollectionKind { Album, Artist, Playlist }
+internal enum class CollectionKind { Album, Artist, Playlist, History }
 
 /** What the top of a collection page says about it. */
 internal data class CollectionHeader(
@@ -61,6 +61,8 @@ internal data class CollectionChunk(
 )
 
 internal sealed interface CollectionSource {
+    class History(val page: CollectionRef.History) : CollectionSource
+
     /** Songs fetched a page at a time on demand: provider playlists, and Spotify albums and artists in one page. */
     fun interface Paged : CollectionSource {
         suspend fun page(cursor: String?): CollectionChunk
@@ -121,6 +123,7 @@ internal class CollectionPresenter(
     private val dispatcher: CoroutineDispatcher,
     private val editor: PlaylistEditor? = null,
 ) {
+    val history = (source as? CollectionSource.History)?.page
     private val mutableState = MutableStateFlow(CollectionState(header))
     val state: StateFlow<CollectionState> = mutableState.asStateFlow()
     private val pages = Mutex()
@@ -129,6 +132,10 @@ internal class CollectionPresenter(
 
     init {
         when (source) {
+            is CollectionSource.History -> {
+                val tracks = (source.page as? CollectionRef.Sitting)?.entry?.sitting?.tracks.orEmpty()
+                mutableState.value = CollectionState(header, tracks, total = tracks.size, cursor = PlaylistCursor.End)
+            }
             is CollectionSource.Paged -> loadMore()
             is CollectionSource.Live -> scope.launch {
                 source.content.collect { chunk ->
@@ -177,6 +184,14 @@ internal class CollectionPresenter(
             }
             val tracks = state.value.tracks
             if (state.value.complete && tracks.isNotEmpty()) onReady(tracks, startIndex.coerceIn(0, tracks.lastIndex), shuffle)
+        }
+    }
+
+    /** A station takes a few seeds, so the songs already here will do; only an empty page loads its first ones. */
+    fun startRadio(onReady: (List<Track>) -> Unit) {
+        scope.launch {
+            if (state.value.tracks.isEmpty() && source is CollectionSource.Paged) fetchNext(source)
+            state.value.tracks.takeIf { it.isNotEmpty() }?.let(onReady)
         }
     }
 

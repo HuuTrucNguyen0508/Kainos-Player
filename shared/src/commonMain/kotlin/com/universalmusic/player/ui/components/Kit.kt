@@ -48,6 +48,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -78,6 +80,7 @@ import com.universalmusic.player.ui.theme.GroundStyle
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.Skin
+import com.universalmusic.player.ui.theme.TideCream
 import com.universalmusic.player.ui.theme.contrastingColor
 import com.universalmusic.player.ui.theme.frostGlass
 
@@ -87,6 +90,9 @@ fun Modifier.skinGround(): Modifier {
     val palette = LocalKainosPalette.current
     val ground = LocalSkinTokens.current.ground
     if (ground == GroundStyle.WALLPAPER || ground == GroundStyle.SKY) return this
+    if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) {
+        return tideGround(palette.scheme.primaryContainer, palette.ground, palette.isDark)
+    }
     if (ground == GroundStyle.PLAIN) return background(palette.ground)
     val dot = lerp(palette.ground, palette.rule, if (palette.isDark) .8f else 1f)
     return drawWithCache {
@@ -310,9 +316,9 @@ fun Slip(
         return
     }
     if (onClick != null) {
-        Surface(onClick = onClick, modifier = modifier, shape = shape, color = color, border = border, shadowElevation = if (folio) 1.dp else 0.dp, content = content)
+        Surface(onClick = onClick, modifier = modifier, shape = shape, color = color, border = border, shadowElevation = if (tokens.skin == Skin.TIDELIGHT) 3.dp else if (folio) 1.dp else 0.dp, content = content)
     } else {
-        Surface(modifier = modifier, shape = shape, color = color, border = border, shadowElevation = if (folio) 1.dp else 0.dp, content = content)
+        Surface(modifier = modifier, shape = shape, color = color, border = border, shadowElevation = if (tokens.skin == Skin.TIDELIGHT) 3.dp else if (folio) 1.dp else 0.dp, content = content)
     }
 }
 
@@ -338,13 +344,14 @@ fun SectionRule(
         ).padding(vertical = if (folio) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        accent?.let {
+        accent?.takeUnless { tokens.skin == Skin.TIDELIGHT }?.let {
             AccentTick(palette.accent(it, AccentUse.Mark))
             Spacer(Modifier.width(8.dp))
         }
         Text(
             title,
-            style = if (folio) MaterialTheme.typography.titleMedium.copy(fontStyle = FontStyle.Italic) else MaterialTheme.typography.titleSmall,
+            style = if (tokens.skin == Skin.TIDELIGHT) MaterialTheme.typography.titleLarge
+                else if (folio) MaterialTheme.typography.titleMedium.copy(fontStyle = FontStyle.Italic) else MaterialTheme.typography.titleSmall,
             modifier = Modifier.weight(1f),
         )
         trailing?.invoke(this)
@@ -405,7 +412,7 @@ fun LedgerRow(
             )
             .padding(horizontal = 8.dp, vertical = if (header) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tokens.skin == Skin.TIDELIGHT) 8.dp else 12.dp),
         content = content,
     )
 }
@@ -498,6 +505,22 @@ fun KainosChip(
         }
         return
     }
+    if (tokens.skin == Skin.TIDELIGHT) {
+        Row(modifier.clip(tokens.rounding.full)
+            .toggleable(selected, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
+            .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            val ink = if (selected) scheme.onPrimary else scheme.onSurface
+            Row(Modifier.background(if (selected) scheme.primary else scheme.surfaceVariant, tokens.rounding.full)
+                .padding(horizontal = 7.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                val icon = if (selected) Icons.Default.Check else leadingIcon
+                if (icon != null) Icon(icon, null, Modifier.size(15.dp), tint = ink)
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                    color = if (enabled) ink else ink.copy(alpha = .45f))
+            }
+        }
+        return
+    }
     // Folio and Frost mark "on" by inverting ink and ground.
     val selectedFill = if (folio) scheme.onBackground else if (frost) scheme.primary else scheme.secondaryContainer
     val selectedInk = if (folio) scheme.background else if (frost) scheme.onPrimary else scheme.onSecondaryContainer
@@ -543,6 +566,22 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
     val nyx = tokens.skin == Skin.NYX
     val stillwater = tokens.skin.stillwater
     val initial = seed.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
+    if (tokens.skin == Skin.TIDELIGHT) {
+        val hue = lerp(TideStatus, palette.accents.forKey(seed), .42f)
+        BoxWithConstraints(modifier.background(Brush.linearGradient(listOf(hue, TideStatus))).drawBehind {
+            val center = Offset(size.width * .70f, size.height * .76f)
+            for (i in 3..14) drawCircle(TideCream.copy(alpha = .09f), size.minDimension * i / 15,
+                center, style = Stroke(size.minDimension / 110f))
+        }, contentAlignment = Alignment.Center) {
+            // A compressed or fully clipped shelf can give the tile zero height.
+            if (constraints.maxWidth == 0 || constraints.maxHeight == 0) return@BoxWithConstraints
+            val edge = minOf(maxWidth, maxHeight, 320.dp)
+            val size = with(LocalDensity.current) { (edge * .52f).toSp() }
+            Text(initial, style = MaterialTheme.typography.displaySmall.copy(fontSize = size, lineHeight = size),
+                color = TideCream)
+        }
+        return
+    }
     if (stillwater != null) {
         val hue = palette.accents.forKey(seed)
         // Missing covers keep their monogram in the list. At album size it becomes the record label.
@@ -608,7 +647,9 @@ fun PlaceholderArt(seed: String, modifier: Modifier = Modifier) {
 fun AccentBadge(text: String, slot: AccentSlot, modifier: Modifier = Modifier, icon: ImageVector? = null) {
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
-    val container = palette.accentContainer(slot)
+    // Tidelight has no purple or grey of its own; quality keeps its coded hues.
+    val tide = tokens.skin == Skin.TIDELIGHT && (slot == AccentSlot.Purple || slot == AccentSlot.Gray)
+    val container = if (tide) palette.scheme.surfaceVariant else palette.accentContainer(slot)
     Row(
         modifier.widthIn(min = 0.dp)
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(tokens.rounding.small))
@@ -618,7 +659,7 @@ fun AccentBadge(text: String, slot: AccentSlot, modifier: Modifier = Modifier, i
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // Frost has no hue for the slot to echo, so the label takes the muted ink rather than a third grey.
-        val ink = if (tokens.skin == Skin.FROST) MaterialTheme.colorScheme.onSurfaceVariant
+        val ink = if (tide || tokens.skin == Skin.FROST) MaterialTheme.colorScheme.onSurfaceVariant
             else palette.accent(slot, AccentUse.Text, container)
         icon?.let { Icon(it, null, Modifier.size(14.dp), tint = ink) }
         Text(text, style = MaterialTheme.typography.labelSmall, color = ink, maxLines = 1)
@@ -660,10 +701,13 @@ fun PlayButton(
         }
         return
     }
-    val round = folio || tokens.skin == Skin.STILLWATER
+    val round = folio || tokens.skin == Skin.STILLWATER || tokens.skin == Skin.TIDELIGHT
+    val press = if (tokens.skin == Skin.TIDELIGHT) remember { MutableInteractionSource() } else null
     Surface(
         onClick = onClick,
+        interactionSource = press,
         enabled = enabled,
+        shadowElevation = if (tokens.skin == Skin.TIDELIGHT) 8.dp else 0.dp,
         shape = when {
             folio -> tokens.rounding.full
             round -> androidx.compose.foundation.shape.CircleShape
@@ -671,7 +715,7 @@ fun PlayButton(
         },
         color = if (folio) scheme.onBackground else scheme.primary,
         contentColor = if (folio) scheme.background else scheme.onPrimary,
-        modifier = modifier.size(if (round) size else size * 1.25f, if (round) size else size * .8f),
+        modifier = (if (press != null) modifier.tidePress(press, .92f) else modifier).size(if (round) size else size * 1.25f, if (round) size else size * .8f),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -700,6 +744,26 @@ fun AccentToggle(
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
     val frost = tokens.skin == Skin.FROST
+    if (tokens.skin == Skin.TIDELIGHT) {
+        val scheme = MaterialTheme.colorScheme
+        val heart = slot == Accents.heart
+        val color = when {
+            !checked -> scheme.onSurface
+            heart -> palette.accents.pink
+            else -> scheme.onPrimary
+        }
+        androidx.compose.material3.IconButton(
+            onClick, modifier.size(48.dp).background(if (checked && !heart) scheme.primary else Color.Transparent, tokens.rounding.full),
+            enabled = enabled,
+        ) {
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription, tint = if (enabled) color else color.copy(alpha = .38f))
+                if (checked && !heart) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp)
+                    .size(4.dp).background(color, tokens.rounding.full))
+            }
+        }
+        return
+    }
     if (tokens.skin == Skin.NYX) {
         val spacing = LocalNyxSpacing.current
         val boxShape = RoundedCornerShape(tokens.rounding.extraSmall)
@@ -766,7 +830,7 @@ fun DisplayHero(
     val palette = LocalKainosPalette.current
     val tokens = LocalSkinTokens.current
     val typography = MaterialTheme.typography
-    val plainTitle = tokens.skin == Skin.FROST || tokens.skin.stillwater != null
+    val plainTitle = tokens.skin == Skin.TIDELIGHT || tokens.skin == Skin.FROST || tokens.skin.stillwater != null
     if (tokens.skin == Skin.NYX) {
         val spacing = LocalNyxSpacing.current
         val pillShape = RoundedCornerShape(tokens.rounding.normal)

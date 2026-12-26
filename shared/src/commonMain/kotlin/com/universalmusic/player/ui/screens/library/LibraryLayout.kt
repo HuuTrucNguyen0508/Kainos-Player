@@ -120,6 +120,23 @@ internal fun LibraryTabStrip(
         }
         return
     }
+    if (com.universalmusic.player.ui.theme.isTidelight()) {
+        val scheme = MaterialTheme.colorScheme
+        Row(modifier.selectableGroup()) {
+            tabs.forEach { item ->
+                val active = item == selected
+                Box(Modifier.selectable(active, role = Role.Tab) { onSelect(item) }
+                    .heightIn(min = 48.dp).padding(horizontal = 10.dp).drawBehind {
+                        if (active) drawRect(scheme.primary, Offset(0f, size.height - 3.dp.toPx()), Size(size.width, 3.dp.toPx()))
+                    }, contentAlignment = Alignment.Center) {
+                    Text(item.name, style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) scheme.primary else scheme.onSurfaceVariant)
+                }
+            }
+        }
+        return
+    }
     val ink = LocalSkinTokens.current.skin.stillwater?.peach ?: MaterialTheme.colorScheme.onSurface
     Row(modifier.selectableGroup()) {
         tabs.forEach { item ->

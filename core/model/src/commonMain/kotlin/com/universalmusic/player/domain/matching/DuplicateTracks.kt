@@ -30,6 +30,13 @@ object DuplicateTracks {
         return "$artist\u0000$title"
     }
 
+    /** [key] for a song known only by name, as a suggestion service lists it. */
+    internal fun key(title: String, artist: String, fromYouTube: Boolean): String? {
+        val lead = artistKey(artist) ?: return null
+        val song = titleKey(title, lead, if (fromYouTube) Origin.YOUTUBE else Origin.SPOTIFY) ?: return null
+        return "$lead\u0000$song"
+    }
+
     fun origin(track: Track): Origin? {
         val id = track.canonicalId
         return when {
@@ -166,7 +173,7 @@ object DuplicateTracks {
 
     // --- Title -------------------------------------------------------------------------------
 
-    private val bracketed = Regex("""[(\[]([^()\[\]]*)[)\]]""")
+    private val bracketed = Regex("""[(\[（【]([^()\[\]（）【】]*)[)\]）】]""")
     /** "Song - Live at Wembley": Spotify and YouTube put version notes after a spaced dash. */
     private val dashSuffix = Regex("""\s+[-–—]\s+""")
     private val featuringWords = Regex("""^(feat|ft|featuring)\b""")
@@ -176,6 +183,7 @@ object DuplicateTracks {
         Regex("""^(\d{4} )?(digital(ly)? )?remaster(ed)?( \d{4})?( version| edition)?$"""),
         Regex("""^remaster(ed)? (in )?\d{4}( version)?$"""),
         Regex("""^explicit( version)?$"""),
+        Regex("""^album version$"""),
         // Presentation words on YouTube uploads, not versions.
         Regex("""^official( music| lyric)? (video|audio)$"""),
         Regex("""^(lyric|lyrics) video$"""),

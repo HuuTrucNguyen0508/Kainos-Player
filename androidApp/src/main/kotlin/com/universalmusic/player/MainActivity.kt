@@ -77,11 +77,12 @@ class MainActivity : ComponentActivity() {
             val dark = resolveTheme(settings, isSystemInDarkTheme(), null, platform = "Android").palette.isDark
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            UniversalMusicApp(container)
+            UniversalMusicApp(container) { darkStatus ->
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !darkStatus
+            }
         }
         requestLocalMediaPermission()
         handleLaunchIntent(intent)

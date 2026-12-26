@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import com.universalmusic.player.ui.components.SkinPane
 import com.universalmusic.player.ui.components.skinGround
+import com.universalmusic.player.ui.theme.isTidelight
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -156,7 +157,7 @@ internal fun PlayerLayers(
             PlayerSheet(sheet, !queueOpen, player)
             if (queueOpen) {
                 SkinPane(Modifier.fillMaxSize().pointerInput(Unit) {}) {
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { queue() }
+                    Box(Modifier.fillMaxSize().queueInsets()) { queue() }
                 }
             }
             val safeBottom = WindowInsets.safeDrawing.getBottom(LocalDensity.current)
@@ -299,3 +300,7 @@ internal fun Modifier.miniGestures(
             translate(left = swipe) { this@drawWithContent.drawContent() }
         }
 }
+
+/** Tidelight's Queue pads itself, so its sky also fills the space behind the status bar. */
+@Composable
+internal fun Modifier.queueInsets() = if (isTidelight()) this else safeDrawingPadding()

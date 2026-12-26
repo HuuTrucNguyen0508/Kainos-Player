@@ -21,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,7 +79,15 @@ internal fun NowPlayingProgress(
             QuietSeekRail()
         }
     } else {
+        val bindings = LocalRadioBindings.current
+        val location = if (bindings != null) equalizerLocation(now) else null
+        // Key just the subscription. A late analysis must never replace a slider mid-gesture,
+        // and a track switch must drop the previous file's bars before the next flow emits.
+        val waveform = if (bindings != null && location != null) key(bindings, location) {
+            remember { bindings.waveformOf(location) }.collectAsState(initial = null).value
+        } else null
         SkinSlider(
+            waveform = waveform,
             interaction = scrub,
             durationMs = knownDurationMs,
             isPlaying = visible && now.isPlaying,

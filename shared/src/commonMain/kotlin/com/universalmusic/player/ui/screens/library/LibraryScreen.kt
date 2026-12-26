@@ -398,6 +398,7 @@ internal fun LibraryScreen(
             orientation = Orientation.Vertical,
             onDragStopped = { scrollBehavior.nestedScrollConnection.onPostFling(Velocity.Zero, Velocity(0f, it)) },
         ) else Modifier
+        val tide = com.universalmusic.player.ui.theme.isTidelight()
         val collapsible = shortWindow || (!layout.compactHeader && !nyx)
         Column(
             Modifier.fillMaxSize()
@@ -427,7 +428,7 @@ internal fun LibraryScreen(
                         Box(Modifier.weight(1f)) { LibraryTitleRow(state.localState, presenter::refreshLocal) }
                         searchField(Modifier.weight(1f).padding(end = 16.dp, bottom = 8.dp))
                     }
-                    filterRow()
+                    if (!tide) filterRow()
                 } else {
                     LibraryTitleRow(state.localState, presenter::refreshLocal)
                     searchField(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp))
@@ -492,6 +493,17 @@ internal fun LibraryScreen(
                         }
                     }
                     HorizontalDivider(color = NyxLightTokens.hair)
+                } else if (tide && shortWindow) {
+                    // A second filter line would hide the first song after a tab reselect.
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LibraryTabStrip(LibraryTab.entries, tab, ::selectTab)
+                        filters()
+                    }
+                } else if (!layout.compactHeader && tide) {
+                    LibraryTabStrip(LibraryTab.entries, tab, ::selectTab,
+                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp))
+                    if (!shortWindow) filterRow()
                 } else if (!layout.compactHeader) {
                     if (!shortWindow) filterRow()
                     val tabs = @Composable {

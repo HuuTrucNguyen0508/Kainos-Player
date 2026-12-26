@@ -59,16 +59,20 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import com.universalmusic.player.app.AppContainer
+import com.universalmusic.player.domain.model.PlaybackQueue
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.playback.SleepTimerMode
 import com.universalmusic.player.domain.playback.friendlyPlaybackMessage
 import com.universalmusic.player.ui.LocalPlayerSheet
+import com.universalmusic.player.ui.components.RadioReasonLine
 import com.universalmusic.player.ui.components.rememberAlbumLight
 import com.universalmusic.player.ui.components.skinAlbumLight
 import com.universalmusic.player.ui.components.skinGround
 import com.universalmusic.player.ui.theme.LocalKainosPalette
 import com.universalmusic.player.ui.theme.LocalSkinTokens
 import com.universalmusic.player.ui.theme.Skin
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
@@ -91,6 +95,10 @@ fun NowPlayingScreen(
     val ui by presenter.state.collectAsState()
     val remote by container.remoteControl.state.collectAsState()
     val remoteDevice = remote.selected
+    // Read only so that Next follows a station that starts or ends without a queue change.
+    val station by remember(container) {
+        container.player.station.map { it?.id to it?.dry }.distinctUntilChanged()
+    }.collectAsState(null)
     val track = ui.now.track
     // Identity stays fixed across metadata/artwork refresh for the same queue entry.
     val trackIdentity = ui.trackIdentity
@@ -103,7 +111,8 @@ fun NowPlayingScreen(
     var showErrorDiagnostics by remember(ui.now.error) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     // Signature: the cover's own color glows behind the artwork (scheme accent when there is none).
-    val albumLight by rememberAlbumLight(if (remoteDevice != null) remoteDevice.artwork?.url else track?.artwork?.url)
+    val tide = com.universalmusic.player.ui.theme.isTidelight() && remoteDevice == null
+    val albumLight = if (tide) Color.Transparent else rememberAlbumLight(if (remoteDevice != null) remoteDevice.artwork?.url else track?.artwork?.url).value
     // The glow is centred on wherever the cover actually sits (phone, desktop pane, scrolled details).
     var screenBounds by remember { mutableStateOf<Rect?>(null) }
     var artBounds by remember { mutableStateOf<Rect?>(null) }
@@ -118,7 +127,7 @@ fun NowPlayingScreen(
                 screenBounds = if (sheet == null) it.boundsInRoot() else Rect(Offset.Zero, it.size.toSize())
             },
     ) {
-        PlayerLight(albumLight, screenBounds, artBounds)
+        if (!tide) PlayerLight(albumLight, screenBounds, artBounds)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val shortScreen = maxHeight < 640.dp
             // Tall enough: the first screen holds artwork, transport, secondary actions, and the
@@ -152,41 +161,7 @@ fun NowPlayingScreen(
 
             // Each piece is placed once: stacked in the pane, or spread over the zones of a wide band.
             val titleBlock: @Composable ColumnScope.() -> Unit = {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Text(
-                        track?.title ?: "Nothing playing",
-                        style = MaterialTheme.typography.headlineSmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (track != null && trackActions != null) {
-                        var menuOpen by remember(trackIdentity) { mutableStateOf(false) }
-                        TrackActionsMenuButton(track, trackActions, menuOpen, { menuOpen = it })
-                    }
-                }
-                Text(
-                    track?.let { nowPlayingArtistLine(it, trackActions) }
-                        ?: AnnotatedString("Pick a track from Home, Search, or Library"),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = if (track == null) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                )
-                track?.album?.title?.takeIf { it.isNotBlank() }?.let { album ->
-                    Text(
-                        nowPlayingAlbumLine(track, album, trackActions),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                NowPlayingTitle(track, trackIdentity, trackActions, ui.queue)
             }
             val progressBlock: @Composable ColumnScope.() -> Unit = {
                 NowPlayingProgress(
@@ -209,7 +184,7 @@ fun NowPlayingScreen(
                     onPrevious = presenter::skipToPrevious,
                     onTogglePlayPause = presenter::togglePlayPause,
                     onNext = presenter::skipToNext,
-                    canSkipNext = presenter::canSkipNext,
+                    canSkipNext = remember(station) { { presenter.canSkipNext() } },
                     onToggleFavorite = { track?.let(presenter::toggleFavorite) },
                     onCycleRepeat = presenter::cycleRepeat,
                     onToggleShuffle = presenter::toggleShuffle,
@@ -329,7 +304,19 @@ fun NowPlayingScreen(
                 )
             }
 
-            if (band && remoteDevice == null) {
+            if (tide) {
+                val canSkip = remember(station, ui.queue) { presenter.canSkipNext() }
+                TidePlayer(ui, presenter, trackActions, scrollState, canSkip, onClose, onOpenQueue,
+                    onSleep = { showSleepTimerDialog = true },
+                    onEq = if (detailsReady && equalizerLocation != null) ({ showEqualizer = true }) else null,
+                    eqOn = settings.perTrackEqualizer,
+                    above = remoteLines,
+                    below = {
+                        errorBlock()
+                        providerBlock()
+                        if (detailsReady) detailSection()
+                    })
+            } else if (band && remoteDevice == null) {
                 val bandArtMax = minOf(maxWidth * .3f, 360.dp)
                 val zoned = maxWidth >= NowPlayingBandZonesMinWidth
                 val bandArtwork: @Composable () -> Unit = {
@@ -606,4 +593,59 @@ private fun nowPlayingAlbumLine(track: Track, album: String, actions: TrackActio
     } else {
         append(album)
     }
+}
+
+@Composable
+internal fun NowPlayingTitle(
+    track: Track?,
+    trackIdentity: String?,
+    trackActions: TrackActionsPresenter?,
+    queue: PlaybackQueue,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        Text(
+            track?.title ?: "Nothing playing",
+            style = MaterialTheme.typography.headlineSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Start,
+            modifier = Modifier.weight(1f),
+        )
+        if (track != null && trackActions != null) {
+            var menuOpen by remember(trackIdentity) { mutableStateOf(false) }
+            TrackActionsMenuButton(track, trackActions, menuOpen, { menuOpen = it })
+        }
+    }
+    Text(
+        track?.let { nowPlayingArtistLine(it, trackActions) }
+            ?: AnnotatedString("Pick a track from Home, Search, or Library"),
+        style = MaterialTheme.typography.bodyLarge,
+        color = scheme.onSurfaceVariant,
+        maxLines = if (track == null) 2 else 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+    )
+    track?.album?.title?.takeIf { it.isNotBlank() }?.let { album ->
+        Text(
+            nowPlayingAlbumLine(track, album, trackActions),
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    if (track != null) TrackRadioReason(track, queue)
+}
+
+@Composable
+internal fun TrackRadioReason(track: Track, queue: PlaybackQueue) {
+    val station = LocalRadioBindings.current?.station?.collectAsState()?.value
+    val reason = remember(station?.reasons, queue.items, track.canonicalId) {
+        station?.reasonsIn(queue)?.get(track.canonicalId)?.line()
+    }
+    if (reason != null) RadioReasonLine(reason)
 }

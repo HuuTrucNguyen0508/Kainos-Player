@@ -1,4 +1,4 @@
-use std::{env, fs, path::PathBuf, process::exit};
+use std::{collections::HashSet, env, fs, path::PathBuf, process::exit};
 
 use librespot_core::{
     authentication::Credentials, config::SessionConfig, session::Session, SpotifyId,
@@ -31,13 +31,17 @@ async fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
         eprintln!(
-            "Usage: {} <credentials.json> [discover-weekly|playlist:<id>|radio:<trackId>]",
+            "Usage: {} <credentials.json> [discover-weekly|playlist:<id>|radio:<trackId>] [max tracks] [track ids to skip, comma-separated]",
             args[0]
         );
         exit(2);
     }
     let cred_path = PathBuf::from(&args[1]);
     let mode = args.get(2).map(String::as_str).unwrap_or("discover-weekly");
+
+    // Every track costs a metadata request, so a caller that needs a few can say so.
+    let max_tracks = args.get(3).and_then(|n| n.parse::<usize>().ok()).unwrap_or(usize::MAX);
+    let skip: HashSet<&str> = args.get(4).map(|ids| ids.split(',').collect()).unwrap_or_default();
 
     let raw = fs::read_to_string(&cred_path).unwrap_or_else(|e| {
         eprintln!("cannot read {}: {e}", cred_path.display());
@@ -76,7 +80,7 @@ async fn main() {
         other => other.to_string(),
     };
 
-    match fetch_playlist(&session, &playlist_id).await {
+    match fetch_playlist(&session, &playlist_id, max_tracks, &skip).await {
         Ok(out) => {
             let mut map = serde_json::to_value(&out).unwrap();
             if let Some(obj) = map.as_object_mut() {
@@ -164,7 +168,12 @@ async fn find_track_radio(session: &Session, track_id: &str) -> Result<String, S
         .ok_or_else(|| "no_radio".to_string())
 }
 
-async fn fetch_playlist(session: &Session, playlist_id: &str) -> Result<OutPlaylist, String> {
+async fn fetch_playlist(
+    session: &Session,
+    playlist_id: &str,
+    max_tracks: usize,
+    skip: &HashSet<&str>,
+) -> Result<OutPlaylist, String> {
     let uri = format!("spotify:playlist:{playlist_id}");
     let spotify_uri = librespot_core::spotify_uri::SpotifyUri::from_uri(&uri)
         .map_err(|e| format!("bad uri: {e}"))?;
@@ -173,19 +182,30 @@ async fn fetch_playlist(session: &Session, playlist_id: &str) -> Result<OutPlayl
         .map_err(|e| format!("playlist metadata: {e}"))?;
 
     let mut tracks = Vec::new();
+    let mut requests = 0;
+    let mut failed = 0;
+    let mut last_error = String::new();
     for track_uri in plist.tracks() {
-        let track = match Track::get(session, track_uri).await {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
+        if requests >= max_tracks {
+            break;
+        }
         let id = track_uri
             .to_uri()
             .ok()
             .and_then(|u| u.strip_prefix("spotify:track:").map(|s| s.to_string()))
             .unwrap_or_default();
-        if id.is_empty() {
+        if id.is_empty() || skip.contains(id.as_str()) {
             continue;
         }
+        requests += 1;
+        let track = match Track::get(session, track_uri).await {
+            Ok(t) => t,
+            Err(e) => {
+                failed += 1;
+                last_error = e.to_string();
+                continue;
+            }
+        };
         tracks.push(OutTrack {
             id,
             title: track.name.clone(),
@@ -199,6 +219,12 @@ async fn fetch_playlist(session: &Session, playlist_id: &str) -> Result<OutPlayl
                 .and_then(|image| image.id.to_base16().ok())
                 .map(|hex| format!("https://i.scdn.co/image/{hex}")),
         });
+    }
+
+    // A dropped session or a rate limit fails most reads. The app keeps a radio for days, so that
+    // must not pass for a short playlist; a few songs Spotify no longer has may be missing.
+    if failed * 2 > requests {
+        return Err(format!("{failed} of {requests} songs could not be read: {last_error}"));
     }
 
     Ok(OutPlaylist {

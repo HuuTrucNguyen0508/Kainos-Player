@@ -2,6 +2,22 @@ package com.universalmusic.player.app
 
 import com.universalmusic.player.data.cache.HeartedAudioCacheEntry
 import com.universalmusic.player.data.equalizer.EqualizerRepository
+import com.universalmusic.player.data.feature.FeatureRepository
+import com.universalmusic.player.data.feature.Waveform
+import com.universalmusic.player.data.local.LocalFeaturePass
+import com.universalmusic.player.data.local.createLocalFeatureAnalyzer
+import com.universalmusic.player.data.sync.FeatureSyncDocument
+import com.universalmusic.player.data.sync.FeatureSyncPort
+import com.universalmusic.player.domain.history.ListeningSitting
+import com.universalmusic.player.domain.history.listeningSittings
+import com.universalmusic.player.domain.radio.RadioDials
+import com.universalmusic.player.domain.radio.source.DeezerSource
+import com.universalmusic.player.domain.radio.source.ListenBrainzSource
+import com.universalmusic.player.domain.radio.source.RadioLookups
+import com.universalmusic.player.domain.radio.source.SpotifyRadioSource
+import com.universalmusic.player.domain.radio.source.SpotifyTrackFinder
+import com.universalmusic.player.domain.radio.source.YouTubeMusicSource
+import com.universalmusic.player.domain.radio.source.YouTubeTrackFinder
 import com.universalmusic.player.data.local.LocalEqPass
 import com.universalmusic.player.data.local.LocalLoudnessPass
 import com.universalmusic.player.data.local.createLocalEqAnalyzer
@@ -13,6 +29,8 @@ import com.universalmusic.player.data.sync.EqSyncPort
 import com.universalmusic.player.data.sync.LoudnessSyncDocument
 import com.universalmusic.player.data.sync.LoudnessSyncPort
 import com.universalmusic.player.platform.createEqStore
+import com.universalmusic.player.platform.createFeatureStore
+import com.universalmusic.player.platform.createRadioLookupCache
 import com.universalmusic.player.platform.createLoudnessStore
 import com.universalmusic.player.platform.createSpotifyLibraryStore
 import com.universalmusic.player.platform.createHomeSyncSkipStore
@@ -74,7 +92,6 @@ import com.universalmusic.player.data.spotify.resolveDiscoverWeeklyCandidate
 import com.universalmusic.player.data.spotify.SpotifyProvider
 import com.universalmusic.player.data.youtube.YouTubeMusicProvider
 import com.universalmusic.player.domain.continuation.SourceRadio
-import com.universalmusic.player.domain.continuation.radioProvider
 import com.universalmusic.player.domain.echo.EchoStatusSource
 import com.universalmusic.player.domain.continuation.planSearchPlayback
 import com.universalmusic.player.domain.failure.AppFailures
@@ -160,10 +177,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** UI actions that platform shells (keyboard shortcuts, media integrations) can request. */
 enum class UiRequest {
@@ -216,6 +235,7 @@ class AppContainer(
         store = userLibraryStore,
         metadataCache = metadataCache,
         onFavoriteChanged = { track, nowFavorite -> favoriteAudioHook?.invoke(track, nowFavorite) },
+        onHeartTapped = { track -> stations.onHeartTapped(track) },
         deviceIdProvider = { _settings.value.homeLanSyncDeviceId ?: "local" },
         localTrackCatalog = { local.libraryTracks.value },
     )
@@ -268,6 +288,19 @@ class AppContainer(
         override suspend fun import(remote: EqSyncDocument): Int {
             equalizerLoaded.await()
             return equalizer.import(remote, local.loudnessSubjects())
+        }
+    }
+    /** Tempo, energy, spectrum, waveform and ISRC of local files: measured where ffmpeg is, synced to the phone. */
+    private val features = FeatureRepository(createFeatureStore())
+    private val featuresLoaded = scope.async {
+        runCatching { features.load() }.logged("Features", "stored analyses could not be read")
+    }
+    private val featurePass = LocalFeaturePass(createLocalFeatureAnalyzer(), features)
+    private val featureSync = object : FeatureSyncPort {
+        override fun export(deviceId: String) = features.export(deviceId, local.featureSubjects())
+        override suspend fun import(remote: FeatureSyncDocument): Int {
+            featuresLoaded.await()
+            return features.import(remote, local.featureSubjects())
         }
     }
     private val _localLibraryMessage = MutableStateFlow<String?>(null)
@@ -360,6 +393,12 @@ class AppContainer(
                         exchange(remote)
                     }
                 },
+                onFeatures = config.onFeatures?.let { exchange ->
+                    { remote ->
+                        featuresLoaded.await()
+                        exchange(remote)
+                    }
+                },
                 cachedAudio = config.cachedAudio,
                 vault = config.vault,
                 heartedVaultFileNames = config.heartedVaultFileNames,
@@ -379,6 +418,7 @@ class AppContainer(
         cachedAudio = cachedAudioCopies,
         loudness = loudnessSync,
         eq = eqSync,
+        features = featureSync,
         refreshLocalLibrary = { refreshLocalLibraryAndAwait() },
         rematchLocalHearts = { rematchLocalHeartsByFileName() },
         rematchPlaylistLocals = { rematchPlaylistLocalsByFileName() },
@@ -448,7 +488,46 @@ class AppContainer(
     /** Smart mix id to the day of the mix saved as a playlist, so Home marks only that day's mix saved. */
     val savedSmartMixes = MutableStateFlow(emptyMap<String, Long>())
 
-    val player = PlayerSession(
+    private val radioLibrary = RadioLibraryView(
+        local = { local.libraryTracks.value },
+        remembered = { library.savedTracks.value },
+        spotifyLiked = { spotifyTracks.value },
+        favorites = { library.favoriteIds.value },
+        history = { listeningHistory.history.value },
+        listens = listeningHistory::listens,
+        analyses = { features.rows.value },
+        isrcOf = features::isrcOf,
+        featuresOf = features::featuresOf,
+    )
+    private val stations: RadioStations = run {
+        val lookups = RadioLookups(http, createRadioLookupCache())
+        val signedIn = { spotify.state.value.let { it != ProviderState.AUTH_REQUIRED && it != ProviderState.NOT_CONFIGURED } }
+        val spotifyFinder = SpotifyTrackFinder(
+            lookups,
+            // Not AVAILABLE: that comes from one check at launch, which a dead spot fails for good.
+            isAvailable = signedIn,
+            getTrack = { spotify.getTrack(it) },
+            search = { spotify.search(it).tracks },
+        )
+        RadioStations(
+            online = listOf(
+                AccountRadioSource(
+                    SpotifyRadioSource(lookups, spotifyFinder) { seed, exclude, limit -> spotify.radio(seed, exclude, limit) },
+                    signedIn,
+                ),
+                YouTubeMusicSource(lookups),
+                DeezerSource(lookups),
+                ListenBrainzSource(lookups),
+            ),
+            finders = listOf(AccountTrackFinder(spotifyFinder, signedIn), YouTubeTrackFinder(lookups)),
+            library = radioLibrary::read,
+            forcedProvider = { _settings.value.toPlaybackPreferences().sourceSelection.forcedProvider },
+            clock = ::currentTimeMillis,
+            player = { player },
+        )
+    }
+
+    val player: PlayerSession = PlayerSession(
         engine = createPlaybackEngine(SpotifyPlaybackController(
             spotify::startConnectPlayback, spotify::pauseConnectPlayback,
             spotify::resumeConnectPlayback, spotify::seekConnectPlayback,
@@ -479,13 +558,18 @@ class AppContainer(
             scope = scope,
         ),
         radioFor = { provider -> if (_settings.value.searchRadioEnabled) sourceRadio(provider) else null },
+        stationFor = { spec -> stations.build(spec) },
     ).also {
         currentPlayingCanonicalId = { it.nowPlaying.value.track?.canonicalId }
     }
     init {
         scope.launch {
             val tracker = ListenTracker(::currentTimeMillis)
-            player.nowPlaying.collect { state -> tracker.observe(state)?.let(listeningHistory::record) }
+            player.nowPlaying.collect { state ->
+                val listen = tracker.observe(state) ?: return@collect
+                listeningHistory.record(listen)
+                stations.onListenEnded(listen)
+            }
         }
     }
     init {
@@ -570,13 +654,27 @@ class AppContainer(
     }
 
     /**
-     * Start radio from a song's menu: the song, then its own source's radio (Spotify radio or a
-     * YouTube Mix). Local files have no radio; false when [track] has no source that does.
+     * Start radio from a song, an album, a playlist or a past sitting: Universal Radio, whose songs
+     * come from the listener's files, Spotify or YouTube. False when none of [seeds] can play.
      */
-    fun startRadio(track: Track): Boolean {
-        val provider = track.radioProvider() ?: return false
-        player.play(listOf(track), startIndex = 0, continuation = sourceRadio(provider))
-        return true
+    fun startStation(seeds: List<Track>, title: String? = null): Boolean =
+        stations.start(seeds.map(radioLibrary::withIsrc), title)
+
+    /** Titles of stations that found no song at all. */
+    val stationsWithoutSongs: SharedFlow<String> get() = stations.nothingFound
+
+    fun setStationDials(dials: RadioDials) = stations.setDials(dials)
+
+    /** The waveform of the local file at [location], as soon as it is analysed or synced. */
+    fun waveformOf(location: String): Flow<Waveform?> = features.observe(location).map { it?.features?.waveform }
+
+    /** Past listening sittings for Rewind, newest first, with the songs as the library has them now. */
+    suspend fun pastSittings(): List<ListeningSitting> = withContext(Dispatchers.Default) {
+        val catalog = (local.libraryTracks.value + library.savedTracks.value + spotifyTracks.value)
+            .asReversed().associateBy { it.canonicalId }
+        listeningSittings(listeningHistory.listens()).map { sitting ->
+            sitting.copy(tracks = sitting.tracks.map { catalog[it.canonicalId] ?: it })
+        }
     }
 
     private fun sourceRadio(provider: ProviderId) = SourceRadio(provider, fetch = { seed, exclude ->
@@ -1125,8 +1223,8 @@ class AppContainer(
 
     /**
      * Measures new and changed library files in the background (desktop; a phone gets the PC's
-     * values over Home sync): loudness, then each local file's EQ curve, one after the other so only
-     * one ffmpeg runs. Its own job, so a scan never waits for it; a newer scan restarts it.
+     * values over Home sync): loudness, then each local file's EQ curve, then the analysis radio and
+     * the seek bar use, one after the other so only one ffmpeg runs. Its own job, so a scan never waits for it; a newer scan restarts it.
      */
     private fun startAnalysisPasses() {
         loudnessJob?.cancel()
@@ -1140,6 +1238,8 @@ class AppContainer(
             }.logged("Loudness", "loudness pass failed")
             equalizerLoaded.await()
             runCatching { eqPass.run(local.loudnessSubjects()) }.logged("Equalizer", "EQ pass failed")
+            featuresLoaded.await()
+            runCatching { featurePass.run(local.loudnessSubjects()) }.logged("Features", "analysis pass failed")
         }
     }
 

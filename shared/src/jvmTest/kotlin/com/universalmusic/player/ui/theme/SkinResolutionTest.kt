@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 class SkinResolutionTest {
     @Test fun platformDefaultDoesNotDependOnWindowWidth() {
-        assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Android"))
+        assertEquals(Skin.TIDELIGHT, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Android"))
         assertEquals(Skin.CAELESTIA, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Linux"))
         assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.FOLIO, "Linux"))
         assertEquals(Skin.CAELESTIA, resolveSkin(SkinChoice.CAELESTIA, "Android"))
@@ -21,13 +21,16 @@ class SkinResolutionTest {
     @Test fun desktopDefaultFollowsDesktopEnvWhileExplicitChoicesAndAndroidIgnoreIt() {
         for (desktopEnv in listOf(null, Skin.FOLIO, Skin.CAELESTIA, Skin.FROST, Skin.NYX, Skin.STILLWATER)) {
             assertEquals(desktopEnv ?: Skin.CAELESTIA, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Linux", desktopEnv))
+            assertEquals(desktopEnv ?: Skin.CAELESTIA, resolveSkin(SkinChoice.TIDELIGHT, "Linux", desktopEnv))
+            assertEquals(Skin.TIDELIGHT, resolveSkin(SkinChoice.TIDELIGHT, "Android", desktopEnv))
+            assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.FOLIO, "Android", desktopEnv))
             assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.FOLIO, "Linux", desktopEnv))
             assertEquals(Skin.CAELESTIA, resolveSkin(SkinChoice.CAELESTIA, "Linux", desktopEnv))
             assertEquals(Skin.FROST, resolveSkin(SkinChoice.FROST, "Linux", desktopEnv))
             assertEquals(Skin.NYX, resolveSkin(SkinChoice.NYX, "Linux", desktopEnv))
             assertEquals(Skin.STILLWATER, resolveSkin(SkinChoice.STILLWATER, "Linux", desktopEnv))
             assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.STILLWATER, "Android", desktopEnv))
-            assertEquals(Skin.FOLIO, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Android", desktopEnv))
+            assertEquals(Skin.TIDELIGHT, resolveSkin(SkinChoice.PLATFORM_DEFAULT, "Android", desktopEnv))
             assertEquals(Skin.NYX, resolveSkin(SkinChoice.NYX, "Android", desktopEnv))
         }
     }

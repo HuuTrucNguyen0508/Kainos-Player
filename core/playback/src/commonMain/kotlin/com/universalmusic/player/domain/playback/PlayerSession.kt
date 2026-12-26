@@ -1,6 +1,7 @@
 package com.universalmusic.player.domain.playback
 
 
+import com.universalmusic.player.data.history.EndReason
 import com.universalmusic.player.data.session.ListeningExchangeStore
 import com.universalmusic.player.data.session.PublicationRevision
 import com.universalmusic.player.data.session.SessionRevision
@@ -12,10 +13,12 @@ import com.universalmusic.player.domain.model.PlaybackPreferences
 import com.universalmusic.player.domain.model.PlaybackQueue
 import com.universalmusic.player.domain.model.PlaybackSource
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.model.QueueItem
 import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.ResolvedPlayback
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.queue.QueueController
+import com.universalmusic.player.domain.radio.RadioSpec
 import com.universalmusic.player.platform.PlaybackTrace
 import com.universalmusic.player.platform.currentTimeMillis
 import kotlin.concurrent.Volatile
@@ -59,6 +62,8 @@ class PlayerSession(
     private val clock: () -> Long = ::currentTimeMillis,
     /** Rebuilds the radio a restored session was continuing; null leaves the restored queue to end. */
     private val radioFor: (ProviderId) -> QueueContinuation? = { null },
+    /** Rebuilds the station a restored session was continuing, as [radioFor] does for a source's radio. */
+    private val stationFor: (RadioSpec) -> QueueContinuation? = { null },
 ) {
     /** The session thread; work launched here runs in order with every session call. */
     internal val sessionContext: CoroutineContext = confineTo ?: EmptyCoroutineContext
@@ -92,18 +97,28 @@ class PlayerSession(
 
     private fun engineVolume(): Float = _volume.value * sleepFadeGain
 
-    private val ledger = ListeningLedger(persistence, queueState, nowPlaying, { refiller.continuation?.radio }, scope, sessionContext, clock)
-    private val refiller: QueueRefiller = QueueRefiller(queue, scope, sessionContext, workContext) {
+    private val ledger = ListeningLedger(
+        persistence, queueState, nowPlaying, { refiller.radio.value },
+        { refiller.savedStation()?.copy(awaiting = stoppedAwaitingBatch) }, scope, sessionContext, clock,
+    )
+    private val refiller: QueueRefiller = QueueRefiller(
+        queue, scope, sessionContext, workContext,
+        isWanted = { _nowPlaying.value.isPlaying || _nowPlaying.value.buffering },
+    ) {
         ledger.record(ListeningChange.AUTOMATIC)
     }
     private val turn = PlaybackTurn()
 
     /** The source whose radio continues the queue after its last entry; null when none does. */
     val radio: StateFlow<ProviderId?> get() = refiller.radio
+
+    /** The Universal Radio station that continues the queue; never set together with [radio]. */
+    val station: StateFlow<RadioSpec?> get() = refiller.station
     private val sources = TrackSources(resolver, enrichSource, prepareTrack, workContext)
     private val prefetcher = SuccessorPrefetcher(
         engine, queue, sources, preferences, nowPlaying, turn,
         heldAtTrackEnd = { naturalCompletionGate != null },
+        batchIsComing = { refiller.station.value != null && refiller.expectBatch(ask = false) },
         scope, sessionContext, clock,
     )
     private val starter = TrackStarter(
@@ -111,7 +126,7 @@ class PlayerSession(
         onEngineStarted = { target -> if (startupTarget === target) startupTarget = null },
         onSpeculativeUrlRejected = { resumeAt ->
             pendingResumePositionMs = resumeAt
-            startCurrent(ListeningChange.AUTOMATIC, applyResumePosition = true)
+            startCurrent(ListeningChange.AUTOMATIC, ended = null, applyResumePosition = true)
         },
         onTerminalFailure = { generation -> advanceAfterTerminalFailure(generation) },
         onProviderHold = { generation, target -> pauseOnProviderHold(generation, target) },
@@ -152,6 +167,22 @@ class PlayerSession(
             field = value
         }
     private var pausePending = false
+    private val ending = ListenEnding(clock)
+
+    /** Playback waits at the last entry for the continuation's next batch. */
+    private class TailWait(
+        /** The entry still sounds, loads or rests paused, so a batch that never comes leaves it as it is. */
+        val entryAlive: Boolean,
+        /** Nothing sounds or loads, so the wait itself shows as buffering. */
+        val showsBuffering: Boolean,
+    ) {
+        var job: Job? = null
+    }
+
+    private var tailWait: TailWait? = null
+
+    /** The last entry is over but its continuation had nothing ready: Play goes on instead of replaying it. */
+    private var stoppedAwaitingBatch = false
 
     /**
      * Optional gate for sleep-timer end-of-track mode. Invoked on natural completion
@@ -208,6 +239,15 @@ class PlayerSession(
             pausePending = false
         }
         val playing = engineState.status == EngineStatus.PLAYING && !pausePending
+        tailWait?.let { wait ->
+            // Android's notification, a headset and a lost audio focus pause the player itself. That is
+            // a pause like the app's own, so the next song must not start when the batch arrives.
+            if (wait.entryAlive && _nowPlaying.value.isPlaying && engineState.status == EngineStatus.PAUSED) {
+                trace("paused by the engine while waiting for a batch")
+                cancelTailWait()
+                keepCurrentEntry(wait)
+            }
+        }
         pendingSeek?.let { seek ->
             if (playing) startSeekTimeout(seek)
             // Engines may echo the target before seeking, then report the old position.
@@ -224,6 +264,7 @@ class PlayerSession(
                     ?: engineState.positionMs,
                 durationMs = engineState.durationMs ?: current.track?.durationMs ?: current.durationMs,
                 buffering = !pausePending && (engineState.status == EngineStatus.BUFFERING ||
+                    (tailWait != null && !playing) ||
                     (current.buffering && current.resolved == null &&
                         engineState.status == EngineStatus.IDLE)),
                 error = if (engineState.status == EngineStatus.FAILED) {
@@ -234,6 +275,10 @@ class PlayerSession(
                 syncWarning = engineState.syncWarning,
                 levelling = engineState.levelling,
             )
+        }
+        if (playing) {
+            ending.heard()
+            refiller.onPlaying()
         }
         if (_nowPlaying.value.isPlaying != ledger.lastRecordedPlaying && queue.queue.value.items.isNotEmpty()) {
             ledger.record(ListeningChange.AUTOMATIC)
@@ -263,7 +308,7 @@ class PlayerSession(
                 if (retryAt != null && currentItemId != truncatedRetryItemId) {
                     truncatedRetryItemId = currentItemId
                     pendingResumePositionMs = retryAt
-                    startCurrent(ListeningChange.AUTOMATIC, applyResumePosition = true)
+                    startCurrent(ListeningChange.AUTOMATIC, ended = null, applyResumePosition = true)
                     return
                 }
                 turn.disarm()
@@ -284,14 +329,18 @@ class PlayerSession(
             val next = queue.nextIndex() ?: return false
             prefetcher.clearSeamless()
             pendingSeek = null
+            cancelTailWait()
             turn.adoptSeamless(engineState.playGeneration)
             queue.jumpTo(next, reshuffle = wrap)
             val item = queueState.value.current ?: return false
+            refiller.release(item.id)
             val resolved = ready.copy(track = ready.track.copy(durationMs = engineState.durationMs))
+            val ended = ending.left(_nowPlaying.value.queueItemId, EndReason.FINISHED)
             _nowPlaying.update { it.copy(track = resolved.track, queueItemId = item.id,
                 resolved = resolved, positionMs = engineState.positionMs, durationMs = engineState.durationMs,
                 isPlaying = engineState.status == EngineStatus.PLAYING, buffering = false,
-                error = null, fallback = null, favorite = isFavorite(item.track.canonicalId)) }
+                error = null, fallback = null, favorite = isFavorite(item.track.canonicalId), ended = ended) }
+            if (engineState.status == EngineStatus.PLAYING) ending.heard()
             ledger.record(ListeningChange.AUTOMATIC)
             refiller.refillIfLow()
             prefetcher.schedule(turn.generation)
@@ -390,10 +439,10 @@ class PlayerSession(
         val oldQueue = queue.queue.value
         val oldNow = _nowPlaying.value
         val oldResume = pendingResumePositionMs
-        val oldContinuation = refiller.continuation
+        val restoreContinuation = refiller.capture()
         return {
             queue.restore(oldQueue)
-            refiller.attach(oldContinuation)
+            restoreContinuation()
             _nowPlaying.value = oldNow
             pendingResumePositionMs = oldResume
         }
@@ -408,7 +457,7 @@ class PlayerSession(
             pendingSeek = null
             pendingResumePositionMs = null
             queue.restore(restored)
-            _nowPlaying.value = NowPlayingState()
+            _nowPlaying.value = NowPlayingState(ended = ending.left(_nowPlaying.value.queueItemId, EndReason.STOPPED))
             return
         }
         beginTransition()
@@ -416,34 +465,57 @@ class PlayerSession(
         playJob = null
         pendingResumePositionMs = snapshot.positionMs.takeIf { it > 0L }
         queue.restore(restored)
-        refiller.attach(snapshot.radio?.let(radioFor))
-        val item = queue.queue.value.current
-        _nowPlaying.value = NowPlayingState(
-            track = item?.let { sources.prepareTrack(it.track) },
-            queueItemId = item?.id,
-            resolved = null,
-            isPlaying = false,
-            positionMs = snapshot.positionMs.coerceAtLeast(0L),
-            durationMs = item?.track?.durationMs,
-            buffering = false,
-            favorite = item?.let { isFavorite(it.track.canonicalId) } ?: false,
-            fallback = null,
-            error = null,
-            syncWarning = null,
+        refiller.attach(
+            snapshot.station?.let(stationFor) ?: snapshot.radio?.let(radioFor),
+            queued = snapshot.station?.queued.orEmpty(),
         )
+        showCurrentPaused(snapshot.positionMs.coerceAtLeast(0L))
+        stoppedAwaitingBatch = snapshot.station?.awaiting == true && refiller.station.value != null
         trace(
             "installPaused items=${restored.items.size} index=${restored.currentIndex} " +
                 "pos=${snapshot.positionMs} shuffle=${restored.shuffle} repeat=${restored.repeat} " +
-                "radio=${refiller.continuation?.radio} " +
-                "track=${item?.track.traceLabel()}",
+                "radio=${refiller.radio.value} station=${refiller.station.value?.id} " +
+                "track=${_nowPlaying.value.track.traceLabel()}",
         )
+    }
+
+    /** Shows the current entry of a queue that was just put in place of another, without starting it. */
+    private fun showCurrentPaused(positionMs: Long) {
+        val item = queue.queue.value.current
+        item?.let { refiller.release(it.id) }
+        _nowPlaying.value = NowPlayingState(
+            track = item?.let { sources.prepareTrack(it.track) },
+            queueItemId = item?.id,
+            positionMs = positionMs,
+            durationMs = item?.track?.durationMs,
+            favorite = item?.let { isFavorite(it.track.canonicalId) } ?: false,
+            ended = ending.left(_nowPlaying.value.queueItemId, EndReason.REPLACED),
+        )
+    }
+
+    /** Replaces the queue with [tracks] and shows the one at [startIndex] paused, as Rewind does. No tracks change nothing. */
+    fun loadPaused(tracks: List<Track>, startIndex: Int = 0) = onSession {
+        if (tracks.isEmpty()) return@onSession
+        trace("loadPaused items=${tracks.size} index=$startIndex")
+        beginUserPlay()
+        refiller.drop()
+        beginTransition()
+        playJob?.cancel()
+        playJob = null
+        // Like a paused session from another device: the old song falls silent, and on Android its
+        // retained item keeps the media notification, whose Play comes back here.
+        engine.stopForTransition()
+        settleSilencedEngine()
+        queue.playNow(tracks, startIndex)
+        showCurrentPaused(positionMs = 0L)
+        ledger.record(ListeningChange.LOCAL_INTENT)
     }
 
     fun play(track: Track) = onSession {
         beginUserPlay()
         refiller.drop()
         queue.playNow(track)
-        startCurrent(ListeningChange.LOCAL_INTENT)
+        startCurrent(ListeningChange.LOCAL_INTENT, EndReason.REPLACED)
     }
 
     suspend fun playAwait(track: Track) {
@@ -451,7 +523,7 @@ class PlayerSession(
             beginUserPlay()
             refiller.drop()
             queue.playNow(track)
-            startCurrent(ListeningChange.LOCAL_INTENT)
+            startCurrent(ListeningChange.LOCAL_INTENT, EndReason.REPLACED)
         }
         job?.join()
     }
@@ -462,7 +534,29 @@ class PlayerSession(
         refiller.drop()
         queue.playNow(tracks, startIndex)
         refiller.attach(continuation)
-        startCurrent(ListeningChange.LOCAL_INTENT)
+        startCurrent(ListeningChange.LOCAL_INTENT, EndReason.REPLACED)
+    }
+
+    /**
+     * Plays [first] and lets [station] continue it. When [first] is the song already playing it
+     * goes on where it is, and only what was queued after it makes way.
+     */
+    fun playStation(first: Track, station: QueueContinuation) = onSession {
+        val now = _nowPlaying.value
+        val current = queue.queue.value.current
+        val audible = now.isPlaying || now.buffering
+        if (!audible || current == null || current.id != now.queueItemId || current.track.canonicalId != first.canonicalId) {
+            play(listOf(first), continuation = station)
+            return@onSession
+        }
+        trace("playStation: the current song goes on")
+        refiller.drop()
+        queue.clearUpcoming()
+        refiller.attach(station)
+        refiller.refillIfLow()
+        // As in refreshStation: the engine may be about to cross into a removed entry.
+        prefetcher.onQueueChanged()
+        ledger.record(ListeningChange.LOCAL_INTENT)
     }
 
     /**
@@ -473,10 +567,10 @@ class PlayerSession(
     fun playQueueIndex(index: Int) = onSession { playQueueIndexNow(index) }
 
     internal fun playQueueIndexNow(index: Int) {
-        if (index !in queue.queue.value.items.indices) return
+        val item = queue.queue.value.items.getOrNull(index) ?: return
         beginUserPlay()
         queue.jumpTo(index, reshuffle = true)
-        startCurrent(ListeningChange.LOCAL_INTENT)
+        startCurrent(ListeningChange.LOCAL_INTENT, EndReason.REPLACED.unlessStillOn(item.id))
     }
 
     fun addToQueue(track: Track) = onSession {
@@ -498,10 +592,17 @@ class PlayerSession(
             queueItemId = item.id,
             durationMs = item.track.durationMs,
             favorite = isFavorite(item.track.canonicalId),
+            ended = ending.last,
         )
     }
 
     fun stopTransport() = onSession {
+        if (tailWait?.entryAlive == false) {
+            giveUpWaiting(ListeningChange.USER_PAUSE)
+            return@onSession
+        }
+        if (tailWait != null) ending.staying()
+        ending.leaving(EndReason.STOPPED)
         val position = startupTarget?.positionMs ?: _nowPlaying.value.positionMs
         beginTransition()
         playJob?.cancel()
@@ -524,7 +625,7 @@ class PlayerSession(
         failedItemIds.clear()
         queue.clear()
         engine.stop()
-        _nowPlaying.value = NowPlayingState()
+        _nowPlaying.value = NowPlayingState(ended = ending.left(_nowPlaying.value.queueItemId, EndReason.STOPPED))
         if (recorded) ledger.record(ListeningChange.LOCAL_INTENT)
     }
 
@@ -537,6 +638,29 @@ class PlayerSession(
         trace("stopRadio")
         refiller.drop()
         ledger.record(ListeningChange.LOCAL_INTENT)
+    }
+
+    /**
+     * Plays the station again from here on: the songs it queued that nobody heard leave the queue
+     * and a new batch is asked for at once. The current song keeps playing, and so does everything
+     * the listener queued or moved. Call it after the station's dials changed; [stationId] keeps a
+     * call that arrives late from touching the station that took its place.
+     */
+    fun refreshStation(stationId: String? = null) = onSession {
+        val station = refiller.station.value ?: return@onSession
+        if (stationId != null && station.id != stationId) return@onSession
+        trace("refreshStation")
+        refiller.refresh()
+        // Now, not when the queue flow is collected: the engine may be about to cross into a removed entry.
+        prefetcher.onQueueChanged()
+        ledger.record(ListeningChange.LOCAL_INTENT)
+    }
+
+    /** The station's dials or steering changed without a queue change; publishes and saves them. */
+    fun stationChanged() = onSession {
+        if (refiller.station.value == null) return@onSession
+        refiller.publishStation()
+        ledger.checkpoint()
     }
 
     fun undoQueueEdit(): Boolean {
@@ -557,10 +681,11 @@ class PlayerSession(
                 playJob?.cancel()
                 playJob = null
                 engine.stop()
-                _nowPlaying.value = NowPlayingState()
+                _nowPlaying.value = NowPlayingState(ended = ending.left(_nowPlaying.value.queueItemId, EndReason.STOPPED))
                 ledger.record(ListeningChange.LOCAL_INTENT)
             }
-            snapshot.current?.id != currentId || _nowPlaying.value.track == null -> startCurrent(ListeningChange.LOCAL_INTENT)
+            snapshot.current?.id != currentId || _nowPlaying.value.track == null ->
+                startCurrent(ListeningChange.LOCAL_INTENT, EndReason.REPLACED)
             else -> ledger.record(ListeningChange.LOCAL_INTENT)
         }
     }
@@ -568,7 +693,7 @@ class PlayerSession(
     fun retryPlayback() = onSession {
         if (queue.queue.value.current == null) return@onSession
         failedItemIds.clear()
-        startCurrent(ListeningChange.LOCAL_INTENT)
+        startCurrent(ListeningChange.LOCAL_INTENT, ended = null)
     }
 
     fun tryAnotherSource() = onSession {
@@ -586,10 +711,10 @@ class PlayerSession(
         when {
             queue.queue.value.items.isEmpty() -> clearQueueNow(recorded = true)
             !removingCurrent -> ledger.record(ListeningChange.LOCAL_INTENT)
-            hasSuccessor -> startCurrent(ListeningChange.LOCAL_INTENT)
+            hasSuccessor -> startCurrent(ListeningChange.LOCAL_INTENT, EndReason.REPLACED)
             else -> {
                 // Removed the final item: stop rather than replaying its predecessor.
-                stopAtQueueEnd(ListeningChange.LOCAL_INTENT)
+                stopAtQueueEnd(ListeningChange.LOCAL_INTENT, EndReason.STOPPED)
                 val item = queue.queue.value.current ?: return@onSession
                 val track = sources.prepareTrack(item.track)
                 _nowPlaying.update {
@@ -606,18 +731,25 @@ class PlayerSession(
         }
     }
 
-    fun moveInQueue(from: Int, to: Int) = onSession { editQueue { move(from, to) } }
+    fun moveInQueue(from: Int, to: Int) = onSession {
+        editQueue(placed = queue.queue.value.items.getOrNull(from)) { move(from, to) }
+    }
 
     fun moveInPlaybackOrder(fromOrderPos: Int, toOrderPos: Int) = onSession { moveInPlaybackOrderNow(fromOrderPos, toOrderPos) }
 
     internal fun moveInPlaybackOrderNow(fromOrderPos: Int, toOrderPos: Int) {
-        editQueue { moveInPlaybackOrder(fromOrderPos, toOrderPos) }
+        val before = queue.queue.value
+        val moved = before.playbackOrder().getOrNull(fromOrderPos)?.let(before.items::getOrNull)
+        editQueue(placed = moved) { moveInPlaybackOrder(fromOrderPos, toOrderPos) }
     }
 
-    private inline fun editQueue(edit: QueueController.() -> Unit) {
+    /** [placed]: the entry the listener moves, which a station then no longer counts as its own. */
+    private inline fun editQueue(placed: QueueItem? = null, edit: QueueController.() -> Unit) {
         val before = queue.queue.value
         queue.edit()
-        if (queue.queue.value !== before) ledger.record(ListeningChange.LOCAL_INTENT)
+        if (queue.queue.value === before) return
+        placed?.let { refiller.release(it.id) }
+        ledger.record(ListeningChange.LOCAL_INTENT)
     }
 
     fun togglePlayPause() = onSession { togglePlayPauseNow() }
@@ -639,6 +771,7 @@ class PlayerSession(
     internal fun pauseForSleepTimer() = onSession { pauseTransportNow(ListeningChange.AUTOMATIC) }
 
     private fun pauseTransportNow(change: ListeningChange) {
+        if (giveUpWaiting(change)) return
         val now = _nowPlaying.value
         if (!now.buffering && !now.isPlaying && !ledger.lastRecordedPlaying) return
         val engineStatus = engine.state.value.status
@@ -673,6 +806,7 @@ class PlayerSession(
         val engineStatus = currentGenerationEngineStatus()
         if (pausePending || engineStatus == EngineStatus.PAUSED) {
             pausePending = false
+            ending.staying()
             _nowPlaying.update { it.copy(isPlaying = true) }
             if (reapplyVolumeOnResume) {
                 reapplyVolumeOnResume = false
@@ -683,7 +817,11 @@ class PlayerSession(
             ledger.record(ListeningChange.LOCAL_INTENT)
         } else if (engineStatus == EngineStatus.IDLE || engineStatus == EngineStatus.ENDED || engineStatus == EngineStatus.FAILED) {
             failedItemIds.clear()
-            startCurrent(ListeningChange.LOCAL_INTENT, applyResumePosition = true)
+            if (stoppedAwaitingBatch && (refiller.continuation != null || queue.nextIndex(respectRepeatOne = false) != null)) {
+                advance(manual = true)
+            } else {
+                startCurrent(ListeningChange.LOCAL_INTENT, ended = null, applyResumePosition = true)
+            }
         }
     }
 
@@ -697,9 +835,11 @@ class PlayerSession(
         val before = _nowPlaying.value
         val fromMs = pendingSeek?.fromMs ?: before.positionMs
         startupTarget?.positionMs = target
+        stoppedAwaitingBatch = false
         engine.seekTo(positionMs)
         if (queue.queue.value.items.isEmpty()) return
-        when (engine.state.value.status) {
+        // A song shown paused is not in the engine yet, which may still hold the one before it.
+        when (if (startupTarget == null) currentGenerationEngineStatus() else engine.state.value.status) {
             EngineStatus.IDLE, EngineStatus.ENDED, EngineStatus.FAILED -> pendingResumePositionMs = target.takeIf { it > 0L }
             EngineStatus.PLAYING, EngineStatus.BUFFERING, EngineStatus.PAUSED -> Unit
         }
@@ -769,10 +909,13 @@ class PlayerSession(
         val previous = queue.previousIndex() ?: return
         failedItemIds.clear()
         queue.jumpTo(previous)
-        startCurrent(ListeningChange.LOCAL_INTENT)
+        val item = queue.queue.value.current ?: return
+        startCurrent(ListeningChange.LOCAL_INTENT, EndReason.WENT_BACK.unlessStillOn(item.id))
     }
 
-    fun canSkipNext(): Boolean = queue.nextIndex(respectRepeatOne = false) != null
+    /** A station always has a next song to offer: at the end of the queue, Next asks it for one. */
+    fun canSkipNext(): Boolean = queue.nextIndex(respectRepeatOne = false) != null ||
+        refiller.station.value?.dry == false
 
     fun toggleShuffle() = onSession { setShuffleNow(!queue.queue.value.shuffle) }
 
@@ -893,6 +1036,7 @@ class PlayerSession(
         playJob?.cancel()
         playJob = null
         engine.stop()
+        val ended = ending.left(_nowPlaying.value.queueItemId, EndReason.FINISHED)
         _nowPlaying.update {
             it.copy(
                 isPlaying = false,
@@ -900,6 +1044,7 @@ class PlayerSession(
                 positionMs = position,
                 error = null,
                 levelling = null,
+                ended = ended,
             )
         }
         ledger.record(ListeningChange.AUTOMATIC)
@@ -913,56 +1058,130 @@ class PlayerSession(
         val change = if (manual) ListeningChange.LOCAL_INTENT else ListeningChange.AUTOMATIC
         val snapshot = queue.queue.value
         if (snapshot.items.isEmpty()) return
+        val reason = if (manual) EndReason.SKIPPED else EndReason.FINISHED
         val next = queue.nextIndex(respectRepeatOne = !manual)
         trace(
             "advance manual=$manual current=${snapshot.currentIndex} next=$next size=${snapshot.items.size} " +
                 "repeat=${snapshot.repeat} shuffle=${snapshot.shuffle}",
         )
+        if (tailNeedsBatch(respectRepeatOne = !manual, askBeforeWrap = manual)) {
+            ending.leaving(reason)
+            waitForBatch(entryAlive = manual && currentEntryIsAlive())
+            return
+        }
         if (next == null) {
-            val refill = refiller.pendingRefill()
-            if (refill != null) {
-                val generationAtExhaustion = turn.generation
-                playJob?.cancel()
-                playJob = scope.launch(sessionContext) {
-                    refill.join()
-                    continueAfterRefill(generationAtExhaustion)
-                }
-                return
-            }
-            stopAtQueueEnd(change)
+            stopAtQueueEnd(change, reason)
             return
         }
         val wrapReshuffle = snapshot.shuffle && queue.isWrapToStart(respectRepeatOne = !manual)
         queue.jumpTo(next, reshuffle = wrapReshuffle)
-        startCurrent(change)
+        startCurrent(change, reason)
     }
 
-    /** The queue ran out while a refill was pending: play what it appended, or stop. */
-    private fun continueAfterRefill(generationAtExhaustion: Long) {
-        if (generationAtExhaustion != turn.generation) return
-        val next = queue.nextIndex(respectRepeatOne = false)
-        if (next == null) {
-            stopAtQueueEnd(ListeningChange.AUTOMATIC)
-            return
+    /**
+     * True when what plays next has to come from the continuation. Under Repeat All a station still
+     * comes before the loop: the queue only wraps when the station has nothing on its way, or,
+     * with [askBeforeWrap], when it cannot answer.
+     */
+    private fun tailNeedsBatch(respectRepeatOne: Boolean, askBeforeWrap: Boolean): Boolean = when {
+        queue.nextIndex(respectRepeatOne) == null -> refiller.expectBatch(ask = true)
+        refiller.station.value == null || !queue.isWrapToStart(respectRepeatOne) -> false
+        else -> refiller.expectBatch(ask = askBeforeWrap)
+    }
+
+    private fun currentEntryIsAlive(): Boolean = _nowPlaying.value.isPlaying || _nowPlaying.value.buffering ||
+        currentGenerationEngineStatus() == EngineStatus.PAUSED || pendingResumePositionMs != null
+
+    /** Goes on with the entry the next batch brings. Pause, Stop and every other transition end the wait. */
+    private fun waitForBatch(entryAlive: Boolean) {
+        val replaced = tailWait
+        // Pressing Next again while the ended entry already waits must not make it count as alive.
+        val alive = entryAlive && replaced?.entryAlive != false
+        cancelTailWait()
+        val now = _nowPlaying.value
+        val wait = TailWait(alive, showsBuffering = replaced?.showsBuffering == true || !now.isPlaying && !now.buffering)
+        tailWait = wait
+        // Whatever still sounds is a successor that has left the queue; it must not play on while we wait.
+        if (!alive) engine.stopForTransition()
+        if (!alive || wait.showsBuffering) _nowPlaying.update { it.copy(isPlaying = false, buffering = true) }
+        if (ledger.lastRecordedPlaying && !_nowPlaying.value.isPlaying) ledger.record(ListeningChange.AUTOMATIC)
+        val generation = turn.generation
+        wait.job = scope.launch(sessionContext) {
+            val outcome = refiller.awaitRefill()
+            if (tailWait !== wait || generation != turn.generation) return@launch
+            tailWait = null
+            continueAfterRefill(wait, outcome)
         }
-        queue.jumpTo(next)
-        startCurrent(ListeningChange.AUTOMATIC)
     }
 
-    private fun stopAtQueueEnd(change: ListeningChange) {
-        trace("stopAtQueueEnd")
+    private fun continueAfterRefill(wait: TailWait, outcome: RefillOutcome) {
+        val next = queue.nextIndex(respectRepeatOne = false)
+        when {
+            next != null -> {
+                val wrapReshuffle = queue.queue.value.shuffle && queue.isWrapToStart(respectRepeatOne = false)
+                queue.jumpTo(next, reshuffle = wrapReshuffle)
+                startCurrent(ListeningChange.AUTOMATIC, EndReason.FINISHED)
+            }
+            // Next found nobody home: the song it was pressed on goes on rather than falling silent.
+            wait.entryAlive && outcome == RefillOutcome.FAILED -> keepCurrentEntry(wait)
+            else -> stopAtQueueEnd(ListeningChange.AUTOMATIC, EndReason.FINISHED, awaitingBatch = refiller.continuation != null)
+        }
+    }
+
+    private fun keepCurrentEntry(wait: TailWait) {
+        ending.staying()
+        if (wait.showsBuffering) _nowPlaying.update { it.copy(buffering = false) }
+    }
+
+    private fun cancelTailWait() {
+        tailWait?.job?.cancel()
+        tailWait = null
+    }
+
+    /** Pause or Stop during a [TailWait]. False when the entry itself still has to be paused. */
+    private fun giveUpWaiting(change: ListeningChange): Boolean {
+        val wait = tailWait ?: return false
+        cancelTailWait()
+        if (!wait.entryAlive) {
+            stopAtQueueEnd(change, EndReason.FINISHED, awaitingBatch = refiller.continuation != null)
+            return true
+        }
+        keepCurrentEntry(wait)
+        if (wait.showsBuffering) ledger.record(change)
+        return wait.showsBuffering
+    }
+
+    /** [awaitingBatch]: the continuation is still attached, so Play goes on with what it brings next. */
+    private fun stopAtQueueEnd(change: ListeningChange, reason: EndReason, awaitingBatch: Boolean = false) {
+        trace("stopAtQueueEnd awaitingBatch=$awaitingBatch")
         beginTransition()
         playJob?.cancel()
         playJob = null
-        engine.stop()
+        if (awaitingBatch) settleSilencedEngine() else engine.stop()
+        stoppedAwaitingBatch = awaitingBatch
+        val ended = ending.left(_nowPlaying.value.queueItemId, reason)
         _nowPlaying.update {
-            it.copy(isPlaying = false, buffering = false, positionMs = 0, error = null, levelling = null)
+            it.copy(isPlaying = false, buffering = false, positionMs = 0, error = null, levelling = null, ended = ended)
         }
         ledger.record(change)
     }
 
+    /**
+     * After [PlaybackEngine.stopForTransition] with nothing to start: Android keeps its media item,
+     * so the notification still offers Play and Next, but must not go on reporting a start, which
+     * holds a wake lock.
+     */
+    private fun settleSilencedEngine() {
+        if (engine.state.value.status == EngineStatus.BUFFERING) engine.pause()
+    }
+
+    /** Starting the entry that is already current again goes on with the same listen. */
+    private fun EndReason.unlessStillOn(itemId: String): EndReason? = takeIf { _nowPlaying.value.queueItemId != itemId }
+
     /** [keepSpotifyNext]: a start keeps the receiver's queued successor, which it may adopt. */
     private fun beginTransition(keepSpotifyNext: Boolean = false) {
+        cancelTailWait()
+        stoppedAwaitingBatch = false
         prefetcher.invalidate(keepSpotifyNext)
         turn.begin()
         startupTarget = null
@@ -970,7 +1189,8 @@ class PlayerSession(
         pausePending = false
     }
 
-    private fun startCurrent(change: ListeningChange, applyResumePosition: Boolean = false): Job? {
+    /** [ended]: why the entry on show gives way; null when this only starts the same listen again. */
+    private fun startCurrent(change: ListeningChange, ended: EndReason?, applyResumePosition: Boolean = false): Job? {
         val item = queue.queue.value.current ?: return null
         val resumeAt = if (applyResumePosition) pendingResumePositionMs else null
         pendingResumePositionMs = null
@@ -983,6 +1203,8 @@ class PlayerSession(
         trace("startCurrent ${item.track.traceLabel()} gen=$generation (cancel previous job + engine.stopForTransition)")
         playJob?.cancel()
         engine.stopForTransition()
+        refiller.release(item.id)
+        if (ended != null) ending.left(_nowPlaying.value.queueItemId, ended) else ending.staying()
         _nowPlaying.update {
             it.copy(
                 track = item.track,
@@ -997,6 +1219,7 @@ class PlayerSession(
                 favorite = isFavorite(item.track.canonicalId),
                 syncWarning = null,
                 levelling = null,
+                ended = ending.last,
             )
         }
         ledger.record(change)
@@ -1034,6 +1257,8 @@ class PlayerSession(
         if (generation != turn.generation) return
         trace("provider cannot play ${_nowPlaying.value.track.traceLabel()}; pausing instead of skipping")
         failedItemIds.clear()
+        // Moving on from here says nothing about the song; Play takes it back.
+        ending.leaving(EndReason.FAILED)
         pendingResumePositionMs = target?.positionMs
         beginTransition()
         engine.stop()
@@ -1045,18 +1270,14 @@ class PlayerSession(
     private fun advanceAfterTerminalFailure(generation: Long) {
         if (generation != turn.generation) return
         queue.queue.value.current?.id?.let(failedItemIds::add)
+        ending.leaving(EndReason.FAILED)
         // Ignore Repeat One here: re-queuing the same dead item would never reach a healthy one.
         val next = queue.nextIndex(respectRepeatOne = false)
+        if (tailNeedsBatch(respectRepeatOne = false, askBeforeWrap = false)) {
+            waitForBatch(entryAlive = false)
+            return
+        }
         if (next == null) {
-            val refill = refiller.pendingRefill()
-            if (refill != null) {
-                engine.stop()
-                playJob = scope.launch(sessionContext) {
-                    refill.join()
-                    continueAfterRefill(generation)
-                }
-                return
-            }
             failedItemIds.clear()
             beginTransition()
             engine.stop()
@@ -1077,6 +1298,6 @@ class PlayerSession(
         trace("advanceAfterTerminalFailure -> skip to $next (failed=${failedItemIds.size})")
         val wrapReshuffle = snapshot.shuffle && queue.isWrapToStart(respectRepeatOne = false)
         queue.jumpTo(next, reshuffle = wrapReshuffle)
-        startCurrent(ListeningChange.AUTOMATIC)
+        startCurrent(ListeningChange.AUTOMATIC, EndReason.FAILED)
     }
 }

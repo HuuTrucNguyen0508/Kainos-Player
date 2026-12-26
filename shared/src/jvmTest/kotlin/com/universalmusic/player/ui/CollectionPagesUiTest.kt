@@ -126,7 +126,7 @@ class CollectionPagesUiTest {
                 val scope = rememberCoroutineScope()
                 val presenter = remember { library(tracks, scope, playlists) }
                 val pages = remember { testCollectionStack(scope, catalog(scope)).also { stack = it } }
-                val actions = remember { RecordedTrackActions(openCollection = pages::push) }
+                val actions = remember { RecordedTrackActions(openCollection = pages::push, startStation = { _, _ -> true }) }
                 PagesOverTab(
                     stack = pages,
                     holder = rememberSaveableStateHolder(),
@@ -249,7 +249,7 @@ class CollectionPagesUiTest {
         text("Local album").assertIsDisplayed()
     }
 
-    @Test fun goToAlbumFromATrackMenuOpensTheAlbumAndLocalSongsOfferNoRadio() = runDesktopComposeUiTest(width = 560, height = 900) {
+    @Test fun goToAlbumFromATrackMenuOpensTheAlbumAndLocalSongsOfferRadio() = runDesktopComposeUiTest(width = 560, height = 900) {
         val album = AlbumRef("local-album:night", "Night Ferry", year = 2021)
         val tracks = listOf(
             localSong("a", "Moonlit Quay", "Neon Coast", album, number = 1),
@@ -260,8 +260,7 @@ class CollectionPagesUiTest {
         waitForIdle()
         text("Go to album").assertIsDisplayed()
         text("Go to artist").assertIsDisplayed()
-        // Radio stays inside one source, and local files have none.
-        text("Start radio").assertDoesNotExist()
+        text("Start radio").assertIsDisplayed()
         savePng("track-menu-go-to.png")
         text("Go to album").performClick()
         waitForIdle()

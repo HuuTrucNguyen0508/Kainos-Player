@@ -1,6 +1,8 @@
 package com.universalmusic.player.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -124,7 +126,8 @@ internal fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (active) "Sleep timer" else "Set sleep timer") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val body = if (com.universalmusic.player.ui.theme.isTidelight()) Modifier.verticalScroll(rememberScrollState()) else Modifier
+            Column(body, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (active) {
                     val status = when {
                         endOfTrack -> "Pauses at the end of this track."

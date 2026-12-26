@@ -88,14 +88,57 @@ class QueueController(
         }
     }
 
-    /** Append tracks at the tail without changing the current index (autoplay continuation). */
-    fun appendTracks(tracks: List<Track>) {
-        if (tracks.isEmpty()) return
+    /** Append tracks at the tail without changing the current index (autoplay continuation); returns the new entries. */
+    fun appendTracks(tracks: List<Track>): List<QueueItem> {
+        if (tracks.isEmpty()) return emptyList()
         val newItems = tracks.map { QueueItem(idFactory(), it) }
         _queue.value = withAppendedTracks(_queue.value, newItems)
         // A radio response is not a user edit. Undo must keep the returned entries, since the
         // continuation has already consumed them and will not return them again.
         undoSnapshot = undoSnapshot?.let { withAppendedTracks(it, newItems) }
+        return newItems
+    }
+
+    /**
+     * Take back entries a station appended, except the current one, and forget them in the undo
+     * copy too, so undo cannot bring back songs from an older dial setting. Returns what left the
+     * queue; an entry only undo still held was taken out by the listener.
+     */
+    fun removeAll(itemIds: Set<String>): List<QueueItem> {
+        val live = _queue.value
+        val undo = undoSnapshot
+        val remaining = withoutItems(live, itemIds)
+        _queue.value = remaining
+        if (undo != null) {
+            val remainingUndo = withoutItems(undo, itemIds)
+            val edit = lastEdit.value
+            when {
+                // The undone edit only concerned entries that are gone now.
+                remainingUndo.items.size == remaining.items.size -> discardUndo()
+                edit is QueueEdit.ClearedUpcoming ->
+                    saveUndo(remainingUndo, QueueEdit.ClearedUpcoming(remainingUndo.items.size - remaining.items.size))
+                else -> undoSnapshot = remainingUndo
+            }
+        }
+        return live.items - remaining.items.toSet()
+    }
+
+    private fun withoutItems(current: PlaybackQueue, itemIds: Set<String>): PlaybackQueue {
+        val currentId = current.current?.id
+        val items = current.items.filter { it.id !in itemIds || it.id == currentId }
+        if (items.size == current.items.size) return current
+        val newIndex = items.indexOfFirst { it.id == currentId }
+        return current.copy(
+            items = items,
+            currentIndex = newIndex,
+            shuffleOrder = preserveShuffleOrder(
+                previous = current,
+                newItems = items,
+                newCurrentIndex = newIndex,
+                playNextId = null,
+                appendNewIds = emptyList(),
+            ),
+        )
     }
 
     private fun withAppendedTracks(current: PlaybackQueue, newItems: List<QueueItem>): PlaybackQueue {

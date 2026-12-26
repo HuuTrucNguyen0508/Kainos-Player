@@ -40,6 +40,12 @@ expect fun createLoudnessStore(): com.universalmusic.player.data.loudness.Loudne
 /** Per-track equalizer curves in the app database. */
 expect fun createEqStore(): com.universalmusic.player.data.equalizer.EqStore?
 
+/** Answers of the radio's public lookups in the app database. */
+expect fun createRadioLookupCache(): com.universalmusic.player.domain.radio.RadioLookupCache
+
+/** Where track analyses of local files are kept; null keeps them for this run only. */
+expect fun createFeatureStore(): com.universalmusic.player.data.feature.FeatureStore?
+
 /** The Spotify account's saved Liked Songs and playlists in the app database. */
 expect fun createSpotifyLibraryStore(): com.universalmusic.player.data.spotify.SpotifyLibraryStore
 

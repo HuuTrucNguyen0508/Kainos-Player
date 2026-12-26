@@ -53,6 +53,8 @@ class LibraryRepository(
     private val metadataCache: MetadataArtworkCache? = null,
     private val clock: () -> Long = ::currentTimeMillis,
     private val onFavoriteChanged: ((Track, Boolean) -> Unit)? = null,
+    /** A heart put on here by the listener, unlike [onFavoriteChanged], which Home sync and restores fire too. */
+    private val onHeartTapped: (Track) -> Unit = {},
     private val deviceIdProvider: () -> String = { "local" },
     private val localTrackCatalog: () -> List<Track> = { emptyList() },
 ) {
@@ -246,6 +248,7 @@ class LibraryRepository(
             schedulePersist()
         }
         onFavoriteChanged?.invoke(track, nowFavorite)
+        if (nowFavorite) onHeartTapped(track)
         return nowFavorite
     }
 

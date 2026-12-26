@@ -1,0 +1,27 @@
+-- Universal Radio: why a listen ended, the station a saved session continues, local track analysis
+-- and answers of the radio's metadata lookups.
+ALTER TABLE play_event ADD COLUMN end_reason TEXT;
+
+ALTER TABLE session_state ADD COLUMN station_json TEXT;
+
+CREATE TABLE track_feature (
+    location TEXT NOT NULL PRIMARY KEY,
+    content_length INTEGER,
+    file_modified_ms INTEGER,
+    version INTEGER NOT NULL,
+    bpm REAL,
+    bpm_confidence REAL,
+    energy_db REAL,
+    dynamics_db REAL,
+    onset_rate REAL,
+    bands TEXT,
+    waveform TEXT,
+    isrc TEXT,
+    origin TEXT NOT NULL
+);
+
+CREATE TABLE radio_lookup (
+    lookup_key TEXT NOT NULL PRIMARY KEY,
+    answer_json TEXT,
+    fetched_at_ms INTEGER NOT NULL
+);

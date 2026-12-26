@@ -84,7 +84,9 @@ internal fun ActionTrackRow(
     trailing: @Composable (() -> Unit)? = null,
     extras: List<TrackMenuExtra> = emptyList(),
     highlighted: Boolean = false,
+    reason: String? = null,
     controlsModifier: Modifier = Modifier,
+    number: Int? = null,
     dragHandle: @Composable (() -> Unit)? = null,
 ) {
     var menuOpen by remember(track.canonicalId) { mutableStateOf(false) }
@@ -101,6 +103,8 @@ internal fun ActionTrackRow(
         compact = compact,
         availability = availability,
         highlighted = highlighted,
+        reason = reason,
+        number = number,
         onLongClick = { menuOpen = true },
         trailing = {
             if (dragHandle == null) {
@@ -130,7 +134,7 @@ internal fun TrackActionsMenuButton(
     var newPlaylistDraft by remember { mutableStateOf<String?>(null) }
     fun close() = onExpandedChange(false)
     Box {
-        val target = if (editable) EditTarget else 40.dp
+        val target = if (editable || com.universalmusic.player.ui.theme.isTidelight()) EditTarget else 40.dp
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides target) {
             IconButton(onClick = { onExpandedChange(true) }, modifier = Modifier.size(target)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "More actions for ${track.title}", modifier = Modifier.size(20.dp))

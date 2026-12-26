@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import com.universalmusic.player.ui.components.LocalTideCoverLayer
+import com.universalmusic.player.ui.components.TideCoverLayer
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +36,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import com.universalmusic.player.ui.components.TideStatus
+import com.universalmusic.player.ui.components.LocalPlayingId
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -120,6 +127,9 @@ import com.universalmusic.player.ui.screens.CollectionCatalog
 import com.universalmusic.player.ui.screens.CollectionNavigator
 import com.universalmusic.player.ui.screens.CollectionRef
 import com.universalmusic.player.ui.screens.HomeScreen
+import com.universalmusic.player.ui.screens.LocalRadioBindings
+import com.universalmusic.player.ui.screens.RadioBindings
+import com.universalmusic.player.ui.screens.RewindPresenter
 import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.LocalTrackActions
@@ -151,10 +161,25 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @Composable
-fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
+fun UniversalMusicApp(container: AppContainer = ensureAppContainer(), onStatusBarDark: (Boolean) -> Unit = {}) {
     val settings by container.settings.collectAsState()
     KainosTheme(settings) {
-        CompositionLocalProvider(LocalTextInputFocus provides container::setTextInputFocused) {
+        val scope = rememberCoroutineScope()
+        val radio = remember(container) {
+            RadioBindings(
+                station = container.player.station,
+                startStation = container::startStation,
+                setStationDials = container::setStationDials,
+                waveformOf = container::waveformOf,
+                listeningSittings = container::pastSittings,
+                loadPaused = { tracks -> container.player.loadPaused(tracks) },
+                rewind = RewindPresenter(container.listeningHistory.history, container::pastSittings, scope),
+            )
+        }
+        CompositionLocalProvider(
+            LocalTextInputFocus provides container::setTextInputFocused,
+            LocalRadioBindings provides radio,
+        ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val android = platformLabel() == "Android"
                 AppContent(
@@ -166,6 +191,7 @@ fun UniversalMusicApp(container: AppContainer = ensureAppContainer()) {
                     dockSetting = settings.nowPlayingDock,
                     portrait = desktopPortrait(maxWidth, maxHeight),
                     windowHeight = maxHeight,
+                    onStatusBarDark = onStatusBarDark,
                 )
             }
         }
@@ -182,6 +208,7 @@ private fun AppContent(
     dockSetting: NowPlayingDock,
     portrait: Boolean = false,
     windowHeight: Dp = Dp.Unspecified,
+    onStatusBarDark: (Boolean) -> Unit,
 ) {
     val desktop = layoutBand != DesktopLayoutBand.Narrow
     val wide = layoutBand.isWide
@@ -236,8 +263,11 @@ private fun AppContent(
         TrackActionsPresenter.from(
             container,
             openCollection = { menuRoutes.open(it) },
-            startRadio = { menuRoutes.radio(it) },
+            startStation = { seeds, title -> menuRoutes.radio(seeds, title) },
         )
+    }
+    LaunchedEffect(container, trackActions) {
+        container.stationsWithoutSongs.collect(trackActions::stationFoundNothing)
     }
     val stack = collections.stack(destination)
     val currentPages by key(stack) { stack.stack.collectAsState() }
@@ -279,7 +309,9 @@ private fun AppContent(
             }
         }
     }
+    val station by container.player.station.collectAsState()
     val canSkipNext = run {
+        station
         queue.shuffle
         queue.repeat
         queue.items.size
@@ -452,9 +484,13 @@ private fun AppContent(
         collections.stack(destination).push(ref)
     }
 
-    fun startRadio(track: Track) {
-        container.library.recordPlay(track)
-        if (container.startRadio(track)) openNowPlaying()
+    fun startRadio(seeds: List<Track>, title: String?): Boolean {
+        val started = container.startStation(seeds, title)
+        if (started) {
+            container.library.recordPlay(seeds.first())
+            openNowPlaying()
+        }
+        return started
     }
     menuRoutes.open = ::openCollection
     menuRoutes.radio = ::startRadio
@@ -493,7 +529,24 @@ private fun AppContent(
 
     // The cover's light goes with the player while it is carried; the scheme accent when nothing plays.
     val carriedLight = if (desktop) rememberAlbumLight(currentTrack?.artwork?.url).value else MaterialTheme.colorScheme.primary
-    CompositionLocalProvider(LocalTrackActions provides trackActions) {
+    val tide = LocalSkinTokens.current.skin == Skin.TIDELIGHT
+    val artworkStatus = tide && !showQueue && (showNowPlaying ||
+        if (currentPages.isEmpty()) destination == AppDestination.Home
+        else currentPages.last().ref !is CollectionRef.History)
+    val darkStatus = artworkStatus || LocalKainosPalette.current.isDark
+    SideEffect { onStatusBarDark(darkStatus) }
+    val coverLayer = remember(sheet) {
+        derivedStateOf {
+            when {
+                sheet == null || !sheet.visible -> TideCoverLayer.Page
+                sheet.fraction >= 1f -> TideCoverLayer.Player
+                else -> TideCoverLayer.Dragging
+            }
+        }
+    }
+    CompositionLocalProvider(LocalTrackActions provides trackActions,
+        LocalTideCoverLayer provides coverLayer,
+        LocalPlayingId provides if (tide) currentTrack?.canonicalId else null) {
     DockDropHost(
         drag = dockDrag,
         current = dock,
@@ -514,7 +567,7 @@ private fun AppContent(
         onBack = { handleSystemBack() },
         canGoBack = canGoBack,
         player = { NowPlayingScreen(container, onOpenQueue = ::openQueue, onClose = { setPlayerOpen(false) }) },
-        queue = { QueueScreen(container, visible = navigation?.queueVisible != false) { showQueue = false } },
+        queue = { QueueScreen(container, visible = navigation?.queueVisible != false, fullScreen = true) { showQueue = false } },
         actions = trackActions,
         contentInsets = if (sheet == null && !desktop && showNowPlaying && !showQueue) {
             WindowInsets(0, 0, 0, 0)
@@ -751,6 +804,7 @@ private fun AppContent(
     }
     }
     }
+    if (artworkStatus) Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.safeDrawing).background(TideStatus))
 }
 
 @Composable
@@ -846,7 +900,7 @@ internal fun AppScaffold(
                 placed = overlay,
             ) {
                 SkinPane(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { queue() }
+                    Box(Modifier.fillMaxSize().queueInsets()) { queue() }
                 }
             }
             if (overlay) TrackActionNoticeBar(actions, Modifier.align(Alignment.BottomCenter).safeDrawingPadding())
@@ -863,15 +917,18 @@ internal fun PlayerBottomBar(
     navigationBars: WindowInsets = WindowInsets.navigationBars,
     mini: @Composable () -> Unit,
 ) {
+    val bar = if (LocalSkinTokens.current.skin == Skin.TIDELIGHT) {
+        Modifier.slideBar(sheet).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+    } else Modifier.slideBar(sheet)
     if (sheet?.shortWindow != true) {
-        Column(Modifier.slideBar(sheet)) {
+        Column(bar) {
             mini()
             KainosTabBar(destination, onSelect)
         }
         return
     }
     Row(
-        Modifier.slideBar(sheet).windowInsetsPadding(navigationBars).consumeWindowInsets(navigationBars),
+        bar.windowInsetsPadding(navigationBars).consumeWindowInsets(navigationBars),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (hasTrack) Box(Modifier.weight(1f)) { mini() }
@@ -1138,5 +1195,5 @@ internal fun playbackChromeTrack(nowPlaying: StateFlow<NowPlayingState>): State<
 /** Where the app-long track menu sends Go to and Start radio; the scaffold points these at itself. */
 private class MenuRoutes {
     var open: (CollectionRef) -> Unit = {}
-    var radio: (Track) -> Unit = {}
+    var radio: (List<Track>, String?) -> Boolean = { _, _ -> false }
 }

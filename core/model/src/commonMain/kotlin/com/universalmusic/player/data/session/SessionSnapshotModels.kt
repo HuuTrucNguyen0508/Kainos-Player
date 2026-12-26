@@ -7,6 +7,7 @@ import com.universalmusic.player.domain.model.PlaybackQueue
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.QueueItem
 import com.universalmusic.player.domain.model.RepeatMode
+import com.universalmusic.player.domain.radio.RadioSpec
 import kotlinx.serialization.Serializable
 
 const val SESSION_SNAPSHOT_FORMAT_VERSION = 1
@@ -28,6 +29,8 @@ data class SessionSnapshot(
     val remoteSession: RemoteSession? = null,
     /** The provider whose radio keeps appending to this queue; null when nothing continues it. */
     val radio: ProviderId? = null,
+    /** The Universal Radio station that keeps appending to this queue; never set together with [radio]. */
+    val station: RadioSpec? = null,
 )
 
 @Serializable

@@ -14,7 +14,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.LocalContentColor
+import com.universalmusic.player.ui.theme.isTidelight
+import com.universalmusic.player.ui.theme.TideCream
+import com.universalmusic.player.ui.components.TideArtwork
+import com.universalmusic.player.ui.components.LocalPlayingId
+import com.universalmusic.player.ui.components.TideCurve
+import com.universalmusic.player.ui.components.tideShade
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +43,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -243,8 +255,16 @@ internal fun CollectionScreen(
     val gestures = if (edits != null && ids != null) {
         edits.gestures(ids) { from, to -> presenter.move(ids, from, to) }
     } else Modifier
-    Column(Modifier.widthIn(max = SingleTrackTableMaxWidth).fillMaxSize()) {
-        CollectionTopBar(state, backLabel, onBack, openLink, presenter)
+    val tide = isTidelight() && presenter.history == null
+    val bar: @Composable () -> Unit = { CollectionTopBar(state, backLabel, onBack, openLink, presenter) }
+    Column(Modifier.widthIn(max = SingleTrackTableMaxWidth).fillMaxSize()
+        .then(if (tide) Modifier.background(MaterialTheme.colorScheme.background) else Modifier)) {
+        if (!tide) bar()
+        val history = presenter.history
+        if (history is CollectionRef.Rewind) {
+            RewindList(history.entries, listState, onOpen)
+            return@Column
+        }
         state.removed?.let { removed ->
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp),
@@ -263,11 +283,17 @@ internal fun CollectionScreen(
         CompositionLocalProvider(LocalTrackTable provides table) {
             LazyColumn(state = listState, modifier = Modifier.weight(1f).then(gestures), contentPadding = PaddingValues(bottom = 8.dp)) {
                 item(key = "header") {
-                    CollectionHeaderSlip(
+                    if (history is CollectionRef.Sitting) {
+                        SittingHeader(history.entry, trackActions, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                    } else CollectionHeaderSlip(
                         state = state,
                         onPlay = { presenter.play(0, shuffle = false, onPlay) },
                         onShuffle = { presenter.play(0, shuffle = true, onPlay) },
+                        onRadio = if (state.tracks.any(trackActions::canStartRadio)) {
+                            { presenter.startRadio { tracks -> trackActions.startRadio(tracks, header.title) } }
+                        } else null,
                         onOpen = onOpen,
+                        topBar = bar,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -352,8 +378,17 @@ private fun CollectionTrackRow(
         }
     }
     val missing = ids != null && playlistEntryAvailability(track) == PlaylistEntryAvailability.MISSING_LOCAL
+    val numbered = isTidelight() && presenter.state.value.header.kind == CollectionKind.Album && LocalTrackTable.current == null
     ActionTrackRow(
         track = track,
+        number = if (numbered) track.trackNumber ?: (index + 1) else null,
+        highlighted = isTidelight() && track.canonicalId == LocalPlayingId.current,
+        trailing = if (numbered) {
+            {
+                val favorites by trackActions.favorites.collectAsState()
+                LibraryTrackTrailing(trackActions.isFavorite(track, favorites), track)
+            }
+        } else null,
         actions = trackActions,
         availability = if (missing) availability.copy(status = TrackAvailability.UNAVAILABLE, label = "Missing file") else availability,
         onClick = {
@@ -434,13 +469,70 @@ private fun CollectionHeaderSlip(
     state: CollectionState,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
+    onRadio: (() -> Unit)?,
     onOpen: (CollectionRef) -> Unit,
+    topBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val header = state.header
     val palette = LocalKainosPalette.current
     val light by rememberAlbumLight(header.artwork?.url)
     val canPlay = state.tracks.isNotEmpty() && !state.preparingPlay
+    val buttons: @Composable () -> Unit = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                Button(onClick = onPlay, enabled = canPlay, contentPadding = padding) {
+                    if (state.preparingPlay) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Loading every song", maxLines = 1)
+                    } else {
+                        Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Play", maxLines = 1)
+                    }
+                }
+                FilledTonalButton(onClick = onShuffle, enabled = canPlay, contentPadding = padding) {
+                    Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Shuffle", maxLines = 1)
+                }
+                if (onRadio != null) StartRadioButton(onRadio, enabled = canPlay)
+            }
+    }
+    if (isTidelight()) {
+        Box(Modifier.fillMaxWidth()) {
+            TideArtwork(header.artwork ?: state.tracks.firstOrNull()?.artwork, Modifier.matchParentSize())
+            CompositionLocalProvider(LocalContentColor provides TideCream) {
+                Column {
+                    Box(Modifier.fillMaxWidth().tideShade(true), contentAlignment = Alignment.Center) {
+                        Text(header.kind.name, style = MaterialTheme.typography.titleSmall)
+                        topBar()
+                    }
+                    Spacer(Modifier.height(157.dp))
+                    Column(Modifier.fillMaxWidth().tideShade(false).padding(horizontal = 20.dp).padding(bottom = 48.dp)) {
+                        Text(header.title, style = MaterialTheme.typography.headlineLarge, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
+                        header.byline?.let { byline ->
+                            val link = header.bylineRef
+                            Box(Modifier.then(if (link == null) Modifier else Modifier.clickable { onOpen(link) })
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                Text(byline, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Text(listOfNotNull(collectionFacts(state)?.replace(", ", " · "), header.sourceLabel)
+                            .joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(32.dp)
+                .background(MaterialTheme.colorScheme.background, TideCurve))
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
+            buttons()
+        }
+        return
+    }
     val artShape = if (header.kind == CollectionKind.Artist) CircleShape else RoundedCornerShape(LocalSkinTokens.current.rounding.normal)
     Slip(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().albumLightStrip(light, palette.isDark).padding(16.dp)) {
@@ -475,25 +567,17 @@ private fun CollectionHeaderSlip(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onPlay, enabled = canPlay) {
-                    if (state.preparingPlay) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Loading every song", maxLines = 1)
-                    } else {
-                        Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Play", maxLines = 1)
-                    }
-                }
-                FilledTonalButton(onClick = onShuffle, enabled = canPlay) {
-                    Icon(Icons.Default.Shuffle, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Shuffle", maxLines = 1)
-                }
-            }
+            buttons()
         }
+    }
+}
+
+@Composable
+internal fun StartRadioButton(onRadio: () -> Unit, enabled: Boolean = true) {
+    TextButton(onClick = onRadio, enabled = enabled) {
+        Icon(Icons.Default.Radio, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Start radio")
     }
 }
 
@@ -559,6 +643,7 @@ private fun CollectionFooter(state: CollectionState, onRetry: () -> Unit) {
         CollectionKind.Album -> "album"
         CollectionKind.Artist -> "artist page"
         CollectionKind.Playlist -> "playlist"
+        CollectionKind.History -> "listening history"
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(

@@ -65,10 +65,8 @@ internal fun FavoritesHero(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
+    compactActions: Boolean = false,
 ) {
-    val palette = LocalKainosPalette.current
-    val light by rememberAlbumLight(favorites.covers.firstOrNull()?.url)
-    val mosaic = if (stacked) 112.dp else 176.dp
     val buttonShape = if (isNyx() || LocalSkinTokens.current.skin.stillwater != null) {
         MaterialTheme.shapes.medium
     } else androidx.compose.material3.ButtonDefaults.shape
@@ -86,6 +84,15 @@ internal fun FavoritesHero(
             }
         }
     }
+    if (com.universalmusic.player.ui.theme.isTidelight()) {
+        // At larger type sizes give the actions their own wrapping line below the summary.
+        val labelled = !compactActions || androidx.compose.ui.platform.LocalDensity.current.fontScale >= 1.3f
+        TideFavorites(favorites, onPlay, onShuffle, modifier, if (labelled) actions else null)
+        return
+    }
+    val palette = LocalKainosPalette.current
+    val light by rememberAlbumLight(favorites.covers.firstOrNull()?.url)
+    val mosaic = if (stacked) 112.dp else 176.dp
     Slip(modifier) {
         Box(Modifier.fillMaxSize().albumLightStrip(light, palette.isDark)) {
             if (stacked) {
