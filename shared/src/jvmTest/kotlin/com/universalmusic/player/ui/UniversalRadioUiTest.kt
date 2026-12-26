@@ -279,6 +279,23 @@ class UniversalRadioUiTest {
         }
         try {
             repeat(6) { scene.render(it * 250_000_000L).close(); scheduler.runCurrent() }
+            if (skin == Skin.STILLWATER) {
+                // Stillwater decodes the bundled sky on Dispatchers.IO. Virtual frames alone
+                // can finish before that worker, capturing a flat fallback on a warm JVM.
+                val deadline = System.nanoTime() + 5_000_000_000L
+                while (true) {
+                    scheduler.runCurrent()
+                    val ready = scene.render(2_000_000_000L).use { frame ->
+                        org.jetbrains.skia.Bitmap.makeFromImage(frame).use { pixels ->
+                            // The top margin of the Rewind pane contains only sky.
+                            (1..10).map { pixels.getColor(it * 50, 2) }.distinct().size > 1
+                        }
+                    }
+                    if (ready) break
+                    check(System.nanoTime() < deadline) { "Stillwater wallpaper did not load" }
+                    Thread.sleep(25)
+                }
+            }
             val directory = File("build/radio-gallery").apply { mkdirs() }
             scene.render(2_000_000_000L).use { image ->
                 File(directory, "$name.png").writeBytes(checkNotNull(image.encodeToData()).bytes)
