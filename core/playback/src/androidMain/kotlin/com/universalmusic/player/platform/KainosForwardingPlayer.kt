@@ -121,6 +121,8 @@ class KainosForwardingPlayer internal constructor(
         exo.addListener(exoForwarder)
     }
 
+    internal val audioOutput = AudioTrackOutput()
+
     private var levellingEnabled = true
     private var tracksKnown = false
     private var replayGain: ReplayGain? = null

@@ -123,6 +123,7 @@ internal class TrackStarter(
                 error = null,
                 favorite = isFavorite(playable.track.canonicalId),
                 levelling = null,
+                outputFormat = null,
             )
         }
         trace("engine.play ${playable.track.traceLabel()} via ${playable.source.provider} gen=$generation")

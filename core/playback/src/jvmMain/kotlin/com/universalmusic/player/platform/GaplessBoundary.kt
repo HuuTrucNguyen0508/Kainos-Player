@@ -18,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -277,8 +278,7 @@ internal class GaplessBoundary(
         return true
     }
 
-    fun onEvent(active: ActiveProcess, line: String) {
-        val event = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return
+    fun onEvent(active: ActiveProcess, event: JsonObject) {
         val playlist = active.playlist
         synchronized(transport.lock) {
             if (slot.active !== active) return
@@ -399,7 +399,7 @@ internal class GaplessBoundary(
                     if (transport.userPaused) EngineStatus.PAUSED else EngineStatus.PLAYING,
                     error = if (playlist.crossingFailed) "Local file playback failed" else null,
                     durationMs = playlist.nextDuration, seamlessItemId = next.itemId, previousGeneration = previous,
-                    levelling = transport.levellingLocked()))
+                    outputFormat = transport.current.outputFormat, levelling = transport.levellingLocked()))
                 playlist.endedAfterCrossing = false
                 playlist.crossingFailed = false
             }

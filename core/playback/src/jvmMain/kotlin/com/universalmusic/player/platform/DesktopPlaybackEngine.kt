@@ -10,6 +10,8 @@ import com.universalmusic.player.domain.playback.PlaybackEngine
 import com.universalmusic.player.domain.playback.PreparedPlayback
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import com.universalmusic.player.domain.playback.UnsupportedPlaybackException
 import com.universalmusic.player.domain.playback.VolumeLevelling
 import com.universalmusic.player.domain.playback.EqualizerLookup
@@ -215,7 +217,9 @@ class DesktopPlaybackEngine internal constructor(
                     synchronized(transport.lock) {
                         // Only act if this process is still ours and the user still wants it paused.
                         if (slot.active !== active || !transport.userPaused) return@synchronized
-                        if (!slot.stopLocked()) {
+                        if (slot.stopLocked()) {
+                            transport.publish(transport.current.copy(outputFormat = null))
+                        } else {
                             transport.publish(transport.current.copy(
                                 status = EngineStatus.FAILED,
                                 error = "Player could not be paused or stopped",
@@ -275,7 +279,7 @@ class DesktopPlaybackEngine internal constructor(
         }
         val handle = transport.handle ?: return null
         transport.invalidatePendingStartLocked()
-        transport.publish(current.copy(status = EngineStatus.BUFFERING, error = null))
+        transport.publish(current.copy(status = EngineStatus.BUFFERING, error = null, outputFormat = null))
         return Restart(handle, transport.quality, ticker.anchorMs / 1000.0, transport.requestToken, EngineStatus.PLAYING)
     }
 
@@ -347,7 +351,7 @@ class DesktopPlaybackEngine internal constructor(
         transport.invalidatePendingStartLocked()
         val targetStatus = current.status
         transport.userPaused = targetStatus == EngineStatus.PAUSED
-        transport.publish(transport.current.copy(status = EngineStatus.BUFFERING))
+        transport.publish(transport.current.copy(status = EngineStatus.BUFFERING, outputFormat = null))
         return Restart(handle, transport.quality, ticker.anchorMs / 1000.0, transport.requestToken, targetStatus)
     }
 
@@ -484,29 +488,7 @@ class DesktopPlaybackEngine internal constructor(
                     if (targetStatus == EngineStatus.PAUSED) {
                         check(slot.sendIfActive(active, """["set_property","pause",true]"""))
                     }
-                    val events = runtime.openEvents(active.socket) ?: error("mpv event connection unavailable")
-                    synchronized(transport.lock) {
-                        if (slot.active !== active) { events.close(); return@withContext false }
-                        active.events = events
-                    }
-                    scope.launch(Dispatchers.IO) {
-                        try {
-                            while (true) {
-                                val line = events.readLine() ?: break
-                                synchronized(transport.lock) { slot.enqueueLocked { gapless.onEvent(active, line) } }
-                            }
-                        } catch (_: Exception) {
-                            // Closing the channel during stop wakes this blocking reader.
-                        } finally {
-                            synchronized(transport.lock) {
-                                if (slot.active === active && active.process.isAlive) {
-                                    transport.publish(transport.current.copy(status = EngineStatus.FAILED,
-                                        retryAtPositionMs = transport.current.positionMs,
-                                        error = "Player event connection lost"))
-                                }
-                            }
-                        }
-                    }
+                    if (!watchEvents(active)) return@withContext false
                     check(slot.awaitIpc {
                         // Named: mpv 0.38 put an index before the options, and older mpv rejects it positionally.
                         val id = runtime.loadEntry(
@@ -533,6 +515,10 @@ class DesktopPlaybackEngine internal constructor(
                     }
                     return@withContext false
                 }
+            }
+            if (!active.gapless && runtime.supportsEvents) {
+                // A stream needs no playlist events. A missing observer must not fail playback.
+                runCatching { watchEvents(active) }
             }
             if (levelled && !active.gapless) slot.awaitIpc {
                 // A toggle or edit that raced the launch could not reach mpv before its socket existed.
@@ -569,10 +555,53 @@ class DesktopPlaybackEngine internal constructor(
                 positionMs = ticker.anchorMs,
                 durationMs = durationMs,
                 levelling = transport.levellingLocked(),
+                outputFormat = transport.current.outputFormat.takeIf { slot.active === active },
             ))
             if (targetStatus == EngineStatus.PLAYING) ticker.startLocked()
             gapless.reprepareLocked()
         }
+    }
+
+    private fun watchEvents(active: ActiveProcess): Boolean {
+        val events = runtime.openEvents(active.socket) ?: error("mpv event connection unavailable")
+        synchronized(transport.lock) {
+            if (slot.active !== active) {
+                events.close()
+                return false
+            }
+            active.events = events
+        }
+        scope.launch(Dispatchers.IO) {
+            try {
+                while (true) {
+                    val line = events.readLine() ?: break
+                    val event = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull() ?: continue
+                    synchronized(transport.lock) {
+                        if (slot.active !== active) return@launch
+                        if ((event["event"] as? JsonPrimitive)?.content == "property-change" &&
+                            (event["name"] as? JsonPrimitive)?.content == "audio-out-params"
+                        ) {
+                            transport.publish(transport.current.copy(outputFormat = mpvOutputFormat(event["data"])))
+                        } else if (active.gapless) {
+                            slot.enqueueLocked { gapless.onEvent(active, event) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Closing the channel during stop wakes this blocking reader.
+            } finally {
+                runCatching { events.close() }
+                synchronized(transport.lock) {
+                    if (slot.active === active && active.process.isAlive) {
+                        val current = transport.current
+                        transport.publish(if (active.gapless) current.copy(status = EngineStatus.FAILED,
+                            retryAtPositionMs = current.positionMs, error = "Player event connection lost")
+                        else current.copy(outputFormat = null))
+                    }
+                }
+            }
+        }
+        return true
     }
 
     private fun watchProcess(active: ActiveProcess, durationMs: Long?) {
@@ -583,7 +612,10 @@ class DesktopPlaybackEngine internal constructor(
                 if (slot.active !== active) return@synchronized
                 slot.active = null
                 gapless.keepCrossingPreparedAfterExitLocked(active)
-                if (transport.userPaused) return@synchronized
+                if (transport.userPaused) {
+                    transport.publish(transport.current.copy(outputFormat = null))
+                    return@synchronized
+                }
                 val position = transport.current.positionMs
                 val truncated = code == 0 && mpvEndedEarly(position, if (active.gapless) transport.current.durationMs else durationMs)
                 transport.publish(if (code == 0 && !truncated) {

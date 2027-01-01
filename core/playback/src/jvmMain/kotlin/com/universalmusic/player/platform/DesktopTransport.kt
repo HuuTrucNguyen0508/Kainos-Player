@@ -4,6 +4,7 @@ import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.playback.EngineState
+import com.universalmusic.player.domain.playback.activeOutput
 import com.universalmusic.player.domain.playback.EqBands
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.Levelling
@@ -58,7 +59,7 @@ internal class DesktopTransport {
         private set
 
     fun publish(state: EngineState) {
-        published.value = state.copy(playGeneration = activeGeneration)
+        published.value = state.copy(playGeneration = activeGeneration, outputFormat = state.activeOutput)
     }
 
     fun invalidatePendingStartLocked() {

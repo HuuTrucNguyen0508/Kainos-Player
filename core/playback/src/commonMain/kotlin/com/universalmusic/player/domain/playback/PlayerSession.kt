@@ -275,6 +275,7 @@ class PlayerSession(
                 },
                 syncWarning = engineState.syncWarning,
                 levelling = engineState.levelling,
+                outputFormat = engineState.activeOutput,
             )
         }
         if (playing) {
@@ -339,6 +340,7 @@ class PlayerSession(
             val ended = ending.left(_nowPlaying.value.queueItemId, EndReason.FINISHED)
             _nowPlaying.update { it.copy(track = resolved.track, queueItemId = item.id,
                 resolved = resolved, positionMs = engineState.positionMs, durationMs = engineState.durationMs,
+                outputFormat = engineState.activeOutput,
                 isPlaying = engineState.status == EngineStatus.PLAYING, buffering = false,
                 error = null, fallback = null, favorite = isFavorite(item.track.canonicalId), ended = ended) }
             if (engineState.status == EngineStatus.PLAYING) ending.heard()
@@ -610,7 +612,7 @@ class PlayerSession(
         playJob = null
         pendingResumePositionMs = position
         engine.stop()
-        _nowPlaying.update { it.copy(isPlaying = false, buffering = false, positionMs = position, levelling = null) }
+        _nowPlaying.update { it.copy(isPlaying = false, buffering = false, positionMs = position, levelling = null, outputFormat = null) }
         ledger.record(ListeningChange.USER_PAUSE, playing = false)
     }
 
@@ -795,7 +797,7 @@ class PlayerSession(
             playJob?.cancel()
             playJob = null
             engine.stop()
-            _nowPlaying.update { it.copy(buffering = false, isPlaying = false, levelling = null) }
+            _nowPlaying.update { it.copy(buffering = false, isPlaying = false, levelling = null, outputFormat = null) }
             ledger.record(change, playing = false)
             return
         }
@@ -1054,6 +1056,7 @@ class PlayerSession(
                 positionMs = position,
                 error = null,
                 levelling = null,
+                outputFormat = null,
                 ended = ended,
             )
         }
@@ -1171,7 +1174,7 @@ class PlayerSession(
         stoppedAwaitingBatch = awaitingBatch
         val ended = ending.left(_nowPlaying.value.queueItemId, reason)
         _nowPlaying.update {
-            it.copy(isPlaying = false, buffering = false, positionMs = 0, error = null, levelling = null, ended = ended)
+            it.copy(isPlaying = false, buffering = false, positionMs = 0, error = null, levelling = null, outputFormat = null, ended = ended)
         }
         ledger.record(change)
     }
@@ -1229,6 +1232,7 @@ class PlayerSession(
                 favorite = isFavorite(item.track.canonicalId),
                 syncWarning = null,
                 levelling = null,
+                outputFormat = null,
                 ended = ending.last,
             )
         }

@@ -10,6 +10,8 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
 import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.model.formatAudioRate
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.GainSource
 import com.universalmusic.player.domain.playback.Levelling
 import com.universalmusic.player.domain.playback.SleepTimerMode
@@ -84,12 +86,33 @@ internal fun nowPlayingDetailLines(
     technicalDetail: String?,
     resolveReason: String?,
     fallbackMessage: String?,
-    levelling: Levelling? = null,
+    levelling: Levelling?,
+    provider: ProviderId?,
+    output: AudioOutputFormat?,
 ): List<String> = buildList {
     technicalDetail?.let(::add)
     resolveReason?.takeIf { it.isNotBlank() }?.let(::add)
     fallbackMessage?.let(::add)
     levelling?.let { add(levellingLine(it)) }
+    when {
+        provider == ProviderId.SPOTIFY -> add("Spotify Connect does not report the output format")
+        output != null -> add(output.description())
+        provider != null -> add("Output format unavailable")
+    }
+}
+
+private fun AudioOutputFormat.description(): String {
+    val details = listOfNotNull(
+        format?.takeIf { it.isNotBlank() },
+        sampleRateHz?.takeIf { it > 0 }?.let(::formatAudioRate),
+        when (channels) {
+            1 -> "Mono"
+            2 -> "Stereo"
+            else -> channels?.takeIf { it > 0 }?.let { "$it channels" }
+        },
+    )
+    return if (details.isEmpty()) "$engine output format unavailable"
+    else "$engine output · ${details.joinToString(" · ")}"
 }
 
 /** Only what the engine reported doing; Spotify and unknown tracks get no line. */
