@@ -41,11 +41,7 @@ internal fun formatTime(ms: Long): String {
     return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
 
-/**
- * Badge shown under the title. Spotify's Web API does not report source format, so that
- * quality stays [AudioQuality.label] "Unknown" while the details line keeps 16-bit / 44.1 kHz
- * as a typical decode note. Unresolved tracks say quality is checked on play.
- */
+/** Keep Spotify’s assumed decode on the badge. The signal path explains what the provider reports. */
 internal fun nowPlayingQualityLabel(
     quality: AudioQuality?,
     hasTrack: Boolean,
