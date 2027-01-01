@@ -19,6 +19,23 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlayerSessionContinuationTest {
     @Test
+    fun smartShuffleWaitsUntilTheContinuationHasBeenStopped() = runTest {
+        val (_, session) = rig()
+        session.play(listOf(t("seed"), t("a"), t("b")), continuation = ScriptedContinuation(lowWater = 1))
+        runCurrent()
+        val before = session.queueState.value
+        val ids = before.upcoming.reversed().map { it.id }
+        val revision = session.localRevision
+        session.smartShuffle(before, ids)
+        assertEquals(before, session.queueState.value)
+        assertEquals(revision, session.localRevision)
+        assertFalse(session.undoQueueEdit())
+        session.stopRadio()
+        session.smartShuffle(before, ids)
+        assertEquals(ids, session.queueState.value.upcoming.map { it.id })
+    }
+
+    @Test
     fun terminalTailFailureWaitsForThePendingBatch() = runTest {
         val (engine, session) = rig()
         val gate = CompletableDeferred<Unit>()

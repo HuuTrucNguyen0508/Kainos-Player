@@ -2,6 +2,7 @@ package com.universalmusic.player.app
 
 import com.universalmusic.player.data.cache.HeartedAudioCacheEntry
 import com.universalmusic.player.data.equalizer.EqualizerRepository
+import com.universalmusic.player.domain.radio.planSmartShuffle
 import com.universalmusic.player.data.feature.FeatureRepository
 import com.universalmusic.player.data.feature.Waveform
 import com.universalmusic.player.data.local.LocalFeaturePass
@@ -71,6 +72,7 @@ import com.universalmusic.player.domain.playback.ListeningNotReady
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
@@ -664,6 +666,10 @@ class AppContainer(
     val stationsWithoutSongs: SharedFlow<String> get() = stations.nothingFound
 
     fun setStationDials(dials: RadioDials) = stations.setDials(dials)
+
+    internal val smartShufflePlan = combine(player.queueState, player.radio, player.station, features.rows) { queue, radio, station, _ ->
+        if (radio != null || station != null) null else planSmartShuffle(queue, features::featuresOf)
+    }.flowOn(Dispatchers.Default)
 
     /** The waveform of the local file at [location], as soon as it is analysed or synced. */
     fun waveformOf(location: String): Flow<Waveform?> = features.observe(location).map { it?.features?.waveform }

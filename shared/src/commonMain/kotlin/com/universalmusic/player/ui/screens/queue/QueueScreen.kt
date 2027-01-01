@@ -71,6 +71,7 @@ fun QueueScreen(
 private fun QueueEdit.message() = when (this) {
     is QueueEdit.Removed -> "Removed $title"
     is QueueEdit.ClearedUpcoming -> "Cleared ${countNoun(count, "upcoming song", "upcoming songs")}"
+    is QueueEdit.SmartShuffled -> "Reordered ${countNoun(count, "song", "songs")} by sound"
     is QueueEdit.Cleared -> "Queue cleared"
 }
 
@@ -107,6 +108,17 @@ internal fun QueueContent(
                 Text("Queue", style = if (tide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium)
                 if (queue.shuffle) {
                     AccentBadge("Shuffle order", Accents.shuffle, icon = Icons.Default.Shuffle)
+                }
+            }
+            if (visible && station == null && state.radio == null && undo !is QueueEdit.SmartShuffled) {
+                val plan by presenter.smartShufflePlan.collectAsState(null)
+                plan?.takeIf { it.expected === queue }?.let { edit ->
+                    TextButton(onClick = { presenter.smartShuffle(edit) }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Smart shuffle")
+                            Text("${edit.analysed} analysed", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close queue") }

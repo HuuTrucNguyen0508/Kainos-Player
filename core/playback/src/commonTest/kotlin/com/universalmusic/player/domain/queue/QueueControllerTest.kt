@@ -1,15 +1,118 @@
 package com.universalmusic.player.domain.queue
 
+import com.universalmusic.player.data.session.toPlaybackQueue
+import com.universalmusic.player.data.session.toSessionSnapshot
 import com.universalmusic.player.domain.matching.track
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.RepeatMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class QueueControllerTest {
+    @Test
+    fun smartShuffleUsesEntryIdentityAndUndoRestoresOnlyThePriorOrder() {
+        val song = track("Same", "Artist", provider = ProviderId.LOCAL)
+        for (shuffled in listOf(false, true)) {
+            val queue = QueueController()
+            queue.playNow(List(5) { song })
+            queue.setShuffle(shuffled)
+            queue.jumpTo(queue.nextIndex()!!)
+            val before = queue.queue.value
+            val upcoming = before.upcoming.reversed()
+            queue.smartShuffle(before, upcoming.map { it.id })
+
+            val after = queue.queue.value
+            assertTrue(after.shuffle)
+            assertEquals(before.items, after.items)
+            assertEquals(before.history, after.history)
+            assertEquals(before.current, after.current)
+            assertEquals(upcoming, after.upcoming)
+            assertEquals(2, assertIs<QueueEdit.SmartShuffled>(queue.undoableEdit.value).count)
+
+            val updated = song.copy(title = "Updated")
+            queue.replaceCurrentTrack(updated)
+            queue.setRepeat(RepeatMode.ALL)
+            assertTrue(queue.undo())
+            val restored = queue.queue.value
+            assertEquals(before.shuffle, restored.shuffle)
+            assertEquals(before.shuffleOrder, restored.shuffleOrder)
+            assertEquals(before.upcoming, restored.upcoming)
+            assertEquals(updated, restored.current?.track)
+            assertEquals(RepeatMode.ALL, restored.repeat)
+            assertFalse(queue.undo())
+        }
+    }
+
+    @Test
+    fun smartShuffleProtectsPlayNextEvenAfterAMoveAndColdRestore() {
+        val song = track("Same", "Artist", provider = ProviderId.LOCAL)
+        val queue = QueueController()
+        queue.playNow(List(3) { song })
+        queue.playNext(song)
+        queue.moveInPlaybackOrder(1, 2)
+        val restored = QueueController()
+        restored.restore(queue.queue.value.toSessionSnapshot(positionMs = 0, nowMs = 1).toPlaybackQueue())
+        val before = restored.queue.value
+        val (a, pinned, b) = before.upcoming
+        assertTrue(pinned.isPlayNext)
+        restored.smartShuffle(before, listOf(pinned.id, a.id, b.id))
+        assertEquals(before, restored.queue.value)
+        assertFalse(restored.canUndo())
+        restored.smartShuffle(before, listOf(b.id, pinned.id, a.id))
+        assertEquals(listOf(b, pinned, a), restored.queue.value.upcoming)
+    }
+
+    @Test
+    fun smartShuffleRejectsStaleInvalidOrUnchangedOrdersWithoutReplacingUndo() {
+        val queue = QueueController()
+        queue.playNow(List(54) { track("Same", "Artist", provider = ProviderId.LOCAL) }, startIndex = 1)
+        val stale = queue.queue.value
+        queue.remove(stale.items.last().id)
+        val live = queue.queue.value
+        val ids = live.upcoming.map { it.id }
+        val valid = ids.take(50).reversed() + ids.last()
+        queue.smartShuffle(stale, valid)
+        for (invalid in listOf(
+            ids, ids.reversed(), ids.drop(1), ids + ids.first(),
+            ids.dropLast(1) + "unknown", listOf(ids[1]) + ids.drop(1),
+            listOf(live.current!!.id) + ids.drop(1), listOf(live.history.single().id) + ids.drop(1),
+        )) {
+            queue.smartShuffle(live, invalid)
+        }
+        assertEquals(live, queue.queue.value)
+        assertIs<QueueEdit.Removed>(queue.undoableEdit.value)
+        queue.smartShuffle(live, valid)
+        assertEquals(valid, queue.queue.value.upcoming.map { it.id })
+        assertEquals(50, assertIs<QueueEdit.SmartShuffled>(queue.undoableEdit.value).count)
+    }
+
+    @Test
+    fun smartShuffleUndoExpiresOnAdvanceOrAnotherEdit() {
+        val song = track("Same", "Artist", provider = ProviderId.LOCAL)
+        val queue = QueueController()
+        for (change in listOf<() -> Unit>(
+            { queue.jumpTo(queue.nextIndex()!!) },
+            { queue.moveInPlaybackOrder(1, 2) },
+            { queue.playNext(song) },
+            { queue.setShuffle(false) },
+            { queue.appendTracks(listOf(song)) },
+        )) {
+            queue.playNow(List(4) { song })
+            val before = queue.queue.value
+            queue.smartShuffle(before, before.upcoming.reversed().map { it.id })
+            assertTrue(queue.canUndo())
+            change()
+            val changed = queue.queue.value
+            assertNull(queue.undoableEdit.value)
+            assertFalse(queue.undo())
+            assertEquals(changed, queue.queue.value)
+        }
+    }
+
     @Test
     fun playNowReplacesQueue() {
         val queue = QueueController { "a" }

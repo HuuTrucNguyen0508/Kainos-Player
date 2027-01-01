@@ -18,6 +18,7 @@ import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.ResolvedPlayback
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.queue.QueueController
+import com.universalmusic.player.domain.queue.QueueEdit
 import com.universalmusic.player.domain.radio.RadioSpec
 import com.universalmusic.player.platform.PlaybackTrace
 import com.universalmusic.player.platform.currentTimeMillis
@@ -632,6 +633,11 @@ class PlayerSession(
     /** Remove everything after the current track; the track keeps playing and undo restores the rest. */
     fun clearUpcoming() = onSession { editQueue { clearUpcoming() } }
 
+    fun smartShuffle(expected: PlaybackQueue, upcomingIds: List<String>) = onSession {
+        if (refiller.continuation != null) return@onSession
+        editQueue { smartShuffle(expected, upcomingIds) }
+    }
+
     /** Stop the radio continuing the queue; the queued tracks stay and play out. */
     fun stopRadio() = onSession {
         if (refiller.continuation == null) return@onSession
@@ -664,8 +670,11 @@ class PlayerSession(
     }
 
     fun undoQueueEdit(): Boolean {
-        if (!queue.canUndo()) return false
-        onSession { undoQueueEditNow() }
+        val edit = undoableQueueEdit.value ?: return false
+        onSession {
+            if (undoableQueueEdit.value !== edit) return@onSession
+            if (edit is QueueEdit.SmartShuffled) editQueue { undo() } else undoQueueEditNow()
+        }
         return true
     }
 
@@ -749,6 +758,7 @@ class PlayerSession(
         queue.edit()
         if (queue.queue.value === before) return
         placed?.let { refiller.release(it.id) }
+        prefetcher.onQueueChanged()
         ledger.record(ListeningChange.LOCAL_INTENT)
     }
 

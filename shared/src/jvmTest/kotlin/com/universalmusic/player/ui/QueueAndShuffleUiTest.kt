@@ -23,6 +23,7 @@ import com.universalmusic.player.ui.screens.LibraryPresenter
 import com.universalmusic.player.ui.screens.LibraryScreen
 import com.universalmusic.player.ui.screens.QueueContent
 import com.universalmusic.player.ui.screens.QueuePresenter
+import com.universalmusic.player.domain.radio.SmartShufflePlan
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +39,7 @@ class QueueAndShuffleUiTest {
         var n = 0
         val controller = QueueController { "item-${n++}" }.apply { playNow(tracks) }
         val radio = MutableStateFlow(radio)
+        val plan = MutableStateFlow<SmartShufflePlan?>(null)
         val actions = RecordedTrackActions(openCollection = {})
         fun titles() = controller.queue.value.items.map { it.track.title }
     }
@@ -58,6 +60,8 @@ class QueueAndShuffleUiTest {
                         savePlaylist = { name, _ -> PersistedKainosPlaylist("p", name) },
                         scope = scope,
                         radio = rig.radio,
+                        smartShufflePlan = rig.plan,
+                        reorder = rig.controller::smartShuffle,
                         clearUpcomingItems = { rig.controller.clearUpcoming() },
                         stopRadioAction = { rig.radio.value = null },
                     )
@@ -68,6 +72,23 @@ class QueueAndShuffleUiTest {
     }
 
     private fun ComposeUiTest.text(value: String) = onNodeWithText(value, useUnmergedTree = true)
+
+    @Test fun smartShuffleKeepsThePlayingSongAndCanBeUndone() = runDesktopComposeUiTest(width = 340, height = 720) {
+        val rig = QueueRig(songs, radio = null)
+        val initial = rig.controller.queue.value
+        rig.plan.value = SmartShufflePlan(initial, initial.upcoming.reversed().map { it.id }, 2)
+        showQueue(rig)
+        text("2 analysed").assertIsDisplayed()
+        text("Smart shuffle").performClick()
+        waitForIdle()
+        assertEquals(initial.current, rig.controller.queue.value.current)
+        assertEquals(initial.upcoming.reversed(), rig.controller.queue.value.upcoming)
+        text("Shuffle order").assertIsDisplayed()
+        text("Smart shuffle").assertDoesNotExist()
+        text("Undo").performClick()
+        waitForIdle()
+        assertEquals(initial, rig.controller.queue.value)
+    }
 
     @Test fun queueRowsOpenTheSharedSongMenu() = runDesktopComposeUiTest(width = 600, height = 900) {
         val rig = QueueRig(songs, radio = null)

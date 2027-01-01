@@ -7,7 +7,10 @@ import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.QueueItem
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.queue.QueueEdit
+import com.universalmusic.player.domain.radio.SmartShufflePlan
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +79,8 @@ internal class QueuePresenter(
     private val stopRadioAction: () -> Unit = {},
     val undoableEdit: StateFlow<QueueEdit?>,
     val station: StationPresenter? = null,
+    val smartShufflePlan: Flow<SmartShufflePlan?> = flowOf(null),
+    private val reorder: (PlaybackQueue, List<String>) -> Unit = { _, _ -> },
 ) {
     // Radio state is read from the session's flow; only session calls change it.
     val state: StateFlow<QueueUiState> = combine(queue, radio, ::queueUiState)
@@ -115,6 +120,8 @@ internal class QueuePresenter(
 
     fun clear() = clearQueue()
 
+    fun smartShuffle(plan: SmartShufflePlan) = reorder(plan.expected, plan.upcomingIds)
+
     fun clearUpcoming() = clearUpcomingItems()
 
     fun stopRadio() = stopRadioAction()
@@ -141,6 +148,8 @@ internal class QueuePresenter(
             radio = container.player.radio,
             station = bindings?.let { StationPresenter(it.station, container.player.queueState, it.setStationDials, scope) },
             clearUpcomingItems = container.player::clearUpcoming,
+            smartShufflePlan = container.smartShufflePlan,
+            reorder = container.player::smartShuffle,
             stopRadioAction = container.player::stopRadio,
         )
     }

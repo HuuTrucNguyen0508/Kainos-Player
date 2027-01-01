@@ -61,6 +61,33 @@ class PlayerSessionGaplessTest {
         assertEquals(1, engine.starts)
     }
 
+    @Test fun smartShuffleAndUndoImmediatelyWithdrawTheOldSuccessorWithoutRestarting() = runTest {
+        val engine = Engine()
+        val session = PlayerSession(engine, DefaultSourceResolver(), backgroundScope)
+        session.play(listOf(local("A"), local("B"), local("C")))
+        runCurrent()
+        val before = session.queueState.value
+        val (b, c) = before.upcoming
+        assertEquals(b.id, engine.next?.itemId)
+        session.smartShuffle(before, listOf(c.id, b.id))
+        assertNull(engine.next)
+        runCurrent()
+        assertEquals(c.id, engine.next?.itemId)
+        assertTrue(session.undoQueueEdit())
+        assertNull(engine.next)
+        runCurrent()
+        assertEquals(b.id, engine.next?.itemId)
+        assertEquals(1, engine.starts)
+
+        session.smartShuffle(session.queueState.value, listOf(c.id, b.id))
+        runCurrent()
+        engine.switch()
+        runCurrent()
+        assertFalse(session.undoQueueEdit())
+        assertEquals(c.id, session.nowPlaying.value.queueItemId)
+        assertEquals(1, engine.starts)
+    }
+
     @Test fun shuffleWrapUsesPreparedTrackFirstInFreshOrder() = runTest {
         val engine = Engine()
         val session = PlayerSession(engine, DefaultSourceResolver(), backgroundScope)
