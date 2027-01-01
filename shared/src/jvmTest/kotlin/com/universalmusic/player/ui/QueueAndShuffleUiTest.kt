@@ -78,7 +78,7 @@ class QueueAndShuffleUiTest {
         val initial = rig.controller.queue.value
         rig.plan.value = SmartShufflePlan(initial, initial.upcoming.reversed().map { it.id }, 2)
         showQueue(rig)
-        text("2 analysed").assertIsDisplayed()
+        text("2 of 2 analysed").assertIsDisplayed()
         text("Smart shuffle").performClick()
         waitForIdle()
         assertEquals(initial.current, rig.controller.queue.value.current)
@@ -88,6 +88,17 @@ class QueueAndShuffleUiTest {
         text("Undo").performClick()
         waitForIdle()
         assertEquals(initial, rig.controller.queue.value)
+    }
+
+    @Test fun reopeningQueueKeepsSmartShuffleUndoUntilPlaybackAdvances() = runDesktopComposeUiTest(width = 340, height = 720) {
+        val rig = QueueRig(songs, radio = null)
+        val initial = rig.controller.queue.value
+        rig.controller.smartShuffle(initial, initial.upcoming.reversed().map { it.id })
+        showQueue(rig)
+        text("Undo").assertIsDisplayed()
+        rig.controller.jumpTo(2)
+        waitForIdle()
+        text("Undo").assertDoesNotExist()
     }
 
     @Test fun queueRowsOpenTheSharedSongMenu() = runDesktopComposeUiTest(width = 600, height = 900) {

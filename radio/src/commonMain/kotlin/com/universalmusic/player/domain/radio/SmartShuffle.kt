@@ -6,7 +6,9 @@ import com.universalmusic.player.domain.model.SMART_SHUFFLE_WINDOW
 import com.universalmusic.player.domain.model.Track
 
 /** A single proposed edit in playback order. The session rejects it if the queue has since changed. */
-class SmartShufflePlan(val expected: PlaybackQueue, val upcomingIds: List<String>, val analysed: Int)
+class SmartShufflePlan(val expected: PlaybackQueue, val upcomingIds: List<String>, val analysed: Int) {
+    val considered: Int get() = minOf(SMART_SHUFFLE_WINDOW, upcomingIds.size)
+}
 
 fun planSmartShuffle(queue: PlaybackQueue, features: (Track) -> TrackFeatures?): SmartShufflePlan? {
     val current = queue.current ?: return null
@@ -47,7 +49,8 @@ fun planSmartShuffle(queue: PlaybackQueue, features: (Track) -> TrackFeatures?):
             if (repeats(before, order[last]) || repeats(order[first], after)) continue
             val old = cost(before, order[first]) + cost(order[last], after)
             val new = cost(before, order[last]) + cost(order[first], after)
-            if (new < old) order.subList(first, last + 1).reverse()
+            // Ignore roundoff when the two orders have effectively equal distances.
+            if (new + 1e-9 < old) order.subList(first, last + 1).reverse()
         }
     }
     if (order.indices.all { order[it] == it }) return null
