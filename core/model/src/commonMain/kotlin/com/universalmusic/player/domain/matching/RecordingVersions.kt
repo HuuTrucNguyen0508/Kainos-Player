@@ -40,13 +40,17 @@ internal object RecordingVersions {
         }
 
         // "Live Forever" is a title, including in "Oasis - Live Forever".
-        val plain = bracketed.replace(facts.title) {
-            read(it.groupValues[1], isNote = true)
-            " "
-        }
+        var plain = facts.title
+        do {
+            val previous = plain
+            plain = bracketed.replace(previous) {
+                read(it.groupValues[1], isNote = true)
+                " "
+            }
+        } while (plain.length < previous.length)
         val parts = plain.split(separator)
-        val hasCredit = parts.size > 1 && artist.isNotEmpty() &&
-            DuplicateTracks.artistKey(parts.first()) == DuplicateTracks.artistKey(artist)
+        val credit = DuplicateTracks.artistKey(artist)
+        val hasCredit = parts.size > 1 && credit != null && DuplicateTracks.artistKey(parts.first()) == credit
         val titleIndex = if (hasCredit) 1 else 0
         parts.forEachIndexed { index, part -> read(part, isNote = index > titleIndex) }
     }

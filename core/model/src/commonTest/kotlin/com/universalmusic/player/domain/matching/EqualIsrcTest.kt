@@ -22,6 +22,8 @@ class EqualIsrcTest {
             upload("Halo - Sped-Up"),
             upload("Halo [Slowed + Reverb]"),
             upload("Halo (DJ Remix)"),
+            upload("Halo (Live (2020))"),
+            upload("[Intro] - Live", "Unknown Artist"),
             upload("Halo – Live at Wembley"),
             upload("Halo（Acoustic Version）"),
             upload("Halo【Cover】"),
