@@ -40,6 +40,7 @@ data class RadioLibrary(
     val favorites: Set<String>,
     /** Newest play per canonical id. */
     val lastPlayedAtMs: Map<String, Long>,
+    val quickSkips: List<QuickSkip> = emptyList(),
     val features: (Track) -> TrackFeatures?,
 ) {
     companion object {

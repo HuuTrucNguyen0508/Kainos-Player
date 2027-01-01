@@ -19,6 +19,7 @@ import com.universalmusic.player.domain.radio.RadioTrackFinder
 import com.universalmusic.player.domain.radio.SoundSource
 import com.universalmusic.player.domain.radio.UniversalRadio
 import com.universalmusic.player.domain.radio.newStation
+import com.universalmusic.player.domain.radio.quickSkips
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -118,7 +119,7 @@ internal class RadioLibraryView(
     private val remembered: () -> List<Track>,
     private val spotifyLiked: () -> List<Track>,
     private val favorites: () -> Set<String>,
-    private val history: () -> PlayHistory,
+    private val history: suspend () -> PlayHistory,
     private val listens: suspend () -> ListenLog,
     /** Changes identity whenever an analysis arrives; those also carry the files' ISRCs. */
     private val analyses: () -> Any,
@@ -147,6 +148,7 @@ internal class RadioLibraryView(
                 .distinctBy { it.canonicalId },
             favorites = hearted,
             lastPlayedAtMs = plays.lastPlayedAtMs,
+            quickSkips = log.quickSkips(::withIsrc),
             features = featuresOf,
         )
         built = Built(parts, library)

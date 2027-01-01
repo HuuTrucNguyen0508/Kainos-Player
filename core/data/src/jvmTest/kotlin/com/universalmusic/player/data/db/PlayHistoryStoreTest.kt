@@ -1,6 +1,7 @@
 package com.universalmusic.player.data.db
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.universalmusic.player.data.history.EndReason
 import com.universalmusic.player.data.history.Listen
 import com.universalmusic.player.data.history.ListeningHistory
 import com.universalmusic.player.data.history.PlayEvent
@@ -77,6 +78,16 @@ class PlayHistoryStoreTest {
 
         assertEquals(listOf(1L), driver.row("SELECT count(*) FROM play_event"))
         assertEquals(listOf("local:fresh"), driver.row("SELECT canonical_id FROM play_history_track"))
+    }
+
+    @Test
+    fun aStationReadingImmediatelyAfterASkipSeesTheWrite() = runTest {
+        val history = ListeningHistory(store, backgroundScope, clock = { now })
+        val skipped = track("yt:skipped")
+        history.record(PlayEvent(skipped, now - 5_000, 5_000, completed = false, EndReason.SKIPPED))
+
+        assertEquals(now - 5_000, history.current().lastPlayedAtMs[skipped.canonicalId])
+        assertEquals(EndReason.SKIPPED, history.listens().listens.single().endReason)
     }
 
     @Test

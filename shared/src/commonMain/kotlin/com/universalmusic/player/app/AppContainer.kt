@@ -495,7 +495,7 @@ class AppContainer(
         remembered = { library.savedTracks.value },
         spotifyLiked = { spotifyTracks.value },
         favorites = { library.favoriteIds.value },
-        history = { listeningHistory.history.value },
+        history = listeningHistory::current,
         listens = listeningHistory::listens,
         analyses = { features.rows.value },
         isrcOf = features::isrcOf,

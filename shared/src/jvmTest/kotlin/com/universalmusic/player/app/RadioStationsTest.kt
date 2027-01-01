@@ -145,6 +145,33 @@ class RadioStationsTest {
         assertNotSame(first, view.read())
     }
 
+    @Test
+    fun onlyQuickExplicitSkipsCarryAcrossProvidersAndKeepTheirOwnTimestamp() = runTest {
+        val log = ListenLog(
+            listOf(
+                Listen("yt:skipped", 1_000, 2_000, false, EndReason.SKIPPED),
+                Listen("yt:skipped", 5_000, 29_999, false, EndReason.SKIPPED),
+                Listen("yt:skipped", 40_000, 1_000, false, EndReason.FAILED),
+                Listen("yt:failure", 50_000, 2_000, false, EndReason.FAILED),
+                Listen("yt:unknown", 60_000, 2_000, false),
+                Listen("yt:replaced", 70_000, 2_000, false, EndReason.REPLACED),
+                Listen("yt:long", 80_000, 30_000, false, EndReason.SKIPPED),
+            ),
+            listOf(song("skipped"), song("failure"), song("unknown"), song("replaced"), song("long"), song("unplayed")),
+        )
+        val view = RadioLibraryView(
+            local = { emptyList() }, remembered = { emptyList() }, spotifyLiked = { emptyList() }, favorites = { emptySet() },
+            history = { PlayHistory.EMPTY }, listens = { log }, analyses = { Unit },
+            isrcOf = { null }, featuresOf = { null },
+        )
+        val library = view.read()
+        assertEquals(listOf("yt:long"), library.known.map { it.canonicalId })
+        val skip = library.quickSkips.single()
+        assertEquals("skipped", skip.recording.title)
+        assertTrue(skip.recording.fromYouTube)
+        assertEquals(5_000, skip.startedAtMs)
+    }
+
     private class Rig(scope: TestScope, picks: (Track) -> Int = { 30 }) {
         val player: PlayerSession = PlayerSession(SilentEngine(), DefaultSourceResolver(), scope.backgroundScope, clock = { 0 })
         val stations = RadioStations(

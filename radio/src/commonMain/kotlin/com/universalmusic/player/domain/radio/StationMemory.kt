@@ -8,7 +8,6 @@ import com.universalmusic.player.data.library.toPersisted
 import com.universalmusic.player.data.library.withPersistedSourcesOnly
 import com.universalmusic.player.domain.model.Track
 
-private const val QUICK_SKIP_MS = 30_000L
 private const val SKIPS_TO_REFRESH = 2
 private const val QUIET_SONGS = 8
 private const val QUIET_CHANCE = 0.5
@@ -109,7 +108,7 @@ internal class StationMemory(spec: RadioSpec) {
             if (batch.songs.none { it.id == id }) batch else Handover(batch.songs.filter { it.id != id }, arrived = true)
         }
         val reason = spec.reasons[id] ?: return false
-        val quickSkip = event.endReason == EndReason.SKIPPED && event.listenedMs < QUICK_SKIP_MS
+        val quickSkip = isQuickSkip(event.endReason, event.listenedMs)
         val finished = event.endReason == EndReason.FINISHED
         // Any other end, such as a failure or picking another song, says nothing about taste.
         if (!finished && event.endReason != EndReason.SKIPPED) return false
