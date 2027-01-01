@@ -8,7 +8,7 @@ import com.universalmusic.player.platform.CarLibrary
 import com.universalmusic.player.platform.initAndroidPlatform
 
 class KainosApplication : Application(), CarLibrary {
-    val container by lazy { ensureAppContainer() }
+    val container by lazy { ensureAppContainer().also { PlayerWidgets.observe(this, it) } }
     private val car = PlayerCarLibrary { container }
 
     override fun onCreate() {

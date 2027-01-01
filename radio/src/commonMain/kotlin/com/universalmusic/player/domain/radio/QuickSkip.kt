@@ -25,7 +25,6 @@ fun ListenLog.quickSkips(withIsrc: (Track) -> Track): List<QuickSkip> {
     }
 }
 
-/** Index just this batch's recent skips. Equal names or codes narrow the search, never decide it. */
 internal class RecentSkips(recordings: List<RecordingFacts>) {
     private val byKey = recordings.groupBy(RecordingMatch::key)
     private val byIsrc = recordings.filter { it.isrc != null }.groupBy { isrcKey(it.isrc) }

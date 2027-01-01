@@ -81,5 +81,28 @@
             android:name="com.universalmusic.player.data.sync.HomeLanVaultSyncService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <receiver
+            android:name=".CompactPlayerWidget"
+            android:exported="false"
+            android:label="@string/widget_compact">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_compact" />
+        </receiver>
+        <receiver
+            android:name=".AlbumPlayerWidget"
+            android:exported="false"
+            android:label="@string/widget_album">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_album" />
+        </receiver>
+        <receiver android:name=".PlayerWidgetActionReceiver" android:exported="false" />
     </application>
 </manifest>

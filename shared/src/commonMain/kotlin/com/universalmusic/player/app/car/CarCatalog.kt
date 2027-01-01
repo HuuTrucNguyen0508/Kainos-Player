@@ -30,7 +30,6 @@ internal data class CarSelection(val tracks: List<Track>, val index: Int)
 // Media IDs leave the process. A local canonical ID or folder ID can contain a private SAF URI.
 private fun opaque(key: String) = sha256Bytes(key.encodeToByteArray()).toHexString(0, 16)
 
-/** A single branch, rebuilt against current library contents before accepting a selection. */
 internal class CarCatalog {
     private val rows = mutableMapOf<String, List<CarItem>>(ROOT to carSections)
     private val items = carSections.associateByTo(mutableMapOf()) { it.id }
@@ -81,7 +80,7 @@ internal class CarCatalog {
             CarItem(id, track.title, track.artistLine.ifBlank { null }, playable = true)
         }
 
-    // Legacy browsers can truncate a long unpaged result. Keep the queue whole across pages.
+    // Legacy browsers can truncate a long unpaged result.
     private fun publish(parent: String, children: List<CarItem>) {
         for (child in children) items[child.id] = child
         if (children.size <= PAGE_SIZE) {

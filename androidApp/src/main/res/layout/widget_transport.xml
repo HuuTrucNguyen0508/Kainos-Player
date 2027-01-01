@@ -1,0 +1,22 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center"
+    android:orientation="horizontal">
+    <ImageButton
+        android:id="@+id/widget_previous"
+        style="@style/WidgetControl"
+        android:contentDescription="@string/widget_previous"
+        android:src="@drawable/widget_previous" />
+    <ImageButton
+        android:id="@+id/widget_transport"
+        style="@style/WidgetControl"
+        android:background="@drawable/widget_primary"
+        android:contentDescription="@string/widget_play"
+        android:src="@drawable/widget_play" />
+    <ImageButton
+        android:id="@+id/widget_next"
+        style="@style/WidgetControl"
+        android:contentDescription="@string/widget_next"
+        android:src="@drawable/widget_next" />
+</LinearLayout>

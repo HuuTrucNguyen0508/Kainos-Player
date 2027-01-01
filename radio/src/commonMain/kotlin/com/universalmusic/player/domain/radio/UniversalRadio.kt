@@ -109,7 +109,7 @@ class UniversalRadio(
             val now = clock()
             RecentSkips(music.library.quickSkips.filter { now - it.startedAtMs in 0 until REST_MS }.map { it.recording })
         } else null
-        private var skippedFallback: ChosenSong? = null
+        private var lastResortAfterLookup: ChosenSong? = null
         private var copyTimeLeftMs = COPY_BUDGET_MS
 
         /** Something failed, timed out or was skipped for its budget, so an empty batch proves nothing. */
@@ -209,7 +209,7 @@ class UniversalRadio(
             if (!done) incomplete = true
             // Out of requests with nothing to show for it: a song that needs none still beats silence.
             if (!done && chosen.isEmpty()) fill(chosen, pool.filter { lookups.ready(it.song).isNotEmpty() }, lookUp = false)
-            return chosen.ifEmpty { listOfNotNull(skippedFallback) }
+            return chosen.ifEmpty { listOfNotNull(lastResortAfterLookup) }
         }
 
         /** Draws songs into [chosen] until the batch is full or the pool is dry; false when the budget ran out first. */
@@ -230,9 +230,8 @@ class UniversalRadio(
                 if (isRepeat(track, chosen) || dials.familiarity == RadioFamiliarity.NEW && track.canonicalId in music) continue
                 val identity = music.identity(track)
                 val pick = ChosenSong(track, setOf(drawn.song.identity.key, identity.key), reasonFor(drawn))
-                // A lookup can supply the missing length. Keep one such copy only if nothing else plays.
                 if (!drawn.resting && recentSkips?.matches(identity) == true) {
-                    if (skippedFallback == null) skippedFallback = pick
+                    if (lastResortAfterLookup == null) lastResortAfterLookup = pick
                     continue
                 }
                 draw.accept(drawn)

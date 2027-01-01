@@ -122,7 +122,6 @@ internal fun audioSignalPath(now: NowPlayingState, availability: TrackAvailabili
             quality.confidence == QualityConfidence.UNKNOWN -> quality.technicalDetail?.let(::add)
             else -> {
                 add(quality.label)
-                // Bit depth and rate already appear in the label.
                 val limits = listOfNotNull(
                     quality.nyquistHz?.let { "Nyquist ${formatAudioRate(it)}" },
                     quality.theoreticalDynamicRangeDb?.let { "~${it.roundToInt()} dB DR (theoretical)" },

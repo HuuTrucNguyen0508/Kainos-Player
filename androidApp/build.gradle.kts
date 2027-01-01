@@ -10,6 +10,7 @@ plugins {
 
 dependencies {
     implementation(projects.shared)
+    implementation(libs.coil.compose)
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.uiToolingPreview)
@@ -17,6 +18,9 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     coreLibraryDesugaring(libs.android.desugar.jdk.libs.nio)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
@@ -56,6 +60,7 @@ android {
         versionName = kainosVersion.name
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    testOptions.unitTests.isIncludeAndroidResources = true
     testBuildType = providers.gradleProperty("androidTestTarget").getOrElse("debug")
     if (incompleteSigning.isEmpty()) {
         signingConfigs.create("kainosRelease") {

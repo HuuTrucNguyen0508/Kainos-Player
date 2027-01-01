@@ -67,7 +67,7 @@ internal open class CarLibraryCallback(
 
     override fun onConnect(session: MediaSession, controller: ControllerInfo): ConnectionResult {
         val browse = session.canBrowse(controller)
-        // Old platform transport controls can arrive without a caller UID. They get no library access.
+        // Old platform transport controls can arrive without a caller UID.
         val platform = controller.controllerVersion == ControllerInfo.LEGACY_CONTROLLER_VERSION
         if (!browse && controller.uid != Process.myUid() && !platform) {
             return ConnectionResult.reject()

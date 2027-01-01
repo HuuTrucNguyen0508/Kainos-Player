@@ -129,9 +129,6 @@ fun NowPlayingScreen(
         if (!tide) PlayerLight(albumLight, screenBounds, artBounds)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val shortScreen = maxHeight < 640.dp
-            // Tall enough: the first screen holds artwork, transport, secondary actions, and the
-            // provider/quality footer, with artwork absorbing spare height. Availability,
-            // diagnostics, and Spotify output scroll below. Short screens scroll it all.
             val pinControls = !shortScreen
             val verticalPad = if (compact) 12.dp else 16.dp
             val artMax = when {
@@ -151,7 +148,6 @@ fun NowPlayingScreen(
             LaunchedEffect(sheet?.state?.visible) {
                 if (sheet != null && !sheet.state.visible) scrollState.scrollTo(0)
             }
-            // Expanded diagnostics live below the first screen; bring them into view.
             LaunchedEffect(showErrorDiagnostics) {
                 if (showErrorDiagnostics) {
                     scrollState.animateScrollTo(scrollState.maxValue)
