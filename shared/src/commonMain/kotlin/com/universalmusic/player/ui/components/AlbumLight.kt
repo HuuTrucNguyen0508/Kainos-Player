@@ -226,10 +226,16 @@ fun Modifier.albumLightStrip(light: Color, darkScheme: Boolean): Modifier = draw
     )
 }
 
-internal fun albumLightColor(source: Color, scheme: ColorScheme, dark: Boolean = scheme.isDark): Color {
+internal fun albumLightColor(source: Color, scheme: ColorScheme, dark: Boolean = scheme.isDark): Color =
+    albumLightColor(source, scheme.primary, dark)
+
+fun albumLightTint(cover: Painter, accent: Color, dark: Boolean): Color =
+    albumLightColor(characteristicColor(cover) ?: accent, accent, dark)
+
+private fun albumLightColor(source: Color, accent: Color, dark: Boolean): Color {
     val (h, s, _) = source.toHsl()
     // Near-grey covers keep a hint of the scheme accent instead of glowing flat grey.
-    val hue = if (s < 0.12f) scheme.primary.toHsl().first else h
+    val hue = if (s < 0.12f) accent.toHsl().first else h
     // Floor high enough that warm covers read as color, not beige; cap keeps it light, not paint.
     val saturation = s.coerceIn(0.42f, 0.68f)
     val lightness = if (dark) 0.50f else 0.70f

@@ -1,0 +1,45 @@
+<resources>
+    <string name="widget_compact">Kainos compact</string>
+    <string name="widget_album">Kainos Album Light</string>
+    <string name="widget_player">Kainos Player</string>
+    <string name="widget_open">Open Now Playing</string>
+    <string name="widget_empty">Choose a song in Kainos</string>
+    <string name="widget_loading">Buffering…</string>
+    <string name="widget_error">Playback stopped. Tap the cover for details.</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_previous">Previous track</string>
+    <string name="widget_next">Next track</string>
+    <string name="widget_heart">Add to favorites</string>
+    <string name="widget_unheart">Remove from favorites</string>
+
+    <color name="widget_ground">#FAF5EB</color>
+    <color name="widget_ink">#32282B</color>
+    <color name="widget_muted">#70524E</color>
+    <color name="widget_accent">#A33935</color>
+    <color name="widget_on_accent">#FFF9EF</color>
+    <color name="widget_heart">#BE2050</color>
+    <color name="widget_wash">#F6DDD0</color>
+
+    <style name="WidgetControl">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:scaleType">center</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+    </style>
+    <style name="WidgetTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/widget_ink</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+    <style name="WidgetArtist" parent="WidgetTitle">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">@color/widget_muted</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+</resources>

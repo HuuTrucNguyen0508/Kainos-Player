@@ -1,6 +1,5 @@
 package com.universalmusic.player.ui.screens
 
-import com.universalmusic.player.domain.model.QualityTier
 import com.universalmusic.player.data.cache.HEARTED_AUDIO_CACHE_PROVIDER_PREFIX
 import com.universalmusic.player.data.cache.PlaybackSourceKind
 import com.universalmusic.player.data.cache.TrackAvailability
@@ -8,15 +7,19 @@ import com.universalmusic.player.data.cache.TrackAvailabilityInfo
 import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.ProviderId
 import com.universalmusic.player.domain.model.ProviderState
+import com.universalmusic.player.domain.model.QualityConfidence
+import com.universalmusic.player.domain.model.QualityTier
 import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.model.formatAudioRate
 import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.GainSource
 import com.universalmusic.player.domain.playback.Levelling
+import com.universalmusic.player.domain.playback.NowPlayingState
 import com.universalmusic.player.domain.playback.SleepTimerMode
 import com.universalmusic.player.domain.playback.SleepTimerState
 import com.universalmusic.player.domain.playback.formatSleepTimerRemaining
+import kotlin.math.roundToInt
 
 internal fun knownDurationMs(reportedDurationMs: Long?, trackDurationMs: Long?): Long? =
     reportedDurationMs?.takeIf { it > 0 } ?: trackDurationMs?.takeIf { it > 0 }
@@ -38,21 +41,21 @@ internal fun formatTime(ms: Long): String {
     return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
 
-/**
- * Badge shown under the title. Spotify's Web API does not report source format, so that
- * quality stays [AudioQuality.label] "Unknown" while the details line keeps 16-bit / 44.1 kHz
- * as a typical decode note. Unresolved tracks say quality is checked on play.
- */
+/** Keep Spotify’s assumed decode on the badge. The signal path explains what the provider reports. */
 internal fun nowPlayingQualityLabel(
     quality: AudioQuality?,
     hasTrack: Boolean,
     hasResolved: Boolean,
-): String? = quality?.label ?: if (hasTrack && !hasResolved) "quality checked on play" else null
+): String? = when {
+    !hasTrack -> null
+    !hasResolved -> "quality checked on play"
+    else -> quality?.label ?: "Unknown"
+}
 
 internal enum class QualityClass { HiRes, Cd, Lossy }
 
 internal fun qualityClass(quality: AudioQuality?): QualityClass? = when {
-    quality == null -> null
+    quality == null || quality.confidence == QualityConfidence.UNKNOWN -> null
     quality.tier == QualityTier.HI_RES -> QualityClass.HiRes
     quality.tier == QualityTier.LOSSLESS &&
         ((quality.bitDepth ?: 16) > 16 || (quality.sampleRateHz ?: 44_100) > 48_000) -> QualityClass.HiRes
@@ -82,23 +85,66 @@ internal fun actualPlaybackSourceLabel(
     else -> null
 }
 
-internal fun nowPlayingDetailLines(
-    technicalDetail: String?,
-    resolveReason: String?,
-    fallbackMessage: String?,
-    levelling: Levelling?,
-    provider: ProviderId?,
-    output: AudioOutputFormat?,
-): List<String> = buildList {
-    technicalDetail?.let(::add)
-    resolveReason?.takeIf { it.isNotBlank() }?.let(::add)
-    fallbackMessage?.let(::add)
-    levelling?.let { add(levellingLine(it)) }
-    when {
-        provider == ProviderId.SPOTIFY -> add("Spotify Connect does not report the output format")
-        output != null -> add(output.description())
-        provider != null -> add("Output format unavailable")
-    }
+internal data class AudioSignalPath(
+    val providerName: String?,
+    val qualityLabel: String?,
+    val qualityClass: QualityClass?,
+    val actualSourceLabel: String?,
+    val sourceNotes: List<String>,
+    val levelling: String,
+    /** The EQ editor also works for restored library files before Play chooses a source. */
+    val equalizerLocation: String?,
+    val output: String,
+)
+
+internal fun audioSignalPath(now: NowPlayingState, availability: TrackAvailabilityInfo?): AudioSignalPath {
+    val resolved = now.resolved
+    val source = resolved?.source
+    val provider = source?.provider
+    val spotify = provider == ProviderId.SPOTIFY
+    val quality = source?.quality
+    val actualSource = actualPlaybackSourceLabel(
+        source?.providerTrackId, provider, availability?.isSpotifyViaYouTubeMatch == true,
+    )
+    val notes = buildList {
+        when {
+            source == null && now.error != null -> add("No source available. Retry playback to check again.")
+            source == null && now.buffering -> add("Choosing a source…")
+            source == null -> add("Source chosen on Play")
+            quality == null -> add("Source format unknown")
+            spotify && quality.confidence == QualityConfidence.ASSUMED ->
+                quality.copy(confidence = QualityConfidence.UNKNOWN).technicalDetail?.let(::add)
+            quality.confidence == QualityConfidence.UNKNOWN -> quality.technicalDetail?.let(::add)
+            else -> {
+                add(quality.label)
+                val limits = listOfNotNull(
+                    quality.nyquistHz?.let { "Nyquist ${formatAudioRate(it)}" },
+                    quality.theoreticalDynamicRangeDb?.let { "~${it.roundToInt()} dB DR (theoretical)" },
+                )
+                if (limits.isNotEmpty()) add(limits.joinToString(" · "))
+            }
+        }
+        resolved?.reason?.takeIf { it.isNotBlank() }?.let(::add)
+        now.fallback?.message?.takeIf { it.isNotBlank() }?.let(::add)
+    }.distinct()
+    return AudioSignalPath(
+        providerName = displayedProviderName(provider?.displayName, now.track),
+        qualityLabel = nowPlayingQualityLabel(quality, now.track != null, source != null),
+        qualityClass = qualityClass(quality),
+        actualSourceLabel = actualSource,
+        sourceNotes = notes,
+        levelling = when {
+            source == null -> "Volume levelling unknown"
+            spotify -> "Spotify manages volume. Gain unknown."
+            else -> now.levelling?.let(::levellingLine) ?: "Volume levelling unknown"
+        },
+        equalizerLocation = equalizerLocation(now),
+        output = when {
+            spotify -> "Spotify Connect does not report the output format"
+            source == null -> "Output format unavailable"
+            else -> now.outputFormat?.description() ?: "Output format unavailable"
+        },
+    )
 }
 
 private fun AudioOutputFormat.description(): String {

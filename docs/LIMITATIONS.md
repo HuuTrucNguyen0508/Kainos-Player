@@ -23,7 +23,7 @@ The disk cache only makes a replay start from disk. Kainos does not save Spotify
 
 If no Kainos receiver is ready and no other Connect device is listed, Linux may try to launch the Spotify client as a fallback.
 
-Quality: The Web API does not report per-track source format. Kainos labels Spotify quality **Unknown** and does not treat Connect output as lossless. A typical decode is still 16-bit / 44.1 kHz; that figure is output format, shown in Audio details, not a source badge. The app does not invent a lossy bitrate such as 320 kbps.
+Spotify’s Web API does not report the source format of a track. The **High · assumed · 16-bit · 44.1 kHz** badge describes a typical decode. It cannot establish the source bitrate or whether the recording is lossless. The signal path explains the estimate and marks Connect output as unreported.
 
 A Spotify rate limit is not worked around. A start waits once for a Retry-After of 5 seconds or less; a longer one pauses playback with a message instead of skipping the track. Web API playlists that refuse the app load through librespot instead, and Discover Weekly, which the Web API refuses most developer apps, loads through librespot too (Android retries after 1, 3 and 8 seconds and keeps the last good list per account).
 

@@ -103,11 +103,10 @@ fun NowPlayingScreen(
     // Identity stays fixed across metadata/artwork refresh for the same queue entry.
     val trackIdentity = ui.trackIdentity
     var showSleepTimerDialog by remember { mutableStateOf(false) }
-    val equalizerLocation = ui.equalizerLocation
+    val equalizerLocation = ui.signalPath.equalizerLocation
     var showEqualizer by rememberEqualizerOpenState(equalizerLocation != null)
     val settings by presenter.settings.collectAsState()
     var showMatchCorrectionDialog by remember { mutableStateOf(false) }
-    var showAudioDetails by remember(trackIdentity) { mutableStateOf(false) }
     var showErrorDiagnostics by remember(ui.now.error) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
     // Signature: the cover's own color glows behind the artwork (scheme accent when there is none).
@@ -130,9 +129,6 @@ fun NowPlayingScreen(
         if (!tide) PlayerLight(albumLight, screenBounds, artBounds)
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             val shortScreen = maxHeight < 640.dp
-            // Tall enough: the first screen holds artwork, transport, secondary actions, and the
-            // provider/quality footer, with artwork absorbing spare height. Availability, audio
-            // details, diagnostics, and Spotify output scroll below. Short screens scroll it all.
             val pinControls = !shortScreen
             val verticalPad = if (compact) 12.dp else 16.dp
             val artMax = when {
@@ -152,9 +148,8 @@ fun NowPlayingScreen(
             LaunchedEffect(sheet?.state?.visible) {
                 if (sheet != null && !sheet.state.visible) scrollState.scrollTo(0)
             }
-            // Expanded details and diagnostics live below the first screen; bring them into view.
-            LaunchedEffect(showAudioDetails, showErrorDiagnostics) {
-                if (showAudioDetails || showErrorDiagnostics) {
+            LaunchedEffect(showErrorDiagnostics) {
+                if (showErrorDiagnostics) {
                     scrollState.animateScrollTo(scrollState.maxValue)
                 }
             }
@@ -190,7 +185,7 @@ fun NowPlayingScreen(
                     onToggleShuffle = presenter::toggleShuffle,
                     onOpenQueue = onOpenQueue,
                     onOpenSleepTimer = { showSleepTimerDialog = true },
-                    equalizerAvailable = detailsReady && ui.equalizerLocation != null,
+                    equalizerAvailable = detailsReady && equalizerLocation != null,
                     equalizerOn = settings.perTrackEqualizer,
                     onOpenEqualizer = { showEqualizer = true },
                     primaryModifier = primary,
@@ -207,17 +202,13 @@ fun NowPlayingScreen(
             }
             val providerBlock: @Composable ColumnScope.() -> Unit = {
                 ProviderQualityRow(
-                    // Before a restored track resolves, name its own source instead of nothing.
-                    providerName = ui.providerName,
-                    qualityLabel = ui.qualityLabel,
-                    qualityClass = ui.qualityClass,
+                    path = ui.signalPath,
                     syncWarning = ui.now.syncWarning,
-                    hasDetails = ui.detailLines.isNotEmpty(),
-                    detailsExpanded = showAudioDetails,
-                    onToggleDetails = { showAudioDetails = !showAudioDetails },
+                    eqEnabled = settings.perTrackEqualizer,
+                    observeEq = container::trackEqualizer,
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                ui.actualSourceLabel?.let { label ->
+                ui.signalPath.actualSourceLabel?.let { label ->
                     Text(
                         label,
                         style = MaterialTheme.typography.bodySmall,
@@ -279,10 +270,6 @@ fun NowPlayingScreen(
                     ) {
                         Text("Change YouTube match")
                     }
-                }
-
-                if (showAudioDetails && ui.detailLines.isNotEmpty()) {
-                    NowPlayingDetailLines(ui.detailLines, scheme)
                 }
 
                 if (ui.now.error != null && showErrorDiagnostics) {

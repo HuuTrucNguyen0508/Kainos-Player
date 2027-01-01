@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.LoadEventInfo
 import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -33,8 +34,8 @@ import com.universalmusic.player.domain.playback.AudioOutputFormat
 import java.io.File
 import java.io.IOException
 
-class AndroidPlaybackService : MediaSessionService() {
-    private var mediaSession: MediaSession? = null
+class AndroidPlaybackService : MediaLibraryService() {
+    private var mediaSession: MediaLibrarySession? = null
     private var forwardingPlayer: KainosForwardingPlayer? = null
     private var audioEffectSession: AudioEffectSessionAnnouncer? = null
     private val favoriteCommand = SessionCommand(COMMAND_TOGGLE_FAVORITE, Bundle.EMPTY)
@@ -81,8 +82,8 @@ class AndroidPlaybackService : MediaSessionService() {
         val player = KainosForwardingPlayer(exo, levelling)
         forwardingPlayer = player
         AndroidMediaControls.attachPlayer(player)
-        val session = MediaSession.Builder(this, player)
-            .setCallback(sessionTrace)
+        val session = MediaLibrarySession.Builder(this, player, sessionTrace)
+            .setLibraryErrorReplicationMode(MediaLibrarySession.LIBRARY_ERROR_REPLICATION_MODE_NONE)
             .setSessionActivity(createSessionActivity())
             .setMediaButtonPreferences(mediaButtonPreferences(mediaButtonState))
             .build()
@@ -198,7 +199,9 @@ class AndroidPlaybackService : MediaSessionService() {
     }
 
     /** Names which controller (system UI, Bluetooth, our own MediaController) asked for transport changes. */
-    private val sessionTrace = object : MediaSession.Callback {
+    private val sessionTrace by lazy { createSessionCallback() }
+
+    private fun createSessionCallback() = object : CarLibraryCallback(this, application as? CarLibrary) {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -267,7 +270,7 @@ class AndroidPlaybackService : MediaSessionService() {
             "$packageName(uid=$uid v=$controllerVersion iv=$interfaceVersion)"
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         Log.w(TAG, "onTaskRemoved rootIntent=${rootIntent?.component}")
@@ -284,6 +287,7 @@ class AndroidPlaybackService : MediaSessionService() {
             TAG,
             "onDestroy session=${mediaSession != null} player=${forwardingPlayer != null}",
         )
+        sessionTrace.close()
         forwardingPlayer?.audioOutput?.close()
         AndroidMediaControls.attachPlayer(null)
         AndroidMediaControls.attachButtonStateListener(null)

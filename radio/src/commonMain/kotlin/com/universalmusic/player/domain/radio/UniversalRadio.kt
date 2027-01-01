@@ -105,6 +105,11 @@ class UniversalRadio(
         private val usedKeys = HashSet(view.spec.played)
         private val usedFamilies = HashSet<String>()
 
+        private val recentSkips = if (dials.familiarity == RadioFamiliarity.NEW) {
+            val now = clock()
+            RecentSkips(music.library.quickSkips.filter { now - it.startedAtMs in 0 until REST_MS }.map { it.recording })
+        } else null
+        private var lastResortAfterLookup: ChosenSong? = null
         private var copyTimeLeftMs = COPY_BUDGET_MS
 
         /** Something failed, timed out or was skipped for its budget, so an empty batch proves nothing. */
@@ -129,11 +134,13 @@ class UniversalRadio(
                 seeds += passing.first()
                 pool = poolFrom(seeds)
             }
-            val chosen = pick(pool)
             val unasked = (originals + liked + passing).filter { it !in seeds }
-            if (chosen.isNotEmpty() || unasked.isEmpty()) return chosen
-            // Only a station that has asked about all of its seeds may call itself finished.
-            return pick(poolFrom(seeds + unasked))
+            // Try the remaining seeds before bringing back a song the listener just skipped.
+            val first = if (recentSkips != null && unasked.isNotEmpty()) pool.filterNot { it.resting } else pool
+            val chosen = pick(first)
+            if (chosen.isNotEmpty()) return chosen
+            val remaining = if (unasked.isEmpty()) emptyList() else pick(poolFrom(seeds + unasked))
+            return remaining.ifEmpty { listOfNotNull(lastResortAfterLookup) }
         }
 
         /**
@@ -190,7 +197,8 @@ class UniversalRadio(
             }
             val lastPlayed = (own.map { it.track.canonicalId } + song.copies.map { it.canonicalId })
                 .mapNotNull(music.library.lastPlayedAtMs::get).maxOrNull()
-            return PoolSong(song, known, resting = lastPlayed != null && clock() - lastPlayed < REST_MS)
+            val resting = lastPlayed != null && clock() - lastPlayed < REST_MS || recentSkips?.matches(song.identity) == true
+            return PoolSong(song, known, resting)
         }
 
         private fun eligible(pool: List<PoolSong>): Int = pool.count { !it.resting }
@@ -222,8 +230,14 @@ class UniversalRadio(
                     CopyResult.OutOfBudget -> return false
                 }
                 if (isRepeat(track, chosen) || dials.familiarity == RadioFamiliarity.NEW && track.canonicalId in music) continue
+                val identity = music.identity(track)
+                val pick = ChosenSong(track, setOf(drawn.song.identity.key, identity.key), reasonFor(drawn))
+                if (!drawn.resting && recentSkips?.matches(identity) == true) {
+                    if (lastResortAfterLookup == null) lastResortAfterLookup = pick
+                    continue
+                }
                 draw.accept(drawn)
-                chosen += ChosenSong(track, setOf(drawn.song.identity.key, music.identity(track).key), reasonFor(drawn))
+                chosen += pick
             }
             return true
         }
