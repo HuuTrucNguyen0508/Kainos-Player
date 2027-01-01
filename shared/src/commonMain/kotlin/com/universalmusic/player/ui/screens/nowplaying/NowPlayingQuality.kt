@@ -1,39 +1,62 @@
 package com.universalmusic.player.ui.screens
 
-import com.universalmusic.player.domain.model.ProviderId
-import com.universalmusic.player.ui.components.AccentBadge
-import com.universalmusic.player.ui.components.SourceKind
-import com.universalmusic.player.ui.components.SourceMark
-import com.universalmusic.player.ui.theme.AccentSlot
-import com.universalmusic.player.ui.theme.Accents
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
+import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.playback.TrackEq
+import com.universalmusic.player.ui.components.AccentBadge
+import com.universalmusic.player.ui.components.SourceKind
+import com.universalmusic.player.ui.components.SourceMark
+import com.universalmusic.player.ui.theme.AccentSlot
+import com.universalmusic.player.ui.theme.Accents
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 
 @Composable
 internal fun ProviderQualityRow(
-    providerName: String?,
-    qualityLabel: String?,
-    qualityClass: QualityClass?,
+    path: AudioSignalPath,
     syncWarning: String?,
-    hasDetails: Boolean,
-    detailsExpanded: Boolean,
-    onToggleDetails: () -> Unit,
+    eqEnabled: Boolean,
+    observeEq: (String) -> Flow<TrackEq?>,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -44,26 +67,33 @@ internal fun ProviderQualityRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            providerName?.let { name ->
+            path.providerName?.let { name ->
                 val provider = ProviderId.entries.firstOrNull { it.displayName == name }
                 if (provider != null) SourceMark(SourceKind.of(provider), name, showIcon = true)
                 else Text(name, style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
             }
-            qualityLabel?.let { label ->
-                AccentBadge(
-                    label,
-                    when (qualityClass) {
-                        QualityClass.HiRes -> Accents.hiRes
-                        QualityClass.Cd -> Accents.cdQuality
-                        QualityClass.Lossy -> Accents.lossy
-                        null -> AccentSlot.Gray
-                    },
-                )
-            }
-            if (hasDetails) {
-                TextButton(onClick = onToggleDetails) {
-                    Text(if (detailsExpanded) "Hide details" else "Details")
+            path.qualityLabel?.let { label ->
+                var open by remember { mutableStateOf(false) }
+                Box(
+                    Modifier.clickable(role = Role.Button, onClickLabel = "Show signal path") { open = true }
+                        .minimumInteractiveComponentSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AccentBadge(
+                        label,
+                        when (path.qualityClass) {
+                            QualityClass.HiRes -> Accents.hiRes
+                            QualityClass.Cd -> Accents.cdQuality
+                            QualityClass.Lossy -> Accents.lossy
+                            null -> AccentSlot.Gray
+                        },
+                        icon = Icons.Default.Info,
+                    )
                 }
+                if (path.actualSourceLabel != null) {
+                    TextButton(onClick = { open = true }) { Text("Details") }
+                }
+                if (open) SignalPathDialog(path, eqEnabled, observeEq, onDismiss = { open = false })
             }
         }
         syncWarning?.let { warning ->
@@ -126,17 +156,73 @@ internal fun NowPlayingAvailabilityLine(
 }
 
 @Composable
-internal fun NowPlayingDetailLines(
-    lines: List<String>,
-    scheme: ColorScheme,
+private fun SignalPathDialog(
+    path: AudioSignalPath,
+    eqEnabled: Boolean,
+    observeEq: (String) -> Flow<TrackEq?>,
+    onDismiss: () -> Unit,
 ) {
-    HorizontalDivider(Modifier.padding(top = 8.dp))
-    lines.forEach { line ->
-        Text(
-            line,
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp),
-        )
+    val location = path.equalizerLocation
+    val eqLine = when {
+        path.actualSourceLabel == null -> "Per-track EQ unknown"
+        location == null -> "Per-track EQ unavailable for this source"
+        !eqEnabled -> "Per-track EQ is off"
+        else -> key(location) {
+            val lines = remember(location) {
+                observeEq(location).map { eq ->
+                    when (equalizerUiState(eq, null).mode) {
+                        EqMode.NONE -> "Per-track EQ set to flat"
+                        EqMode.AUTO -> "Per-track EQ set to automatic"
+                        EqMode.CUSTOM -> "Per-track EQ set to custom"
+                    }
+                }.catch { emit("Per-track EQ unknown") }
+            }
+            lines.collectAsState("Checking per-track EQ…").value
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Signal path") },
+        textContentColor = MaterialTheme.colorScheme.onSurface,
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing * 2),
+            ) {
+                SignalStage(Icons.Default.MusicNote, "Source") {
+                    path.actualSourceLabel?.let { Text(it) }
+                    path.sourceNotes.forEachIndexed { index, note ->
+                        Text(note, color = if (index == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                SignalStage(Icons.Default.GraphicEq, "Processing") {
+                    Text(path.levelling)
+                    Text(eqLine)
+                }
+                SignalStage(Icons.AutoMirrored.Filled.VolumeUp, "Engine output") {
+                    Text(path.output)
+                    Text(
+                        "The system mixer or Bluetooth may change the format again.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun SignalStage(icon: ImageVector, title: String, content: @Composable () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing / 2)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(ButtonDefaults.IconSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, null, Modifier.size(ButtonDefaults.IconSize), tint = scheme.primary)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = scheme.primary)
+        }
+        content()
     }
 }

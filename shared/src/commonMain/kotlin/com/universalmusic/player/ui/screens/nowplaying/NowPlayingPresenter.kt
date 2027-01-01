@@ -23,19 +23,13 @@ internal data class NowPlayingUiState(
     val queue: PlaybackQueue,
     val sleepTimer: SleepTimerState,
     val availability: TrackAvailabilityInfo?,
-    val qualityLabel: String?,
-    val qualityClass: QualityClass?,
-    val providerName: String?,
-    val actualSourceLabel: String?,
-    val detailLines: List<String>,
+    val signalPath: AudioSignalPath,
     val showSpotifyOutput: Boolean,
     val canCorrectMatch: Boolean,
     val repeat: RepeatDisplay,
     val shuffle: ShuffleDisplay,
     val sleepRemainingLabel: String?,
     val trackIdentity: String?,
-    /** The playing library file, which has a per-track equalizer; null otherwise. */
-    val equalizerLocation: String? = null,
 )
 
 internal class NowPlayingPresenter(
@@ -132,36 +126,19 @@ internal class NowPlayingPresenter(
     ): NowPlayingUiState {
         val track = now.track
         val provider = now.resolved?.source?.provider
-        val quality = now.resolved?.source?.quality
         val availability = track?.let { availabilityFor(it, downloads) }
         return NowPlayingUiState(
             now = now,
             queue = playbackQueue,
             sleepTimer = timer,
             availability = availability,
-            qualityLabel = nowPlayingQualityLabel(quality, track != null, now.resolved != null),
-            qualityClass = qualityClass(quality),
-            providerName = displayedProviderName(provider?.displayName, track),
-            actualSourceLabel = actualPlaybackSourceLabel(
-                now.resolved?.source?.providerTrackId,
-                provider,
-                availability?.isSpotifyViaYouTubeMatch == true,
-            ),
-            detailLines = nowPlayingDetailLines(
-                quality?.technicalDetail,
-                now.resolved?.reason,
-                now.fallback?.message,
-                now.levelling,
-                provider,
-                now.outputFormat,
-            ),
+            signalPath = audioSignalPath(now, availability),
             showSpotifyOutput = showSpotifyOutput(explicitSpotifyDevice, provider, track, spotify),
             canCorrectMatch = canCorrectYouTubeMatch(track, availability),
             repeat = repeatDisplay(playbackQueue.repeat),
             shuffle = shuffleDisplay(playbackQueue.shuffle),
             sleepRemainingLabel = sleepTimerRemainingLabel(timer),
             trackIdentity = now.queueItemId ?: track?.canonicalId,
-            equalizerLocation = equalizerLocation(now),
         )
     }
 

@@ -225,7 +225,7 @@ class UniversalRadioUiTest {
                 repeatDisplay(RepeatMode.OFF), shuffleDisplay(false), false, null, scheme,
                 {}, {}, {}, { true }, {}, {}, {}, {}, {}, equalizerAvailable = true)
             NowPlayingVolume(remember { MutableStateFlow(.78f) }, scheme, {}, {})
-            ProviderQualityRow(ProviderId.LOCAL.displayName, "16-bit · 44.1 kHz", QualityClass.Cd, null, false, false, {})
+            ProviderQualityRow(audioSignalPath(now.value, available), null, true, { MutableStateFlow(null) })
         }
     }
 

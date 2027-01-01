@@ -1,6 +1,8 @@
 package com.universalmusic.player.ui.screens
 
 import com.universalmusic.player.data.cache.DownloadItemState
+import com.universalmusic.player.data.cache.HEARTED_AUDIO_CACHE_PROVIDER_PREFIX
+import com.universalmusic.player.data.cache.resolveTrackAvailability
 import com.universalmusic.player.data.cache.PlaybackSourceKind
 import com.universalmusic.player.data.cache.TrackAvailability
 import com.universalmusic.player.data.cache.TrackAvailabilityInfo
@@ -16,7 +18,9 @@ import com.universalmusic.player.domain.model.QualityConfidence
 import com.universalmusic.player.domain.model.QualityTier
 import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.ResolvedPlayback
+import com.universalmusic.player.domain.model.SourceFallbackEvent
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.model.spotifyPlaybackQuality
 import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.GainSource
 import com.universalmusic.player.domain.playback.Levelling
@@ -74,6 +78,61 @@ class NowPlayingContentTest {
     }
 
     @Test
+    fun spotifyDecodeIsOnlyATypicalFormatAndCacheUsesItsOwnQuality() {
+        val song = track("Ghost", "Suisei", provider = ProviderId.SPOTIFY, canonicalId = "spotify:ghost")
+        val spotify = song.sources.single().copy(quality = spotifyPlaybackQuality)
+        val cache = spotify.copy(
+            provider = ProviderId.LOCAL,
+            providerTrackId = "${HEARTED_AUDIO_CACHE_PROVIDER_PREFIX}video",
+            handle = PlaybackHandle.Url("file:///cache/ghost.opus"),
+            quality = AudioQuality(QualityTier.HIGH, "opus", bitrateKbps = 160),
+        )
+        val cachedSong = song.copy(sources = listOf(spotify, cache))
+        val availability = resolveTrackAvailability(cachedSong)
+        val now = NowPlayingState(
+            track = cachedSong,
+            resolved = ResolvedPlayback(cachedSong, spotify, listOf(cache), "Preferred Spotify"),
+            outputFormat = AudioOutputFormat("mpv", 48_000, "float", 2),
+        )
+        val stream = audioSignalPath(now, availability)
+        assertEquals("Playing from Spotify stream", stream.actualSourceLabel)
+        assertEquals("Unknown", stream.qualityLabel)
+        assertNull(stream.qualityClass)
+        assertTrue(stream.sourceNotes.any { "typically 16-bit · 44.1 kHz" in it })
+        assertEquals("Spotify Connect does not report the output format", stream.output)
+
+        val fallback = SourceFallbackEvent(ProviderId.SPOTIFY, ProviderId.LOCAL, "Switched to cached audio")
+        val match = audioSignalPath(now.copy(
+            resolved = ResolvedPlayback(cachedSong, cache, emptyList(), fallback.message),
+            fallback = fallback,
+        ), availability)
+        assertEquals("Playing from YouTube match cache", match.actualSourceLabel)
+        assertEquals("High · OPUS · 160 kbps", match.qualityLabel)
+        assertEquals(listOf(match.qualityLabel, fallback.message), match.sourceNotes)
+        assertNull(match.equalizerLocation)
+        assertEquals("mpv output · float · 48 kHz · Stereo", match.output)
+    }
+
+    @Test
+    fun unresolvedAndUnknownFormatsNeverBorrowThePreviousOutput() {
+        val song = track("Ghost", "Suisei", provider = ProviderId.YOUTUBE_MUSIC)
+        val now = NowPlayingState(track = song, outputFormat = AudioOutputFormat("mpv", 48_000, "float", 2))
+        val pending = audioSignalPath(now, null)
+        assertEquals(listOf("Source chosen on Play"), pending.sourceNotes)
+        assertNull(pending.actualSourceLabel)
+        assertEquals("Output format unavailable", pending.output)
+        val source = song.sources.single().copy(quality = null)
+        val stream = audioSignalPath(now.copy(
+            resolved = ResolvedPlayback(song, source, emptyList(), ""),
+            outputFormat = AudioOutputFormat("AudioTrack", 0, " ", 0),
+        ), null)
+        assertEquals("Playing from YouTube stream", stream.actualSourceLabel)
+        assertEquals("Unknown", stream.qualityLabel)
+        assertEquals(listOf("Source format unknown"), stream.sourceNotes)
+        assertEquals("AudioTrack output format unavailable", stream.output)
+    }
+
+    @Test
     fun shuffleAndRepeatDisplay() {
         val off = repeatDisplay(RepeatMode.OFF)
         assertFalse(off.active)
@@ -125,8 +184,8 @@ class NowPlayingPresenterTest {
         val song = track("Song", "Artist", provider = ProviderId.SPOTIFY, canonicalId = "spotify:song")
         val now = MutableStateFlow(NowPlayingState(track = song, positionMs = 1_000))
         val presenter = nowPlayingPresenter(nowPlaying = now)
-        assertEquals("quality checked on play", presenter.state.value.qualityLabel)
-        assertEquals("Spotify", presenter.state.value.providerName)
+        assertEquals("quality checked on play", presenter.state.value.signalPath.qualityLabel)
+        assertEquals("Spotify", presenter.state.value.signalPath.providerName)
 
         val settled = presenter.state.value
         now.value = now.value.copy(positionMs = 20_000)
@@ -153,16 +212,16 @@ class NowPlayingPresenterTest {
                 reason = "local file",
             ),
         )
-        assertEquals("Lossless · FLAC · 24-bit · 96 kHz", presenter.state.value.qualityLabel)
-        assertEquals("Playing from local file", presenter.state.value.actualSourceLabel)
-        assertEquals("Output format unavailable", presenter.state.value.detailLines.last())
+        assertEquals("Lossless · FLAC · 24-bit · 96 kHz", presenter.state.value.signalPath.qualityLabel)
+        assertEquals("Playing from local file", presenter.state.value.signalPath.actualSourceLabel)
+        assertEquals("Output format unavailable", presenter.state.value.signalPath.output)
         now.value = now.value.copy(outputFormat = AudioOutputFormat("mpv", 48_000, "float", 2))
-        assertEquals("mpv output · float · 48 kHz · Stereo", presenter.state.value.detailLines.last())
-        assertEquals("Lossless · FLAC · 24-bit · 96 kHz", presenter.state.value.qualityLabel)
+        assertEquals("mpv output · float · 48 kHz · Stereo", presenter.state.value.signalPath.output)
+        assertEquals("Lossless · FLAC · 24-bit · 96 kHz", presenter.state.value.signalPath.qualityLabel)
         now.value = now.value.copy(outputFormat = AudioOutputFormat("AudioTrack", 44_100, null, null))
-        assertEquals("AudioTrack output · 44.1 kHz", presenter.state.value.detailLines.last())
+        assertEquals("AudioTrack output · 44.1 kHz", presenter.state.value.signalPath.output)
         now.value = now.value.copy(resolved = ResolvedPlayback(song, song.sources.first(), emptyList(), "Spotify"))
-        assertEquals("Spotify Connect does not report the output format", presenter.state.value.detailLines.last())
+        assertEquals("Spotify Connect does not report the output format", presenter.state.value.signalPath.output)
         assertEquals(RepeatMode.OFF, presenter.state.value.queue.repeat)
         assertFalse(presenter.state.value.shuffle.on)
     }
@@ -171,7 +230,9 @@ class NowPlayingPresenterTest {
     fun detailsSayWhatLevellingDidToThisTrack() = runTest(UnconfinedTestDispatcher()) {
         val now = MutableStateFlow(NowPlayingState(track = track("Song", "Artist", provider = ProviderId.LOCAL, canonicalId = "local:song")))
         val presenter = nowPlayingPresenter(nowPlaying = now)
-        assertEquals(emptyList(), presenter.state.value.detailLines, "Spotify and unknown tracks get no line")
+        assertEquals(listOf("Source chosen on Play"), presenter.state.value.signalPath.sourceNotes)
+        val song = now.value.track!!
+        now.value = now.value.copy(resolved = ResolvedPlayback(song, song.sources.first(), emptyList(), "Local"))
         val expected = mapOf(
             Levelling.Applied(-6.04) to "Volume levelled by -6.0 dB from ReplayGain tags",
             Levelling.Applied(2.46) to "Volume levelled by +2.5 dB from ReplayGain tags",
@@ -183,7 +244,7 @@ class NowPlayingPresenterTest {
         )
         for ((levelling, line) in expected) {
             now.value = now.value.copy(levelling = levelling)
-            assertEquals(listOf(line), presenter.state.value.detailLines)
+            assertEquals(line, presenter.state.value.signalPath.levelling)
         }
     }
 

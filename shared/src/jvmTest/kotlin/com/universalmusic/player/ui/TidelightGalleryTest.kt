@@ -225,7 +225,7 @@ class TidelightGalleryTest {
                                     val ui by presenter.state.collectAsState()
                                     TidePlayer(ui, presenter, actions.presenter, rememberScrollState(), true, {}, {}, {}, {}, true,
                                         below = {
-                                            ProviderQualityRow("Local", "FLAC · 24-bit / 96 kHz", QualityClass.HiRes, null, true, false, {})
+                                            ProviderQualityRow(ui.signalPath, null, true, { MutableStateFlow(null) })
                                             ui.now.error?.let { NowPlayingErrorBlock(it, false, true, palette.scheme, {}, {}, {}) }
                                         })
                                     when (name) {
