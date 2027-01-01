@@ -268,6 +268,16 @@ class UniversalRadioTest {
     }
 
     @Test
+    fun aLocalStudioCopyCannotReplaceTheSuggestedNightcoreVersionWithTheSameIsrc() = runTest {
+        val code = "USSM10805133"
+        val nightcore = song("yt:fast", "Nightcore - Halo", "Beyoncé", isrc = code)
+        val candidate = suggested(nightcore.title, "Beyoncé", isrc = code, track = nightcore)
+        val studio = song("local:studio", "Halo", "Beyoncé", isrc = code)
+
+        assertEquals("yt:fast", copyOf(candidate, libraryOf(local = listOf(studio)))?.canonicalId)
+    }
+
+    @Test
     fun aWrongVersionIsNeverSubstituted() = runTest {
         val candidate = suggested("Song", "A")
         val library = libraryOf(listOf(song("local:live", "Song (Live)", "A"), song("local:long", "Song", "A", LENGTH + 30_000), song("local:unknown", "Song", "A", null)))

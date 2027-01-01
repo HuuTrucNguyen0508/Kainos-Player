@@ -13,7 +13,14 @@ class TrackMatcher(
         val b = TrackNormalizer.normalize(right)
 
         if (!a.isrc.isNullOrBlank() && a.isrc == b.isrc) {
-            return TrackMatch(merge(left, right), 0.99f, MatchReason.ISRC)
+            if (RecordingVersions.conflict(left, right)) return TrackMatch(left, 0f, MatchReason.NONE)
+            val merged = merge(left, right)
+            // A blank title or a shorter title paired with the other credit can erase the only version label.
+            val labelled = if (left.title.isBlank()) right else left
+            val track = if (merged.title.isBlank() || RecordingVersions.conflict(labelled, merged)) {
+                merged.copy(title = labelled.title, artists = labelled.artists.ifEmpty { merged.artists })
+            } else merged
+            return TrackMatch(track, 0.99f, MatchReason.ISRC)
         }
 
         if (conflictingVersions(a, b)) {

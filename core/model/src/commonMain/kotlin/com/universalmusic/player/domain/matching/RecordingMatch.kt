@@ -42,6 +42,7 @@ object RecordingMatch {
         val gap = lengthGap(a.durationMs, b.durationMs)
         val isrcA = a.isrc?.let(::normalizedIsrc)
         if (isrcA != null && isrcA == b.isrc?.let(::normalizedIsrc)) {
+            if (RecordingVersions.conflict(a, b)) return RecordingVerdict.DIFFERENT
             return if (gap == null || gap <= ISRC_TOLERANCE_MS) RecordingVerdict.SAME else RecordingVerdict.DIFFERENT
         }
         val keyA = key(a) ?: return RecordingVerdict.DIFFERENT
