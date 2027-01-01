@@ -68,6 +68,9 @@ class CarCatalogTest {
         val song = fileTrack("/music/Spring.flac").copy(artists = listOf(ArtistRef("a", "Léa")))
         val tracks = listOf(song.copy(title = "Spring (Live)"), song, song.copy(sources = emptyList()))
         assertEquals(listOf(song), voiceSelection("spring by Léa", tracks)?.tracks)
+        val copies = listOf(song.copy(canonicalId = "yt:cached"), song)
+        assertEquals(listOf(song), voiceSelection("Spring", copies)?.tracks)
+        assertEquals(copies, voiceSelection("Spring", copies, hideDuplicates = false)?.tracks)
         assertNull(voiceSelection("ring", tracks))
         assertNull(voiceSelection("", tracks))
     }

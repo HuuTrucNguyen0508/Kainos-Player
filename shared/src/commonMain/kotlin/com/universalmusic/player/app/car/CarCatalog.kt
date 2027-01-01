@@ -3,6 +3,7 @@ package com.universalmusic.player.app.car
 import com.universalmusic.player.data.cache.offlineOnly
 import com.universalmusic.player.data.library.toDomain
 import com.universalmusic.player.data.playlist.PersistedKainosPlaylist
+import com.universalmusic.player.domain.matching.DuplicateTracks
 import com.universalmusic.player.domain.matching.TrackNormalizer
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.platform.CarItem
@@ -100,7 +101,7 @@ internal class CarCatalog {
     }
 }
 
-internal fun voiceSelection(query: String, tracks: List<Track>): CarSelection? {
+internal fun voiceSelection(query: String, tracks: List<Track>, hideDuplicates: Boolean = true): CarSelection? {
     val wanted = TrackNormalizer.fold(query)
     if (wanted.isBlank()) return null
     val matches = tracks.filter { track ->
@@ -108,5 +109,7 @@ internal fun voiceSelection(query: String, tracks: List<Track>): CarSelection? {
         val artist = TrackNormalizer.fold(track.artistLine)
         wanted == title || wanted == "$title by $artist" || wanted == "$title $artist" || wanted == artist
     }.mapNotNull(Track::offlineOnly)
-    return if (matches.isEmpty()) null else CarSelection(matches, 0)
+    if (matches.isEmpty()) return null
+    val queue = if (hideDuplicates) DuplicateTracks.group(matches).visible(matches) else matches
+    return CarSelection(queue, 0)
 }

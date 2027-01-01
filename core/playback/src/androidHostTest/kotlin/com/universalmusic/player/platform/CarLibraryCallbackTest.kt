@@ -70,6 +70,7 @@ class CarLibraryCallbackTest {
         override suspend fun selectSearchPaused(query: String): Boolean = query == "chosen" && selectPaused("issued")
 
         override suspend fun selectPaused(id: String): Boolean {
+            if (id == "slow") item(id)
             if (id != "issued") return false
             playback.loadPaused(listOf(song("Chosen song")))
             return true
@@ -158,6 +159,18 @@ class CarLibraryCallbackTest {
 
     private fun set(controller: ControllerInfo, vararg items: MediaItem) =
         callback.onSetMediaItems(session, controller, items.toList(), C.INDEX_UNSET, C.TIME_UNSET)
+
+    @Test fun aNewSelectionCancelsASlowerPickWithoutCancellingBrowsing() {
+        val browse = callback.onGetItem(session, trusted, "slow")
+        val slow = set(trusted, MediaItem.Builder().setMediaId("slow").build())
+        main.idle()
+        set(trusted, selection).result()
+        assertTrue(slow.isCancelled)
+        assertFalse(browse.isDone)
+        assertEquals(1, cancelled)
+        assertEquals("Chosen song", playback.nowPlaying.value.track?.title)
+        browse.cancel(false)
+    }
 
     @Test fun evenTrustedBrowsersCannotSupplyUrisAmbiguousSearchOrQueueEdits() {
         val commands = callback.onConnect(session, trusted).availablePlayerCommands

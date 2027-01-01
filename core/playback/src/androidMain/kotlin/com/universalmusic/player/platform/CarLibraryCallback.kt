@@ -52,6 +52,8 @@ internal open class CarLibraryCallback(
 ) : MediaLibrarySession.Callback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    private var pendingSelection: ListenableFuture<MediaItemsWithStartPosition>? = null
+
     fun close() = scope.cancel()
 
     // Media3 also represents System UI with our own notification controller.
@@ -164,15 +166,18 @@ internal open class CarLibraryCallback(
             return Futures.immediateFailedFuture(UnsupportedOperationException())
         }
         val query = item.requestMetadata.searchQuery
+        val byId = query == null && item.mediaId.isNotBlank()
+        val byVoice = !query.isNullOrBlank() && item.mediaId == MediaItem.DEFAULT_MEDIA_ID
+        if (!byId && !byVoice) {
+            return Futures.immediateFailedFuture(UnsupportedOperationException())
+        }
+        // Legacy controllers can issue another selection while a folder lookup is still running.
+        pendingSelection?.cancel(false)
         return request {
-            val selected = when {
-                query == null && item.mediaId.isNotBlank() -> library?.selectPaused(item.mediaId)
-                !query.isNullOrBlank() && item.mediaId == MediaItem.DEFAULT_MEDIA_ID -> library?.selectSearchPaused(query)
-                else -> false
-            }
+            val selected = if (query == null) library?.selectPaused(item.mediaId) else library?.selectSearchPaused(query)
             if (selected != true) throw UnsupportedOperationException()
             MediaItemsWithStartPosition(listOf(carSelection), C.INDEX_UNSET, C.TIME_UNSET)
-        }
+        }.also { pendingSelection = it }
     }
 
     private fun <T> request(block: suspend () -> T): ListenableFuture<T> {

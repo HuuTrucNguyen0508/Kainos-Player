@@ -24,7 +24,10 @@ class PlayerCarLibrary(private val container: () -> AppContainer) : CarLibrary {
         if (query.isBlank()) return false
         val app = readyContainer()
         val selection = withContext(Dispatchers.IO) {
-            voiceSelection(query, app.local.libraryTracks.value + app.downloadedTracks())
+            voiceSelection(
+                query, app.local.libraryTracks.value + app.downloadedTracks(),
+                hideDuplicates = app.settings.value.libraryHideDuplicates,
+            )
         }
         return load(selection)
     }
