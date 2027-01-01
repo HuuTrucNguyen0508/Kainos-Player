@@ -96,8 +96,8 @@ class NowPlayingContentTest {
         )
         val stream = audioSignalPath(now, availability)
         assertEquals("Playing from Spotify stream", stream.actualSourceLabel)
-        assertEquals("Unknown", stream.qualityLabel)
-        assertNull(stream.qualityClass)
+        assertEquals("High · assumed · 16-bit · 44.1 kHz", stream.qualityLabel)
+        assertEquals(QualityClass.Lossy, stream.qualityClass)
         assertTrue(stream.sourceNotes.any { "typically 16-bit · 44.1 kHz" in it })
         assertEquals("Spotify Connect does not report the output format", stream.output)
 

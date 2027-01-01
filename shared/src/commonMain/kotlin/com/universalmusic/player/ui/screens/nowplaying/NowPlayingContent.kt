@@ -106,10 +106,7 @@ internal fun audioSignalPath(now: NowPlayingState, availability: TrackAvailabili
     val source = resolved?.source
     val provider = source?.provider
     val spotify = provider == ProviderId.SPOTIFY
-    // Spotify's assumed 16-bit / 44.1 kHz is a typical decode, never a measured source.
-    val quality = source?.quality?.let {
-        if (spotify && it.confidence == QualityConfidence.ASSUMED) it.copy(confidence = QualityConfidence.UNKNOWN) else it
-    }
+    val quality = source?.quality
     val actualSource = actualPlaybackSourceLabel(
         source?.providerTrackId, provider, availability?.isSpotifyViaYouTubeMatch == true,
     )
@@ -119,6 +116,8 @@ internal fun audioSignalPath(now: NowPlayingState, availability: TrackAvailabili
             source == null && now.buffering -> add("Choosing a source…")
             source == null -> add("Source chosen on Play")
             quality == null -> add("Source format unknown")
+            spotify && quality.confidence == QualityConfidence.ASSUMED ->
+                quality.copy(confidence = QualityConfidence.UNKNOWN).technicalDetail?.let(::add)
             quality.confidence == QualityConfidence.UNKNOWN -> quality.technicalDetail?.let(::add)
             else -> {
                 add(quality.label)
