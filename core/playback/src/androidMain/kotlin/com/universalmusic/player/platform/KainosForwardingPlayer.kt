@@ -450,6 +450,26 @@ class KainosForwardingPlayer internal constructor(
         }
     }
 
+    // Legacy playFromMediaId and prepareFromMediaId both set, then prepare (or rewind an ended
+    // item). Only Play may start resolution. The engine releases this guard with its real URI.
+    override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
+        if (mediaItems.singleOrNull() === carSelection) retainForTransition()
+        else super.setMediaItems(mediaItems, resetPosition)
+    }
+
+    override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+        if (mediaItem === carSelection) retainForTransition()
+        else super.setMediaItem(mediaItem, resetPosition)
+    }
+
+    override fun prepare() {
+        if (!retainedItemIsStale()) super.prepare()
+    }
+
+    override fun seekToDefaultPosition() {
+        if (!retainedItemIsStale()) super.seekToDefaultPosition()
+    }
+
     override fun play() {
         trace("play()")
         if (spotifyActive || retainedItemIsStale()) {

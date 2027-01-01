@@ -921,6 +921,9 @@ class AppContainer(
 
     fun trackAvailability(track: Track) = heartedAudio.availabilityFor(track)
 
+    internal suspend fun availableDownloads(): List<HeartedAudioCacheEntry> =
+        heartedAudioCache.allEntries().filter { heartedAudioCache.fileExists(it.localUri) }
+
     /** [track] with its cached audio attached and every stream removed, or null when it needs network. */
     fun offlineTrack(track: Track): Track? = heartedAudio.applyCacheToTrack(track).offlineOnly()
 

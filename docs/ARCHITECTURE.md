@@ -23,7 +23,9 @@ Platform expects and actuals are split into `PlatformCoremodel`, `PlatformCoreda
 
 ## AppContainer
 
-`shared/src/commonMain/kotlin/com/universalmusic/player/app/AppContainer.kt` is the one object that builds the running app. Each platform creates it once at startup through `ensureAppContainer()` (desktop `Main.kt`, Android `MainActivity`), keeps it in a global, and hands it to the screens. Nothing else constructs a store, a provider or the player.
+Desktop `Main.kt` and Android `KainosApplication` call `ensureAppContainer()` to share one set of stores, providers and one `PlayerSession`. Android initializes the platform context at process start. Opening the activity, pressing a widget control or browsing a car library section creates the container on demand. A widget redraw and the car's root menu can run without it.
+
+The Media3 service in `core:playback` reads the `CarLibrary` interface from the application. Its implementation in `shared` waits for session restore, then resolves the requested folder or playlist against the current library. Browsers receive opaque IDs. Selection calls `PlayerSession.loadPaused` with the whole collection and the selected entry's index. Play is a separate command.
 
 In the order it builds them, it creates:
 

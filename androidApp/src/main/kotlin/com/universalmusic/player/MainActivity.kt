@@ -18,13 +18,11 @@ import androidx.compose.runtime.getValue
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.universalmusic.player.app.UiRequest
-import com.universalmusic.player.app.ensureAppContainer
 import com.universalmusic.player.platform.AndroidPlaybackService
 import com.universalmusic.player.platform.BackupFilePickerRelay
 import com.universalmusic.player.platform.MusicFolderPickerRelay
 import com.universalmusic.player.platform.launchBackupOpenPicker
 import com.universalmusic.player.platform.launchBackupSavePicker
-import com.universalmusic.player.platform.initAndroidPlatform
 import com.universalmusic.player.platform.launchMusicFolderPicker
 import com.universalmusic.player.platform.logged
 import com.universalmusic.player.ui.UniversalMusicApp
@@ -33,11 +31,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
+    private val playerApp get() = application as KainosApplication
     private val requestAudioPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            ensureAppContainer().refreshLocalLibrary()
+            playerApp.container.refreshLocalLibrary()
         }
     }
 
@@ -66,12 +65,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        initAndroidPlatform(applicationContext)
         launchMusicFolderPicker = { openMusicFolder.launch(null) }
         launchBackupSavePicker = { name -> saveBackup.launch(name) }
         // Many file managers report .json as plain text or octet-stream.
         launchBackupOpenPicker = { openBackup.launch(arrayOf("application/json", "text/*", "application/octet-stream")) }
-        val container = ensureAppContainer()
+        val container = playerApp.container
         setContent {
             val settings by container.settings.collectAsState()
             val dark = resolveTheme(settings, isSystemInDarkTheme(), null, platform = "Android").palette.isDark
@@ -90,7 +88,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        ensureAppContainer().apply {
+        playerApp.container.apply {
             enableListeningHandoff()
             enableGuiPlayer()
             onAppForeground()
@@ -99,7 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         // The process may be killed while backgrounded; persist the session before that.
-        val container = ensureAppContainer()
+        val container = playerApp.container
         container.scope.launch { container.onAppBackground() }
         super.onStop()
     }
@@ -129,7 +127,7 @@ class MainActivity : ComponentActivity() {
     private fun handleOpenNowPlaying(intent: Intent?) {
         if (intent?.getBooleanExtra(AndroidPlaybackService.EXTRA_OPEN_NOW_PLAYING, false) != true) return
         intent.removeExtra(AndroidPlaybackService.EXTRA_OPEN_NOW_PLAYING)
-        ensureAppContainer().requestUi(UiRequest.OPEN_NOW_PLAYING)
+        playerApp.container.requestUi(UiRequest.OPEN_NOW_PLAYING)
     }
 
     private fun handleSpotifyCallback(intent: Intent?) {
@@ -137,7 +135,7 @@ class MainActivity : ComponentActivity() {
         if (uri.scheme != "universalmusic" || uri.host != "spotify-callback") return
         lifecycleScope.launch {
             try {
-                val container = ensureAppContainer()
+                val container = playerApp.container
                 container.spotify.completeLogin(uri.toString())
                 container.refreshSpotifyLibrary()
                 Toast.makeText(this@MainActivity, "Spotify connected", Toast.LENGTH_SHORT).show()
