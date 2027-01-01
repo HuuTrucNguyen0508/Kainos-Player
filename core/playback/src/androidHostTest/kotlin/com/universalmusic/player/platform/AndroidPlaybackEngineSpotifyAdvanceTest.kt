@@ -1,8 +1,10 @@
 package com.universalmusic.player.platform
 
 import android.content.Context
+import android.media.AudioFormat
 import android.os.Looper
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.test.core.app.ApplicationProvider
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -97,6 +100,22 @@ class AndroidPlaybackEngineSpotifyAdvanceTest {
     }
 
     private fun spotify(id: String) = PlaybackHandle.ProviderPlayback(ProviderId.SPOTIFY, "spotify:track:$id", 200_000)
+
+    @Test fun spotifyDoesNotReportTheSilenceTrackOrThePreviousFile() {
+        drive { engine.play(PlaybackHandle.Url("content://media/first.flac"), null, 1) }.getOrThrow()
+        val previous = exo.currentMediaItem
+        val config = AudioSink.AudioTrackConfig(AudioFormat.ENCODING_PCM_16BIT, 48_000,
+            AudioFormat.CHANNEL_OUT_STEREO, false, false, 4096)
+        forwarding.audioOutput.initialized(previous, config)
+        assertEquals(48_000, engine.state.value.outputFormat?.sampleRateHz)
+        engine.stopForTransition()
+        onStart["a"] = listOf(SpotifyReceiverEvent(Kind.PLAYING, "a", 0))
+        drive { engine.play(spotify("a"), null, 2) }.getOrThrow()
+        awaitState("PLAYING a") { it.status == EngineStatus.PLAYING && it.playGeneration == 2L }
+        forwarding.audioOutput.initialized(previous, config)
+        forwarding.audioOutput.initialized(exo.currentMediaItem, config)
+        assertNull(engine.state.value.outputFormat)
+    }
 
     @Test fun librespotsOwnAdvanceEndsTheOldTurnOnceAndStartsTheNextFromTheAdoption() {
         onStart["a"] = listOf(SpotifyReceiverEvent(Kind.PLAYING, "a", 0))

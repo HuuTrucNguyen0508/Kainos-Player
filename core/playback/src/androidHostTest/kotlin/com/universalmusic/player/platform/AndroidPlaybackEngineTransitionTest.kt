@@ -1,19 +1,24 @@
 package com.universalmusic.player.platform
 
 import android.content.Context
+import android.media.AudioFormat
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.test.core.app.ApplicationProvider
 import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +80,45 @@ class AndroidPlaybackEngineTransitionTest {
     }
 
     private fun retainedItem() = exo.currentMediaItem?.localConfiguration?.uri?.toString()
+
+    private val stereo = AudioSink.AudioTrackConfig(C.ENCODING_PCM_16BIT, 48_000, AudioFormat.CHANNEL_OUT_STEREO, false, false, 4096)
+
+    @Test fun outputTracksTheLiveAudioTrackAcrossDelayedReleaseAndRouteChange() {
+        playUrl("first", 1)
+        val output = forwarding.audioOutput
+        val item = MediaItem.fromBundle(requireNotNull(exo.currentMediaItem).toBundle())
+        assertNull(engine.state.value.outputFormat)
+        output.initialized(item, stereo)
+        assertEquals(AudioOutputFormat("AudioTrack", 48_000, "16-bit PCM", 2), engine.state.value.outputFormat)
+        val surround = AudioSink.AudioTrackConfig(C.ENCODING_PCM_FLOAT, 96_000, AudioFormat.CHANNEL_OUT_5POINT1, false, false, 4096)
+        output.initialized(item, surround)
+        output.released()
+        assertEquals(AudioOutputFormat("AudioTrack", 96_000, "32-bit float PCM", 6), engine.state.value.outputFormat)
+        output.released()
+        assertNull(engine.state.value.outputFormat)
+        output.initialized(item, stereo)
+        output.initialized(null, surround)
+        assertNull(engine.state.value.outputFormat)
+    }
+
+    @Test fun sameUrlReplayRejectsAnOldAttemptAndStopsReportingOnTransition() {
+        playUrl("song", 5)
+        val output = forwarding.audioOutput
+        val old = exo.currentMediaItem
+        output.initialized(old, stereo)
+        transition()
+        assertNull(engine.state.value.outputFormat)
+        playUrl("song", 6)
+        output.initialized(old, stereo)
+        assertEquals(6L, engine.state.value.playGeneration)
+        assertNull(engine.state.value.outputFormat)
+        val unknown = AudioSink.AudioTrackConfig(C.ENCODING_INVALID, 44_100, AudioFormat.CHANNEL_OUT_DEFAULT, false, false, 4096)
+        output.initialized(exo.currentMediaItem, unknown)
+        assertEquals(AudioOutputFormat("AudioTrack", 44_100, null, null), engine.state.value.outputFormat)
+        engine.stop()
+        output.initialized(exo.currentMediaItem, stereo)
+        assertNull(engine.state.value.outputFormat)
+    }
 
     @Test fun anEntryThatFailedToResolveDoesNotClearTheRetainedItemOnTheNextSkip() {
         playUrl("first", 1)

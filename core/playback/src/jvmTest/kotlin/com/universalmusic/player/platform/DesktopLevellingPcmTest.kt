@@ -27,6 +27,31 @@ class DesktopLevellingPcmTest {
         }
     }
 
+    @Test fun reportsMpvOutputAfterResamplingAndChannelConversion() = runBlocking {
+        val runtime = object : DesktopPlaybackRuntime by SystemDesktopPlaybackRuntime {
+            lateinit var socket: java.nio.file.Path
+            override fun createIpcPath() = SystemDesktopPlaybackRuntime.createIpcPath().also { socket = it }
+            override fun startProcess(command: List<String>) = SystemDesktopPlaybackRuntime.startProcess(
+                command + listOf("--ao=null", "--audio-samplerate=48000", "--audio-channels=stereo", "--audio-format=s16"),
+            )
+        }
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime)
+        val input = untagged()
+        try {
+            for (gapless in listOf(false, true)) {
+                engine.configureGapless(gapless)
+                engine.play(PlaybackHandle.Url(input.absolutePath), null, if (gapless) 2 else 1)
+                val state = withTimeout(5_000) { engine.state.first { it.outputFormat != null } }
+                assertEquals(AudioOutputFormat("mpv", 48_000, "s16", 2), state.outputFormat)
+                assertTrue(runtime.sendIpc("""["set_property","audio-samplerate",32000]""", runtime.socket))
+                val changed = withTimeout(5_000) { engine.state.first { it.outputFormat?.sampleRateHz == 32_000 } }
+                assertEquals(state.playGeneration, changed.playGeneration)
+                engine.stop()
+                assertNull(engine.state.value.outputFormat)
+            }
+        } finally { engine.stop() }
+    }
+
     /** A 441 Hz tone at 1/8 full scale. */
     private fun tone(name: String, vararg tags: Pair<String, String>): File = tone(name, 441, *tags)
 

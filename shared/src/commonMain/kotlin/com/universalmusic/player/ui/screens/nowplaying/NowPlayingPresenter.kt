@@ -152,6 +152,8 @@ internal class NowPlayingPresenter(
                 now.resolved?.reason,
                 now.fallback?.message,
                 now.levelling,
+                provider,
+                now.outputFormat,
             ),
             showSpotifyOutput = showSpotifyOutput(explicitSpotifyDevice, provider, track, spotify),
             canCorrectMatch = canCorrectYouTubeMatch(track, availability),

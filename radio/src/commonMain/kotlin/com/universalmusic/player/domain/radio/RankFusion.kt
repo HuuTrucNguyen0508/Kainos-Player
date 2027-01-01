@@ -129,7 +129,7 @@ internal class RankFusion(private val tuning: DistanceTuning, private val steeri
     /** One group per recording: the same name, split where known lengths conflict. */
     private fun join(votes: List<Vote>): List<StationSong> {
         val byKey = LinkedHashMap<String, MutableList<Group>>()
-        val byIsrc = HashMap<String, Group>()
+        val byIsrc = HashMap<String, MutableSet<Group>>()
         // Listings with a length first, so one without cannot bridge two different cuts.
         for (vote in votes.sortedBy { (it.suggestion.identity.facts?.durationMs ?: 0) <= 0 }) {
             val identity = vote.suggestion.identity
@@ -137,10 +137,10 @@ internal class RankFusion(private val tuning: DistanceTuning, private val steeri
             val isrc = isrcKey(facts?.isrc)
             val sameName = byKey.getOrPut(identity.key) { mutableListOf() }
             val group = sameName.firstOrNull { it.accepts(facts) }
-                ?: isrc?.let(byIsrc::get)?.takeIf { it.accepts(facts) }
+                ?: isrc?.let(byIsrc::get)?.firstOrNull { it.accepts(facts) }
                 ?: Group(facts).also(sameName::add)
             group.votes += vote
-            if (isrc != null && isrc !in byIsrc) byIsrc[isrc] = group
+            if (isrc != null) byIsrc.getOrPut(isrc) { linkedSetOf() }.add(group)
             if (isrc != null && isrcKey(group.facts?.isrc) == null) group.facts = group.facts?.copy(isrc = isrc)
         }
         return byKey.values.flatten().map(::songOf)

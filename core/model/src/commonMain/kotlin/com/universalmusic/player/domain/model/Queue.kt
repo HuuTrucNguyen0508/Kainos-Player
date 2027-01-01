@@ -1,5 +1,8 @@
 package com.universalmusic.player.domain.model
 
+/** Bound the work and keep the rest of the listener's queue in its original order. */
+const val SMART_SHUFFLE_WINDOW = 50
+
 enum class RepeatMode {
     OFF,
     ALL,
@@ -9,7 +12,16 @@ enum class RepeatMode {
 data class QueueItem(
     val id: String,
     val track: Track,
-)
+) {
+    val isPlayNext: Boolean get() = id.startsWith(PLAY_NEXT_PREFIX)
+
+    companion object {
+        // Local session snapshots persist the entry ID verbatim, including how it was queued.
+        private const val PLAY_NEXT_PREFIX = "next:"
+
+        fun playNext(id: String, track: Track) = QueueItem(PLAY_NEXT_PREFIX + id, track)
+    }
+}
 
 data class PlaybackQueue(
     val items: List<QueueItem> = emptyList(),

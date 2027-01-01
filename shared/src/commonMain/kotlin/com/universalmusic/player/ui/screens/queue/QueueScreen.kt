@@ -71,6 +71,7 @@ fun QueueScreen(
 private fun QueueEdit.message() = when (this) {
     is QueueEdit.Removed -> "Removed $title"
     is QueueEdit.ClearedUpcoming -> "Cleared ${countNoun(count, "upcoming song", "upcoming songs")}"
+    is QueueEdit.SmartShuffled -> "Reordered ${countNoun(count, "song", "songs")} by sound"
     is QueueEdit.Cleared -> "Queue cleared"
 }
 
@@ -92,7 +93,7 @@ internal fun QueueContent(
     var confirmClear by remember(visible) { mutableStateOf(false) }
     var savePlaylist by remember(visible) { mutableStateOf(false) }
     var saveMessage by remember(visible) { mutableStateOf<String?>(null) }
-    // Show new edits only. The session owns Undo, including across radio and shuffle updates.
+    // Removal notices are transient. An order change stays undoable when Queue is reopened.
     val previousEdit = remember(presenter, visible) { presenter.undoableEdit.value }
     val undo by presenter.undoableEdit.collectAsState()
     val tide = com.universalmusic.player.ui.theme.isTidelight()
@@ -107,6 +108,17 @@ internal fun QueueContent(
                 Text("Queue", style = if (tide) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineMedium)
                 if (queue.shuffle) {
                     AccentBadge("Shuffle order", Accents.shuffle, icon = Icons.Default.Shuffle)
+                }
+            }
+            if (visible && station == null && state.radio == null && undo !is QueueEdit.SmartShuffled) {
+                val plan by presenter.smartShufflePlan.collectAsState(null)
+                plan?.takeIf { it.expected === queue }?.let { edit ->
+                    TextButton(onClick = { presenter.smartShuffle(edit) }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Smart shuffle")
+                            Text("${edit.analysed} of ${edit.considered} analysed", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close queue") }
@@ -140,7 +152,7 @@ internal fun QueueContent(
                 saveMessage = presenter.save(it)
             }
         }
-        undo?.takeUnless { it === previousEdit }?.message()?.let { message ->
+        undo?.takeUnless { it === previousEdit && it !is QueueEdit.SmartShuffled }?.message()?.let { message ->
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

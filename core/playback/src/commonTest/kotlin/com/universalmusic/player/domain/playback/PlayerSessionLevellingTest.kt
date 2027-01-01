@@ -26,7 +26,7 @@ class PlayerSessionLevellingTest {
         override fun prepareNext(next: PreparedPlayback?) { this.next = next }
         override suspend fun play(handle: PlaybackHandle, quality: AudioQuality?, playGeneration: Long) {
             state.value = EngineState(EngineStatus.PLAYING, playGeneration = playGeneration,
-                levelling = if (levelling) TAGGED else Levelling.Off)
+                outputFormat = OUTPUT, levelling = if (levelling) TAGGED else Levelling.Off)
         }
         fun switchToUntagged() {
             val prepared = requireNotNull(next)
@@ -52,10 +52,12 @@ class PlayerSessionLevellingTest {
         session.play(listOf(local("A"), local("B")))
         runCurrent()
         assertEquals(TAGGED, session.nowPlaying.value.levelling)
+        assertEquals(OUTPUT, session.nowPlaying.value.outputFormat)
         engine.switchToUntagged()
         runCurrent()
         assertEquals("B", session.nowPlaying.value.track?.title)
         assertEquals(Levelling.Untagged, session.nowPlaying.value.levelling)
+        assertNull(session.nowPlaying.value.outputFormat)
     }
 
     @Test fun theSettingReachesTheEngineAndTheTrackPlayingNow() = runTest {
@@ -80,6 +82,7 @@ class PlayerSessionLevellingTest {
         runCurrent()
         assertEquals("A", session.nowPlaying.value.track?.title)
         assertNull(session.nowPlaying.value.levelling)
+        assertNull(session.nowPlaying.value.outputFormat)
     }
 
     @Test fun theEqualizerSettingAndAnEditReachTheEngine() = runTest {
@@ -97,6 +100,7 @@ class PlayerSessionLevellingTest {
     }
 
     private companion object {
+        val OUTPUT = AudioOutputFormat("mpv", 48_000, "float", 2)
         val TAGGED = Levelling.Applied(-6.0)
     }
 }

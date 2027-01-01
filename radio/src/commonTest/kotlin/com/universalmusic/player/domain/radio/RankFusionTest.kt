@@ -51,6 +51,19 @@ class RankFusionTest {
     }
 
     @Test
+    fun aReusedIsrcStillJoinsAlternateCreditsWithinEachVersion() {
+        val code = "JPAB01234567"
+        val songs = fuse(
+            RadioLane.SPOTIFY to listOf(suggested("Yoru (Nightcore)", "A", isrc = code)),
+            RadioLane.YOUTUBE to listOf(suggested("夜", "A", isrc = code)),
+            RadioLane.DEEZER to listOf(suggested("Yoru", "B", isrc = code)),
+        )
+        assertEquals(2, songs.size)
+        val studio = songs.single { it.shares.size == 2 }
+        assertEquals(setOf(RadioLane.YOUTUBE, RadioLane.DEEZER), studio.shares.keys.map { it.lane }.toSet())
+    }
+
+    @Test
     fun theFurtherSongsOfOneArtistCountLess() {
         val songs = fuse(RadioLane.YOUTUBE to (1..3).map { suggested("Same $it", "One") } + suggested("Else", "Two"))
         assertEquals("Else", songs[1].candidate.title)

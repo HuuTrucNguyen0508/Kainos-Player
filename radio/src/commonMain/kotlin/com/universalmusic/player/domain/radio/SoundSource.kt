@@ -32,7 +32,7 @@ class SoundSource(private val library: suspend () -> RadioLibrary) : OwnMusicSou
  * Distances between analysed files. Every measure is divided by its spread in this library, so one
  * counted in decibels does not drown one counted in onsets per second.
  */
-internal class SoundSpace private constructor(private val points: List<Pair<Track, TrackFeatures>>) {
+internal class SoundSpace(private val points: List<Pair<Track, TrackFeatures>>) {
     private val bandCount = points.maxOfOrNull { it.second.bands.size } ?: 0
     private val bandSpread = DoubleArray(bandCount) { band -> spread { it.bands.getOrNull(band) } }
     private val energySpread = spread { it.energyDb }

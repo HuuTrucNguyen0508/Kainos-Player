@@ -18,6 +18,7 @@ import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.ResolvedPlayback
 import com.universalmusic.player.domain.model.Track
 import com.universalmusic.player.domain.queue.QueueController
+import com.universalmusic.player.domain.queue.QueueEdit
 import com.universalmusic.player.domain.radio.RadioSpec
 import com.universalmusic.player.platform.PlaybackTrace
 import com.universalmusic.player.platform.currentTimeMillis
@@ -274,6 +275,7 @@ class PlayerSession(
                 },
                 syncWarning = engineState.syncWarning,
                 levelling = engineState.levelling,
+                outputFormat = engineState.activeOutput,
             )
         }
         if (playing) {
@@ -338,6 +340,7 @@ class PlayerSession(
             val ended = ending.left(_nowPlaying.value.queueItemId, EndReason.FINISHED)
             _nowPlaying.update { it.copy(track = resolved.track, queueItemId = item.id,
                 resolved = resolved, positionMs = engineState.positionMs, durationMs = engineState.durationMs,
+                outputFormat = engineState.activeOutput,
                 isPlaying = engineState.status == EngineStatus.PLAYING, buffering = false,
                 error = null, fallback = null, favorite = isFavorite(item.track.canonicalId), ended = ended) }
             if (engineState.status == EngineStatus.PLAYING) ending.heard()
@@ -609,7 +612,7 @@ class PlayerSession(
         playJob = null
         pendingResumePositionMs = position
         engine.stop()
-        _nowPlaying.update { it.copy(isPlaying = false, buffering = false, positionMs = position, levelling = null) }
+        _nowPlaying.update { it.copy(isPlaying = false, buffering = false, positionMs = position, levelling = null, outputFormat = null) }
         ledger.record(ListeningChange.USER_PAUSE, playing = false)
     }
 
@@ -631,6 +634,11 @@ class PlayerSession(
 
     /** Remove everything after the current track; the track keeps playing and undo restores the rest. */
     fun clearUpcoming() = onSession { editQueue { clearUpcoming() } }
+
+    fun smartShuffle(expected: PlaybackQueue, upcomingIds: List<String>) = onSession {
+        if (refiller.continuation != null) return@onSession
+        editQueue { smartShuffle(expected, upcomingIds) }
+    }
 
     /** Stop the radio continuing the queue; the queued tracks stay and play out. */
     fun stopRadio() = onSession {
@@ -664,8 +672,11 @@ class PlayerSession(
     }
 
     fun undoQueueEdit(): Boolean {
-        if (!queue.canUndo()) return false
-        onSession { undoQueueEditNow() }
+        val edit = undoableQueueEdit.value ?: return false
+        onSession {
+            if (undoableQueueEdit.value !== edit) return@onSession
+            if (edit is QueueEdit.SmartShuffled) editQueue { undo() } else undoQueueEditNow()
+        }
         return true
     }
 
@@ -749,6 +760,7 @@ class PlayerSession(
         queue.edit()
         if (queue.queue.value === before) return
         placed?.let { refiller.release(it.id) }
+        prefetcher.onQueueChanged()
         ledger.record(ListeningChange.LOCAL_INTENT)
     }
 
@@ -785,7 +797,7 @@ class PlayerSession(
             playJob?.cancel()
             playJob = null
             engine.stop()
-            _nowPlaying.update { it.copy(buffering = false, isPlaying = false, levelling = null) }
+            _nowPlaying.update { it.copy(buffering = false, isPlaying = false, levelling = null, outputFormat = null) }
             ledger.record(change, playing = false)
             return
         }
@@ -1044,6 +1056,7 @@ class PlayerSession(
                 positionMs = position,
                 error = null,
                 levelling = null,
+                outputFormat = null,
                 ended = ended,
             )
         }
@@ -1161,7 +1174,7 @@ class PlayerSession(
         stoppedAwaitingBatch = awaitingBatch
         val ended = ending.left(_nowPlaying.value.queueItemId, reason)
         _nowPlaying.update {
-            it.copy(isPlaying = false, buffering = false, positionMs = 0, error = null, levelling = null, ended = ended)
+            it.copy(isPlaying = false, buffering = false, positionMs = 0, error = null, levelling = null, outputFormat = null, ended = ended)
         }
         ledger.record(change)
     }
@@ -1219,6 +1232,7 @@ class PlayerSession(
                 favorite = isFavorite(item.track.canonicalId),
                 syncWarning = null,
                 levelling = null,
+                outputFormat = null,
                 ended = ending.last,
             )
         }

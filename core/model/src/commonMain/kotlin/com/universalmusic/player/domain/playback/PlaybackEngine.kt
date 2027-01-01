@@ -13,6 +13,14 @@ enum class EngineStatus {
     FAILED,
 }
 
+/** The format reported by the playback engine. A device or system mixer can convert it again. */
+data class AudioOutputFormat(
+    val engine: String,
+    val sampleRateHz: Int?,
+    val format: String?,
+    val channels: Int?,
+)
+
 data class EngineState(
     val status: EngineStatus = EngineStatus.IDLE,
     val positionMs: Long = 0,
@@ -29,6 +37,7 @@ data class EngineState(
     val previousGeneration: Long? = null,
     /** Null when levelling does not apply, such as Spotify or before a track has started. */
     val levelling: Levelling? = null,
+    val outputFormat: AudioOutputFormat? = null,
 )
 
 interface PlaybackEngine {

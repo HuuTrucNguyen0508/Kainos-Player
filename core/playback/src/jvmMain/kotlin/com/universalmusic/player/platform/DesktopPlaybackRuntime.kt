@@ -1,8 +1,13 @@
 package com.universalmusic.player.platform
 
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.ReplayGain
 import com.universalmusic.player.domain.playback.VolumeLevelling
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.StandardProtocolFamily
@@ -14,6 +19,16 @@ import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+
+internal fun mpvOutputFormat(data: JsonElement?): AudioOutputFormat? {
+    val params = data as? JsonObject ?: return null
+    fun positiveInt(key: String) = (params[key] as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }
+    val rate = positiveInt("samplerate")
+    val channels = positiveInt("channel-count")
+    val format = (params["format"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.ifEmpty { null }
+    if (rate == null && format == null && channels == null) return null
+    return AudioOutputFormat("mpv", rate, format, channels)
+}
 
 internal interface MpvEventStream : AutoCloseable {
     fun readLine(): String?
@@ -80,8 +95,12 @@ internal object SystemDesktopPlaybackRuntime : DesktopPlaybackRuntime {
     }.getOrNull()
 
     override fun openEvents(socket: Path): MpvEventStream {
-        val channel = SocketChannel.open(StandardProtocolFamily.UNIX)
-        channel.connect(UnixDomainSocketAddress.of(socket))
+        val channel = SocketChannel.open(UnixDomainSocketAddress.of(socket))
+        // Observations belong to this connection. The one-shot command socket closes after each reply.
+        runCatching {
+            val request = """{"command":["observe_property",1,"audio-out-params"]}""" + "\n"
+            java.nio.channels.Channels.newOutputStream(channel).write(request.toByteArray())
+        }
         val reader = java.nio.channels.Channels.newInputStream(channel).bufferedReader()
         return object : MpvEventStream {
             override fun readLine(): String? = reader.readLine()

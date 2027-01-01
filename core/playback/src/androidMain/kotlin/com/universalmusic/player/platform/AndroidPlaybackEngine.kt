@@ -11,6 +11,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.ProviderId
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.EngineState
 import com.universalmusic.player.domain.playback.EngineStatus
 import com.universalmusic.player.domain.playback.holdCause
@@ -146,6 +147,7 @@ class AndroidPlaybackEngine internal constructor(
             }
             _state.update { current -> current.copy(
                 status = status,
+                outputFormat = current.outputFormat.takeUnless { status == EngineStatus.ENDED },
                 durationMs = player.duration.takeIf { it > 0 },
                 positionMs = player.currentPosition,
                 error = null,
@@ -170,7 +172,10 @@ class AndroidPlaybackEngine internal constructor(
                 player.playbackState == Player.STATE_BUFFERING -> if (player.playWhenReady) EngineStatus.BUFFERING else EngineStatus.PAUSED
                 else -> EngineStatus.PAUSED
             }
-            _state.update { current -> current.copy(status = status, error = null) }
+            _state.update { current -> current.copy(
+                status = status, error = null,
+                outputFormat = current.outputFormat.takeUnless { status == EngineStatus.ENDED },
+            ) }
             if (isPlaying) startTicker() else ticker?.cancel()
         }
 
@@ -199,7 +204,7 @@ class AndroidPlaybackEngine internal constructor(
                     // and end the outgoing track so the session starts the one it chose instead.
                     trace("crossed into a cancelled successor -> ENDED + pause")
                     ticker?.cancel()
-                    _state.update { it.copy(status = EngineStatus.ENDED) }
+                    _state.update { it.copy(status = EngineStatus.ENDED, outputFormat = null) }
                     launchMediaCommand { it.pause() }
                 }
             }
@@ -211,6 +216,7 @@ class AndroidPlaybackEngine internal constructor(
             ticker?.cancel()
             _state.update { current -> current.copy(
                 status = EngineStatus.FAILED,
+                outputFormat = null,
                 error = error.message ?: error.errorCodeName,
             ) }
         }
@@ -284,12 +290,17 @@ class AndroidPlaybackEngine internal constructor(
 
     override fun queueNextSpotify(trackId: String?) = spotify.queueNext(trackId)
 
+    private fun playbackItem(item: MediaItem, url: String): MediaItem {
+        val levelled = item.withItemLevel(loudness, url)
+        return AndroidMediaControls.forwardingPlayer?.audioOutput?.tag(levelled) ?: levelled
+    }
+
     private fun syncSuccessor(player: Player) {
         if (activeBackend != ActiveBackend.MEDIA3) return
         successor.sync(
             player,
             activePlayGeneration,
-            decorate = { item, url -> item.withItemLevel(loudness, url) },
+            decorate = ::playbackItem,
             track = AndroidMediaControls::queuedTrack,
         )
     }
@@ -315,6 +326,7 @@ class AndroidPlaybackEngine internal constructor(
             seamlessItemId = prepared.itemId,
             previousGeneration = previous,
             levelling = AndroidMediaControls.forwardingPlayer?.levelling,
+            outputFormat = _state.value.outputFormat,
         )
         if (player.isPlaying) startTicker() else ticker?.cancel()
         launchMediaCommand(successor::dropPlayed)
@@ -335,6 +347,7 @@ class AndroidPlaybackEngine internal constructor(
                 if (activePlayGeneration != playGeneration) it
                 else it.copy(
                     status = EngineStatus.FAILED,
+                    outputFormat = null,
                     error = (hold ?: failure).message,
                     failureHoldsEntry = hold != null,
                     playGeneration = playGeneration,
@@ -358,6 +371,7 @@ class AndroidPlaybackEngine internal constructor(
                     spotifyFocus.release()
                     AndroidMediaControls.forwardingPlayer?.useSpotifyAudioFocus(false)
                     AndroidMediaControls.forwardingPlayer?.let { forwarding ->
+                        forwarding.audioOutput.begin(::publishMedia3Output)
                         forwarding.onLevellingChanged = ::publishMedia3Levelling
                         forwarding.setLevelling(levellingEnabled)
                         forwarding.setEqualizerLookup(equalizer)
@@ -373,13 +387,8 @@ class AndroidPlaybackEngine internal constructor(
                         "controller setMediaItem+prepare+play track='${track?.title}' " +
                             "(before: state=${playbackStateName(player.playbackState)} items=${player.mediaItemCount})",
                     )
-                    player.setMediaItem(
-                        mediaItemForUrl(
-                            url = handle.url,
-                            track = track,
-                            durationMs = track?.durationMs,
-                        ).withItemLevel(loudness, handle.url),
-                    )
+                    val item = mediaItemForUrl(handle.url, track, track?.durationMs)
+                    player.setMediaItem(playbackItem(item, handle.url))
                     player.prepare()
                     player.play()
                     media3PlayRequestedAt = System.currentTimeMillis()
@@ -688,6 +697,14 @@ class AndroidPlaybackEngine internal constructor(
         _state.update { it.copy(levelling = levelling) }
     }
 
+    private fun publishMedia3Output(output: AudioOutputFormat?) {
+        _state.update { current ->
+            if (activeBackend != ActiveBackend.MEDIA3 || current.playGeneration != activePlayGeneration ||
+                current.status == EngineStatus.ENDED || current.status == EngineStatus.FAILED
+            ) current else current.copy(outputFormat = output)
+        }
+    }
+
     private var volumeJob: Job? = null
     override fun setVolume(volume: Float) {
         volumeJob?.cancel()
@@ -751,6 +768,7 @@ class AndroidPlaybackEngine internal constructor(
             ticker?.cancel()
             _state.update { current -> current.copy(
                 status = EngineStatus.FAILED,
+                outputFormat = null,
                 error = failure.message ?: "Playback service command failed",
             ) }
         }

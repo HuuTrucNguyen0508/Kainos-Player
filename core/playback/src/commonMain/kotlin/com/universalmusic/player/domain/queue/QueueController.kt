@@ -1,6 +1,7 @@
 package com.universalmusic.player.domain.queue
 
 import com.universalmusic.player.domain.model.PlaybackQueue
+import com.universalmusic.player.domain.model.SMART_SHUFFLE_WINDOW
 import com.universalmusic.player.domain.model.QueueItem
 import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.Track
@@ -15,6 +16,7 @@ sealed interface QueueEdit {
     class Removed(val title: String) : QueueEdit
     class ClearedUpcoming(val count: Int) : QueueEdit
     class Cleared : QueueEdit
+    class SmartShuffled(val count: Int) : QueueEdit
 }
 
 class QueueController(
@@ -39,11 +41,14 @@ class QueueController(
 
     fun canUndo(): Boolean = lastEdit.value != null
 
-    /** Restore the queue from before the last remove or clear. Returns false when nothing is stored. */
+    /** Undo an order change without rolling back metadata or repeat changes made since. */
     fun undo(): Boolean {
         val snapshot = undoSnapshot ?: return false
+        val orderOnly = lastEdit.value is QueueEdit.SmartShuffled
         discardUndo()
-        _queue.value = snapshot
+        _queue.value = if (orderOnly) {
+            _queue.value.copy(shuffle = snapshot.shuffle, shuffleOrder = snapshot.shuffleOrder)
+        } else snapshot
         return true
     }
 
@@ -91,6 +96,7 @@ class QueueController(
     /** Append tracks at the tail without changing the current index (autoplay continuation); returns the new entries. */
     fun appendTracks(tracks: List<Track>): List<QueueItem> {
         if (tracks.isEmpty()) return emptyList()
+        if (lastEdit.value is QueueEdit.SmartShuffled) discardUndo()
         val newItems = tracks.map { QueueItem(idFactory(), it) }
         _queue.value = withAppendedTracks(_queue.value, newItems)
         // A radio response is not a user edit. Undo must keep the returned entries, since the
@@ -158,7 +164,7 @@ class QueueController(
     fun playNext(track: Track) {
         discardUndo()
         _queue.update { current ->
-            val newItem = QueueItem(idFactory(), track)
+            val newItem = QueueItem.playNext(idFactory(), track)
             val insertAt = (current.currentIndex + 1).coerceAtMost(current.items.size)
             val items = current.items.toMutableList().also { it.add(insertAt, newItem) }
             // On an empty queue the new track becomes the current entry instead of history.
@@ -313,6 +319,30 @@ class QueueController(
         )
     }
 
+    /** Apply a plan for the exact queue it was computed from, leaving storage and history intact. */
+    fun smartShuffle(expected: PlaybackQueue, upcomingIds: List<String>) {
+        val current = _queue.value
+        if (current !== expected) return
+        val order = current.playbackOrder().toMutableList()
+        val start = order.indexOf(current.currentIndex) + 1
+        if (start == 0 || upcomingIds.size != order.size - start) return
+
+        val window = order.subList(start, minOf(start + SMART_SHUFFLE_WINDOW, order.size))
+        val remaining = window.associateByTo(mutableMapOf()) { current.items[it].id }
+        var moved = 0
+        upcomingIds.forEachIndexed { offset, id ->
+            val previous = current.items[order[start + offset]]
+            if (previous.id != id) {
+                if (offset >= window.size || previous.isPlayNext) return
+                moved++
+            }
+            if (offset < window.size) order[start + offset] = remaining.remove(id) ?: return
+        }
+        if (moved == 0) return
+        saveUndo(current, QueueEdit.SmartShuffled(moved))
+        _queue.value = current.copy(shuffle = true, shuffleOrder = order)
+    }
+
     fun setShuffle(enabled: Boolean) {
         if (enabled || _queue.value.shuffle) discardUndo()
         _queue.update { current ->
@@ -369,6 +399,7 @@ class QueueController(
     fun jumpTo(index: Int, reshuffle: Boolean = false) {
         _queue.update { current ->
             if (index !in current.items.indices) return@update current
+            if (index != current.currentIndex && lastEdit.value is QueueEdit.SmartShuffled) discardUndo()
             if (reshuffle && current.shuffle) {
                 discardUndo()
                 current.copy(

@@ -3,6 +3,7 @@ package com.universalmusic.player.platform
 import com.universalmusic.player.domain.model.AudioQuality
 import com.universalmusic.player.domain.model.PlaybackHandle
 import com.universalmusic.player.domain.model.QualityTier
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.EngineStatus
 import com.universalmusic.player.domain.playback.EqCurve
 import com.universalmusic.player.domain.playback.EqualizerLookup
@@ -12,6 +13,7 @@ import com.universalmusic.player.domain.model.ProviderId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -34,6 +36,64 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DesktopPlaybackEngineTest {
+    @Test fun streamReportsOnlyLiveMpvOutputAndSurvivesObserverLoss() = runBlocking {
+        val runtime = FakeDesktopPlaybackRuntime().apply { supportsEvents = true }
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime)
+        fun change(data: String) = """{"event":"property-change","name":"audio-out-params","data":$data}"""
+        val stereo = change("""{"samplerate":48000,"format":"float","channel-count":2}""")
+        try {
+            engine.play(PlaybackHandle.Url("https://example.test/stream", durationMs = 60_000), null, 2)
+            val events = runtime.events
+            assertNull(engine.state.value.outputFormat)
+            events.put(stereo)
+            withTimeout(2_000) { engine.state.first { it.outputFormat == AudioOutputFormat("mpv", 48000, "float", 2) } }
+            events.put(change("""{"samplerate":0,"format":"s16","channel-count":-1}"""))
+            withTimeout(2_000) { engine.state.first { it.outputFormat == AudioOutputFormat("mpv", null, "s16", null) } }
+            events.put("""{"event":"property-change","name":"audio-out-params"}""")
+            withTimeout(2_000) { engine.state.first { it.outputFormat == null } }
+            events.put(stereo)
+            withTimeout(2_000) { engine.state.first { it.outputFormat != null } }
+            events.put("closed")
+            val state = withTimeout(2_000) { engine.state.first { it.outputFormat == null } }
+            assertEquals(EngineStatus.PLAYING, state.status)
+            assertEquals(2, state.playGeneration)
+        } finally { engine.stop(); runtime.destroyAll() }
+    }
+
+    @Test fun replacingMpvWithSpotifyClearsOutputAndIgnoresALateReport() = runBlocking {
+        val backend = FakeDesktopPlaybackRuntime().apply { supportsEvents = true }
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val report = """{"event":"property-change","name":"audio-out-params","data":{"samplerate":96000}}"""
+        val runtime = object : DesktopPlaybackRuntime by backend {
+            override fun openEvents(socket: Path) = object : MpvEventStream {
+                private var reads = 0
+
+                // Simulate a buffered event that completes its read after the socket was closed.
+                override fun readLine(): String? = when (reads++) {
+                    0 -> report
+                    1 -> if (release.await(5, TimeUnit.SECONDS)) report else null
+                    else -> null
+                }
+
+                override fun close() {
+                    if (release.count == 0L) finished.countDown()
+                }
+            }
+        }
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime)
+        try {
+            engine.play(PlaybackHandle.Url("/song.flac"), null, 5)
+            withTimeout(2_000) { engine.state.first { it.outputFormat == AudioOutputFormat("mpv", 96000, null, null) } }
+            engine.play(PlaybackHandle.ProviderPlayback(ProviderId.SPOTIFY, "song", 60_000), null, 6)
+            assertNull(engine.state.value.outputFormat)
+            release.countDown()
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+            assertEquals(6, engine.state.value.playGeneration)
+            assertNull(engine.state.value.outputFormat)
+        } finally { release.countDown(); engine.stop(); backend.destroyAll() }
+    }
+
     @Test fun seekDiscardsTheFirstOfTwoSuccessorProbes() = runBlocking {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -396,7 +456,8 @@ class DesktopPlaybackEngineTest {
             engine.configureGapless(true)
             engine.play(PlaybackHandle.Url("/first.flac"), null, 10)
             runtime.events.put("""{"event":"file-loaded"}""")
-            delay(50)
+            runtime.events.put("""{"event":"property-change","name":"audio-out-params","data":{"format":"floatp"}}""")
+            withTimeout(2_000) { engine.state.first { it.outputFormat?.format == "floatp" } }
             engine.prepareNext(com.universalmusic.player.domain.playback.PreparedPlayback(
                 "second", PlaybackHandle.Url("/second.flac"), null, 10))
             withTimeout(2_000) { while (runtime.sentIpc.none { it.contains("append") }) delay(10) }
@@ -411,6 +472,7 @@ class DesktopPlaybackEngineTest {
             outputCrossed.set(true)
             withTimeout(2_000) { while (engine.state.value.playGeneration != 11L) delay(10) }
             assertEquals("second", engine.state.value.seamlessItemId)
+            assertEquals("floatp", engine.state.value.outputFormat?.format)
             assertEquals(0, engine.state.value.positionMs)
             assertEquals(60_000, engine.state.value.durationMs)
             assertEquals(1, runtime.commands.size)
@@ -421,6 +483,7 @@ class DesktopPlaybackEngineTest {
                 engine.seekTo(12_000)
                 assertTrue(replacementProbe.entered.await(2, TimeUnit.SECONDS))
                 assertEquals(EngineStatus.BUFFERING, engine.state.value.status)
+                assertNull(engine.state.value.outputFormat)
                 engine.resume()
                 engine.setVolume(0.4f)
             } finally {

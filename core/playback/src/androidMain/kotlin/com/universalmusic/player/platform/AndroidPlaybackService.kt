@@ -14,6 +14,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -28,6 +29,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.universalmusic.player.domain.model.RepeatMode
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import java.io.File
 import java.io.IOException
 
@@ -167,6 +169,9 @@ class AndroidPlaybackService : MediaSessionService() {
             eventTime: AnalyticsListener.EventTime,
             audioTrackConfig: AudioSink.AudioTrackConfig,
         ) {
+            val item = eventTime.windowIndex.takeIf { it in 0 until eventTime.timeline.windowCount }
+                ?.let { eventTime.timeline.getWindow(it, Timeline.Window()).mediaItem }
+            forwardingPlayer?.audioOutput?.initialized(item, audioTrackConfig)
             trace(
                 "audio track init sampleRate=${audioTrackConfig.sampleRate} " +
                     "encoding=${audioTrackConfig.encoding} offload=${audioTrackConfig.offload}",
@@ -177,6 +182,7 @@ class AndroidPlaybackService : MediaSessionService() {
             eventTime: AnalyticsListener.EventTime,
             audioTrackConfig: AudioSink.AudioTrackConfig,
         ) {
+            forwardingPlayer?.audioOutput?.released()
             trace("audio track released")
         }
 
@@ -278,6 +284,7 @@ class AndroidPlaybackService : MediaSessionService() {
             TAG,
             "onDestroy session=${mediaSession != null} player=${forwardingPlayer != null}",
         )
+        forwardingPlayer?.audioOutput?.close()
         AndroidMediaControls.attachPlayer(null)
         AndroidMediaControls.attachButtonStateListener(null)
         audioEffectSession?.close()
@@ -392,5 +399,62 @@ class AndroidPlaybackService : MediaSessionService() {
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+}
+
+/** Main thread. An explicit play replaces the output attempt. Gapless items can share one AudioTrack. */
+internal class AudioTrackOutput {
+    private var attempt = 0L
+    private var liveTracks = 0
+    private var onChanged: ((AudioOutputFormat?) -> Unit)? = null
+
+    fun begin(onChanged: (AudioOutputFormat?) -> Unit) {
+        attempt++
+        this.onChanged = onChanged
+    }
+
+    // Request metadata survives MediaController IPC and the island's metadata replacements.
+    fun tag(item: MediaItem): MediaItem {
+        val request = item.requestMetadata
+        val extras = Bundle(request.extras ?: Bundle.EMPTY).apply { putLong(ATTEMPT, attempt) }
+        return item.buildUpon().setRequestMetadata(request.buildUpon().setExtras(extras).build()).build()
+    }
+
+    fun initialized(item: MediaItem?, config: AudioSink.AudioTrackConfig) {
+        liveTracks++
+        val source = item?.requestMetadata?.extras?.getLong(ATTEMPT)
+        if (source == null || source == 0L) {
+            onChanged?.invoke(null)
+            return
+        }
+        if (source != attempt) return
+        val rate = config.sampleRate.takeIf { it > 0 }
+        // The lowest two bits are reserved. CHANNEL_OUT_DEFAULT is not a mono speaker mask.
+        val channels = config.channelConfig.takeIf { it > 0 && (it and 3) == 0 }?.countOneBits()
+        val format = when (config.encoding) {
+            C.ENCODING_PCM_8BIT -> "8-bit PCM"
+            C.ENCODING_PCM_16BIT -> "16-bit PCM"
+            C.ENCODING_PCM_24BIT -> "24-bit PCM"
+            C.ENCODING_PCM_32BIT -> "32-bit PCM"
+            C.ENCODING_PCM_FLOAT -> "32-bit float PCM"
+            else -> null
+        }
+        val output = if (rate == null && format == null && channels == null) null
+            else AudioOutputFormat("AudioTrack", rate, format, channels)
+        onChanged?.invoke(output)
+    }
+
+    fun released() {
+        // Media3 releases asynchronously. The replacement can initialize before the old release arrives.
+        if (liveTracks > 0 && --liveTracks == 0) onChanged?.invoke(null)
+    }
+
+    fun close() {
+        onChanged?.invoke(null)
+        onChanged = null
+    }
+
+    private companion object {
+        const val ATTEMPT = "kainos.audioOutput.attempt"
     }
 }

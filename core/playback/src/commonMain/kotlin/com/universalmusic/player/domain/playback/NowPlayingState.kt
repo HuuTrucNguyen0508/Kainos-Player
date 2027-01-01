@@ -21,4 +21,11 @@ data class NowPlayingState(
     val levelling: Levelling? = null,
     /** Why the listen before this state ended; null until an entry that was heard has been left. */
     val ended: ListenEnd? = null,
+    val outputFormat: AudioOutputFormat? = null,
 )
+
+internal val EngineState.activeOutput: AudioOutputFormat?
+    get() = when (status) {
+        EngineStatus.PLAYING, EngineStatus.PAUSED, EngineStatus.BUFFERING -> outputFormat
+        EngineStatus.IDLE, EngineStatus.ENDED, EngineStatus.FAILED -> null
+    }

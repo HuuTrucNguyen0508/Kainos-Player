@@ -17,6 +17,7 @@ import com.universalmusic.player.domain.model.QualityTier
 import com.universalmusic.player.domain.model.RepeatMode
 import com.universalmusic.player.domain.model.ResolvedPlayback
 import com.universalmusic.player.domain.model.Track
+import com.universalmusic.player.domain.playback.AudioOutputFormat
 import com.universalmusic.player.domain.playback.GainSource
 import com.universalmusic.player.domain.playback.Levelling
 import com.universalmusic.player.domain.playback.NowPlayingState
@@ -154,6 +155,14 @@ class NowPlayingPresenterTest {
         )
         assertEquals("Lossless · FLAC · 24-bit · 96 kHz", presenter.state.value.qualityLabel)
         assertEquals("Playing from local file", presenter.state.value.actualSourceLabel)
+        assertEquals("Output format unavailable", presenter.state.value.detailLines.last())
+        now.value = now.value.copy(outputFormat = AudioOutputFormat("mpv", 48_000, "float", 2))
+        assertEquals("mpv output · float · 48 kHz · Stereo", presenter.state.value.detailLines.last())
+        assertEquals("Lossless · FLAC · 24-bit · 96 kHz", presenter.state.value.qualityLabel)
+        now.value = now.value.copy(outputFormat = AudioOutputFormat("AudioTrack", 44_100, null, null))
+        assertEquals("AudioTrack output · 44.1 kHz", presenter.state.value.detailLines.last())
+        now.value = now.value.copy(resolved = ResolvedPlayback(song, song.sources.first(), emptyList(), "Spotify"))
+        assertEquals("Spotify Connect does not report the output format", presenter.state.value.detailLines.last())
         assertEquals(RepeatMode.OFF, presenter.state.value.queue.repeat)
         assertFalse(presenter.state.value.shuffle.on)
     }
