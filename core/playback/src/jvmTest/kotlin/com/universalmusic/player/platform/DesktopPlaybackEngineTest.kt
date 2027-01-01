@@ -60,19 +60,38 @@ class DesktopPlaybackEngineTest {
         } finally { engine.stop(); runtime.destroyAll() }
     }
 
-    @Test fun replacingMpvWithSpotifyClearsOutput() = runBlocking {
-        val runtime = FakeDesktopPlaybackRuntime().apply { supportsEvents = true }
-        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime)
+    @Test fun replacingMpvWithSpotifyClearsOutputAndIgnoresALateReport() = runBlocking {
+        val backend = FakeDesktopPlaybackRuntime().apply { supportsEvents = true }
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
         val report = """{"event":"property-change","name":"audio-out-params","data":{"samplerate":96000}}"""
+        val runtime = object : DesktopPlaybackRuntime by backend {
+            override fun openEvents(socket: Path) = object : MpvEventStream {
+                private var reads = 0
+
+                // Simulate a buffered event that completes its read after the socket was closed.
+                override fun readLine(): String? = when (reads++) {
+                    0 -> report
+                    1 -> if (release.await(5, TimeUnit.SECONDS)) report else null
+                    else -> null
+                }
+
+                override fun close() {
+                    if (release.count == 0L) finished.countDown()
+                }
+            }
+        }
+        val engine = DesktopPlaybackEngine(spotifyStarter = {}, runtime = runtime)
         try {
             engine.play(PlaybackHandle.Url("/song.flac"), null, 5)
-            val old = runtime.events
-            old.put(report)
             withTimeout(2_000) { engine.state.first { it.outputFormat == AudioOutputFormat("mpv", 96000, null, null) } }
             engine.play(PlaybackHandle.ProviderPlayback(ProviderId.SPOTIFY, "song", 60_000), null, 6)
+            assertNull(engine.state.value.outputFormat)
+            release.countDown()
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
             assertEquals(6, engine.state.value.playGeneration)
             assertNull(engine.state.value.outputFormat)
-        } finally { engine.stop(); runtime.destroyAll() }
+        } finally { release.countDown(); engine.stop(); backend.destroyAll() }
     }
 
     @Test fun seekDiscardsTheFirstOfTwoSuccessorProbes() = runBlocking {
