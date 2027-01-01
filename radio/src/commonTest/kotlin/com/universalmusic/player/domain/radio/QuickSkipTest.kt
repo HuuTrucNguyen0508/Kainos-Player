@@ -62,6 +62,21 @@ class QuickSkipTest {
     }
 
     @Test
+    fun aFreshThirdSeedBeatsARestingSongEvenWhenLookupConfirmsTheSkip() = runTest {
+        val other = song("spotify:second", "Second", "Second Artist")
+        val third = song("spotify:third", "Third", "Third Artist")
+        for (candidate in listOf(studio, studio.copy(durationMs = null))) {
+            val station = radio(
+                stationOf(seedSong, other, third, dials = RadioDials(RadioFamiliarity.NEW)),
+                sources = listOf(Lane(RadioLane.DEEZER) { listOf(if (it.canonicalId == third.canonicalId) fresh else candidate) }),
+                finders = listOf(RadioTrackFinder { song("spotify:" + it.title, it.title, it.artists.first(), LENGTH) }),
+                library = library,
+            )
+            assertEquals(listOf("spotify:Beacon"), station.nextBatch(queueOf(seedSong)).map { it.canonicalId })
+        }
+    }
+
+    @Test
     fun theOnlyPlayableRecordingCanStillPlay() = runTest {
         assertEquals(setOf("spotify:Orbit"), picks(finder = Shop { it.title == "Orbit" }))
     }

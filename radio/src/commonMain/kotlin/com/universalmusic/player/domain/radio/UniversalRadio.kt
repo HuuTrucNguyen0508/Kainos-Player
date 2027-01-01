@@ -134,11 +134,13 @@ class UniversalRadio(
                 seeds += passing.first()
                 pool = poolFrom(seeds)
             }
-            val chosen = pick(pool)
             val unasked = (originals + liked + passing).filter { it !in seeds }
-            if (chosen.isNotEmpty() || unasked.isEmpty()) return chosen
-            // Only a station that has asked about all of its seeds may call itself finished.
-            return pick(poolFrom(seeds + unasked))
+            // Try the remaining seeds before bringing back a song the listener just skipped.
+            val first = if (recentSkips != null && unasked.isNotEmpty()) pool.filterNot { it.resting } else pool
+            val chosen = pick(first)
+            if (chosen.isNotEmpty()) return chosen
+            val remaining = if (unasked.isEmpty()) emptyList() else pick(poolFrom(seeds + unasked))
+            return remaining.ifEmpty { listOfNotNull(lastResortAfterLookup) }
         }
 
         /**
@@ -209,7 +211,7 @@ class UniversalRadio(
             if (!done) incomplete = true
             // Out of requests with nothing to show for it: a song that needs none still beats silence.
             if (!done && chosen.isEmpty()) fill(chosen, pool.filter { lookups.ready(it.song).isNotEmpty() }, lookUp = false)
-            return chosen.ifEmpty { listOfNotNull(lastResortAfterLookup) }
+            return chosen
         }
 
         /** Draws songs into [chosen] until the batch is full or the pool is dry; false when the budget ran out first. */
